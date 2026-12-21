@@ -13,7 +13,7 @@ const row = (name: string, over: Partial<WriteoffRow> = {}): WriteoffRow => ({
 const act = (id: string, over: Partial<StockActCard> = {}): StockActCard => ({
   id, kind: "writeoff", status: "pending", revision: 1, author: { id: "anna", name: "Анна", avatarUrl: null },
   occurredAt: "2026-12-20T21:30:00+00:00", comment: null,
-  lines: [{ name: "Молоко", reason: "Бой посуды" }, { name: "Сироп", reason: "Бой посуды" }, { name: "Мята", reason: "Порча" }] as StockActCard["lines"],
+  lines: [{ name: "Молоко" }, { name: "Сироп" }, { name: "Мята" }] as StockActCard["lines"], reason: "Порча", reasonExternalId: 9,
   photos: [], payerHint: { pool: null, key: null }, payer: null, qrNumbers: [], lastError: null, rejectReason: null, ...over,
 });
 const label = () => "Вся команда";
@@ -33,7 +33,7 @@ test("акт, которого в журнале ещё нет, показыва
   const [own] = merge([], [act("a", { payer: { pool: "shared", key: null } })]);
   assert.equal(own.name, "Без номера");
   assert.equal(own.date, "2026-12-21");
-  assert.equal(own.reason, "Бой посуды, Порча");
+  assert.equal(own.reason, "Порча");
   assert.equal(own.pool, "Вся команда");
   assert.equal(own.native, null);
   assert.equal(own.total, null);

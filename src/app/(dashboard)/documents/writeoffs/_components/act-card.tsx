@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Hash, MessageSquare } from "lucide-react";
+import { AlertTriangle, Hash, MessageSquare, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import {
   DrawerAvatar,
@@ -18,7 +17,7 @@ import {
 import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
+import { PhotoButton, PhotoViewer, type ViewedPhoto } from "@/components/shared/stock-acts/product-photo";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
@@ -125,7 +124,7 @@ export function ActCard({
     ? components.filter((c) => c.after !== null && c.after < 0)
     : card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
 
-  // «Кто платит»: выбор ответственного; без выбора — подсказка по причине или «по моей вине».
+  // «Кто платит»: выбор ответственного; без выбора — подсказка по причине.
   const hint = card.payerHint.pool ? { pool: card.payerHint.pool, key: card.payerHint.key } : null;
   const start = card.payer ?? hint;
   const [pool, setPool] = useState<PayerPool | "">(start?.pool ?? "");
@@ -133,11 +132,7 @@ export function ActCard({
   const noKey = pool === "shared" || pool === "excluded";
   const complete = noKey || ((pool === "department" || pool === "personal") && !!payerKey);
   const suggested = !card.payer && !!hint && pool === hint.pool && (payerKey || null) === (hint.key ?? null);
-  const hintText = suggested
-    ? hint?.pool === "personal" && card.lines.some((l) => l.myFault)
-      ? "Сотрудник отметил: по моей вине"
-      : "Подставлено по причине"
-    : undefined;
+  const hintText = suggested ? "Подставлено по причине" : undefined;
   const choosePayer = isWriteoff && canAssign && canPost && !posted && !rejected;
 
   const [busy, setBusy] = useState<Busy>(null);
@@ -149,7 +144,7 @@ export function ActCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [unpostOpen, setUnpostOpen] = useState(false);
   const [unpostError, setUnpostError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
 
   // Неотправленный акт провести нельзя: главная кнопка у него — «Отправить ещё раз».
   const blocker =
@@ -377,6 +372,11 @@ export function ActCard({
               {card.qrNumbers.join(", ")}
             </DrawerSummaryItem>
           )}
+          {card.reason && (
+            <DrawerSummaryItem icon={<Tag />} label="Причина">
+              {card.reason}
+            </DrawerSummaryItem>
+          )}
           {card.comment && (
             <DrawerSummaryItem icon={<MessageSquare />} label="Комментарий">
               {card.comment}
@@ -423,44 +423,18 @@ export function ActCard({
               const short = level !== undefined && level.after < 0;
               return (
                 <li key={line.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="flex shrink-0 gap-1.5">
-                    <PhotoButton
-                      url={line.catalogPhotoUrl}
-                      fullUrl={line.catalogPhotoFullUrl}
-                      name={line.name}
-                      label={`Фото из каталога: ${line.name}`}
-                      onOpen={setViewer}
-                    />
-                    {line.photoUrl && (
-                      <PhotoButton
-                        url={line.photoUrl}
-                        name={line.name}
-                        label={`Фото сотрудника: ${line.name}`}
-                        onOpen={setViewer}
-                      />
-                    )}
-                  </div>
+                  <PhotoButton
+                    url={line.catalogPhotoUrl}
+                    fullUrl={line.catalogPhotoFullUrl}
+                    name={line.name}
+                    className="size-12"
+                    onOpen={setViewer}
+                  />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="break-words text-sm font-medium">{line.name}</p>
                     <p className="text-[13px] text-muted-foreground">
-                      {[formatInventoryQuantity(line.quantity, line.unitName), line.reason, line.myFault ? "по моей вине" : null]
-                        .filter(Boolean)
-                        .join(" · ")}
+                      {formatInventoryQuantity(line.quantity, line.unitName)}
                     </p>
-                    {line.lineFiles.length > 1 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {line.lineFiles.slice(1).map((f) => (
-                          <PhotoButton
-                            key={f.fileId}
-                            url={f.url}
-                            name={line.name}
-                            label={`Фото сотрудника: ${line.name}`}
-                            onOpen={setViewer}
-                            small
-                          />
-                        ))}
-                      </div>
-                    )}
                     {!posted &&
                       !isCooking &&
                       (stock.kind === "loading" ? (
@@ -496,6 +470,23 @@ export function ActCard({
             </p>
           )}
         </DrawerSection>
+
+        {card.photos.length > 0 && (
+          <DrawerSection title="Фото сотрудника">
+            <div className="flex flex-wrap gap-2">
+              {card.photos.map((p, i) => (
+                <PhotoButton
+                  key={p.fileId}
+                  url={p.url}
+                  name={`Фото ${i + 1}`}
+                  label={`Открыть фото ${i + 1}`}
+                  className="size-20"
+                  onOpen={setViewer}
+                />
+              ))}
+            </div>
+          </DrawerSection>
+        )}
 
         {isCooking && !posted && (stock.kind === "loading" || stock.kind === "ready") && (
           <DrawerSection title="Спишется по техкарте">
@@ -638,46 +629,7 @@ export function ActCard({
         onConfirm={() => void unpost()}
       />
 
-      <Dialog open={!!viewer} onOpenChange={(v) => !v && setViewer(null)}>
-        <DialogContent className="max-w-[min(92vw,720px)] p-3">
-          <DialogTitle className="sr-only">{viewer?.name ?? "Фото"}</DialogTitle>
-          {viewer && (
-            // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media
-            <img src={viewer.url} alt={viewer.name} className="max-h-[80vh] w-full rounded-lg object-contain" />
-          )}
-        </DialogContent>
-      </Dialog>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
     </>
-  );
-}
-
-function PhotoButton({
-  url,
-  fullUrl,
-  name,
-  label,
-  small,
-  onOpen,
-}: {
-  url: string | null;
-  /** Крупный адрес для просмотра; без него — тот же `url`. */
-  fullUrl?: string | null;
-  name: string;
-  label: string;
-  small?: boolean;
-  onOpen: (photo: { url: string; name: string }) => void;
-}) {
-  const size = small ? "size-9 rounded-md" : "size-12 rounded-lg";
-  if (!url) return <ProductPhoto url={null} name={name} className={size} />;
-  return (
-    <button
-      type="button"
-      className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={label}
-      data-tip={label}
-      onClick={() => onOpen({ url: fullUrl ?? url, name })}
-    >
-      <ProductPhoto url={url} name={name} className={size} />
-    </button>
   );
 }

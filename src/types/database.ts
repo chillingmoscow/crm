@@ -5368,8 +5368,11 @@ export type Database = {
         Args: {
           p_act: string | null
           p_comment: string | null
+          p_from_phone?: boolean
           p_kind: string
           p_lines: Json
+          p_photos?: Json | null
+          p_reason?: number | null
           p_request_key: string
           p_revision: number | null
           p_venue: string

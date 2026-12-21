@@ -6,7 +6,6 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -20,7 +19,7 @@ import {
   deleteStockAct as deleteStockActRaw,
   retrySendStockAct as retrySendStockActRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
-import { ProductPhoto } from "./product-picker";
+import { PhotoButton, PhotoViewer, type ViewedPhoto } from "./product-photo";
 
 const deleteStockAct = deploySafe(deleteStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
@@ -49,7 +48,7 @@ export function MyActs({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<StockActCard | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
   const shown = acts.filter((a) => actStatusView(a.status) !== null);
 
   async function resend(card: StockActCard) {
@@ -130,38 +129,42 @@ export function MyActs({
                 </div>
 
                 <ul className="space-y-2">
-                  {card.lines.map((line) => {
-                    const photo = line.photoUrl ?? line.catalogPhotoUrl;
-                    return (
-                      <li key={line.id} className="flex min-w-0 items-center gap-3">
-                        {photo ? (
-                          <button
-                            type="button"
-                            className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            aria-label={`Фото: ${line.name}`}
-                            onClick={() => setViewer({ url: line.photoUrl ?? photo, name: line.name })}
-                          >
-                            <ProductPhoto url={photo} name={line.name} className="size-9 rounded-md" />
-                          </button>
-                        ) : (
-                          <ProductPhoto url={null} name={line.name} className="size-9 rounded-md" />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words text-sm">{line.name}</p>
-                          <p className="text-[13px] text-muted-foreground">
-                            {[
-                              formatInventoryQuantity(line.quantity, line.unitName),
-                              line.reason,
-                              line.myFault ? "по моей вине" : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  })}
+                  {card.lines.map((line) => (
+                    <li key={line.id} className="flex min-w-0 items-center gap-3">
+                      <PhotoButton
+                        url={line.catalogPhotoUrl}
+                        fullUrl={line.catalogPhotoFullUrl}
+                        name={line.name}
+                        className="size-9 rounded-md"
+                        onOpen={setViewer}
+                      />
+                      <p className="min-w-0 flex-1 break-words text-sm">{line.name}</p>
+                      <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                        {formatInventoryQuantity(line.quantity, line.unitName)}
+                      </p>
+                    </li>
+                  ))}
                 </ul>
+
+                {card.reason && (
+                  <p className="text-[13px] text-muted-foreground">
+                    Причина: <span className="text-foreground">{card.reason}</span>
+                  </p>
+                )}
+                {card.photos.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {card.photos.map((p, i) => (
+                      <PhotoButton
+                        key={p.fileId}
+                        url={p.url}
+                        name={`Фото ${i + 1}`}
+                        label={`Открыть фото ${i + 1}`}
+                        className="size-12"
+                        onOpen={setViewer}
+                      />
+                    ))}
+                  </div>
+                )}
 
                 {card.comment && <p className="break-words text-[13px] text-muted-foreground">{card.comment}</p>}
                 {card.status === "rejected" && (
@@ -228,15 +231,7 @@ export function MyActs({
         onConfirm={() => void remove()}
       />
 
-      <Dialog open={!!viewer} onOpenChange={(open) => !open && setViewer(null)}>
-        <DialogContent className="max-w-[min(92vw,720px)] p-3">
-          <DialogTitle className="sr-only">{viewer?.name ?? "Фото"}</DialogTitle>
-          {viewer && (
-            // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media
-            <img src={viewer.url} alt={viewer.name} className="max-h-[80vh] w-full rounded-lg object-contain" />
-          )}
-        </DialogContent>
-      </Dialog>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
     </div>
   );
 }

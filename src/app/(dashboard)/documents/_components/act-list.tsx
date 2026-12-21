@@ -2,7 +2,7 @@
 
 import { DrawerAvatar } from "@/components/ui/drawer-blocks";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
+import { ProductPhoto } from "@/components/shared/stock-acts/product-photo";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { actStatusView } from "@/lib/stock/acts/form";
@@ -29,7 +29,7 @@ export function ActList({
       {acts.map((card) => {
         const view = actStatusView(card.status);
         const previews = card.lines
-          .map((l) => ({ id: l.id, url: l.photoUrl ?? l.catalogPhotoUrl, name: l.name }))
+          .map((l) => ({ id: l.id, url: l.catalogPhotoUrl, name: l.name }))
           .slice(0, 4);
         const names = card.lines.map((l) => l.name);
         return (

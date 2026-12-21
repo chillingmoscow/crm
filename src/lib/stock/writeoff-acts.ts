@@ -51,14 +51,13 @@ export function mergeActs(
   });
   for (const act of acts) {
     if (found.has(act.id)) continue;
-    const reasons = [...new Set(act.lines.flatMap((l) => (l.reason ? [l.reason] : [])))];
     merged.push({
       id: `act:${act.id}`,
       date: dayIn(act.occurredAt, timezone),
       name: act.qrNumbers.join(", ") || "Без номера",
       correspondent: "—",
       kind: "",
-      reason: reasons.join(", ") || "—",
+      reason: act.reason ?? "—",
       store: "—",
       quantity: null,
       total: null,

@@ -8,6 +8,7 @@ import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
@@ -23,6 +24,7 @@ import {
   formHasInput,
   MAX_COMMENT,
   MAX_LINES,
+  photoRequired,
   PREVIEW_TIMEOUT_MS,
   PREVIEW_TIMEOUT_TEXT,
   PREVIEW_UNAVAILABLE_TEXT,
@@ -33,7 +35,6 @@ import {
   toSaveLines,
   type ActForm,
   type ActFormLine,
-  type ActFormPhoto,
   type ActFormProduct,
   type ActFormSetup,
   type ActKind,
@@ -48,6 +49,8 @@ import {
   uploadStockActPhoto as uploadStockActPhotoRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
+import { ActPhotos } from "./act-photos";
+import { PhotoViewer, type ViewedPhoto } from "./product-photo";
 import { ProductPicker } from "./product-picker";
 import { compressActPhoto } from "./compress-photo";
 
@@ -78,19 +81,26 @@ function formFromCard(card: StockActCard): ActForm {
     actId: card.id,
     revision: card.revision,
     comment: card.comment ?? "",
+    reasonExternalId: card.reasonExternalId,
+    photos: card.photos,
+    hadPhotos: card.photos.length > 0,
     lines: card.lines.map((l) => ({
       key: l.id,
-      product: { id: l.productId, name: l.name, unitName: l.unitName, groupName: null, photoUrl: l.catalogPhotoUrl },
+      product: {
+        id: l.productId,
+        name: l.name,
+        unitName: l.unitName,
+        groupName: null,
+        photoUrl: l.catalogPhotoUrl,
+        photoFullUrl: l.catalogPhotoFullUrl,
+      },
       quantity: quantityText(l.quantity),
-      reasonExternalId: l.reasonExternalId,
-      myFault: l.myFault,
-      photos: l.lineFiles,
     })),
   };
 }
 
-const sameForm = (a: ActForm | null, b: ActForm | null) =>
-  JSON.stringify(a && { lines: a.lines, comment: a.comment }) === JSON.stringify(b && { lines: b.lines, comment: b.comment });
+const editable = (f: ActForm | null) => f && [f.lines, f.reasonExternalId, f.photos, f.comment];
+const sameForm = (a: ActForm | null, b: ActForm | null) => JSON.stringify(editable(a)) === JSON.stringify(editable(b));
 
 /**
  * Форма акта одного вида (`kind`): списания или приготовления. Это разные документы, у каждого
@@ -121,8 +131,9 @@ export function useStockActSheet({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState<Record<string, number>>({});
-  const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(0);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
   /** Строка, которую только что добавили: в ней сразу вводят количество. */
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [reasons, setReasons] = useState<
@@ -143,7 +154,7 @@ export function useStockActSheet({
     setReasons({ kind: "loading" });
     loadActFormOptions(venueId)
       .then(unwrapAction)
-      .then((r) => setReasons({ kind: "ready", setup: { reasons: r.reasons, storeConfigured: r.storeConfigured } }))
+      .then((r) => setReasons({ kind: "ready", setup: { reasons: r.reasons, storeConfigured: r.storeConfigured, fromPhone: r.fromPhone } }))
       .catch((e: unknown) =>
         setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
       );
@@ -238,7 +249,7 @@ export function useStockActSheet({
   const reset = () => {
     setError(null);
     setRestoredNote(false);
-    setPhotoErrors({});
+    setPhotoError(null);
     setFreshKey(null);
     setPreview(null);
     setOpenedAt(new Date().toISOString());
@@ -284,29 +295,24 @@ export function useStockActSheet({
   const updateLine = (key: string, next: ActFormLine) =>
     setForm((f) => (f ? { ...f, lines: f.lines.map((l) => (l.key === key ? next : l)) } : f));
 
-  async function addPhotos(key: string, files: File[]) {
-    setPhotoErrors((e) => ({ ...e, [key]: "" }));
+  async function addPhotos(files: File[]) {
+    if (!form) return;
+    // Форму могли очистить или открыть другую, пока фото грузилось: чужим оно не станет.
+    const { requestKey } = form;
+    setPhotoError(null);
     for (const file of files) {
-      setUploading((u) => ({ ...u, [key]: (u[key] ?? 0) + 1 }));
+      setUploading((n) => n + 1);
       try {
-        const compressed = await compressActPhoto(file);
         const data = new FormData();
-        data.append("file", compressed);
-        const photo: ActFormPhoto = unwrapAction(await uploadStockActPhoto(data));
+        data.append("file", await compressActPhoto(file));
+        const photo = unwrapAction(await uploadStockActPhoto(data));
         setForm((f) =>
-          f
-            ? {
-                ...f,
-                lines: f.lines.map((l) =>
-                  l.key === key ? { ...l, photos: [...l.photos, { fileId: photo.fileId, url: photo.url }] } : l,
-                ),
-              }
-            : f,
+          f?.requestKey === requestKey ? { ...f, photos: [...f.photos, { fileId: photo.fileId, url: photo.url }] } : f,
         );
       } catch (e) {
-        setPhotoErrors((x) => ({ ...x, [key]: e instanceof Error ? e.message : "Не удалось загрузить фотографию" }));
+        setPhotoError(e instanceof Error ? e.message : "Не удалось загрузить фотографию");
       } finally {
-        setUploading((u) => ({ ...u, [key]: Math.max(0, (u[key] ?? 1) - 1) }));
+        setUploading((n) => Math.max(0, n - 1));
       }
     }
   }
@@ -316,13 +322,12 @@ export function useStockActSheet({
   // Вид не настроен (нет склада, у списания — ещё и причин): позиции не показываем вовсе —
   // заполненное всё равно не сохранится.
   const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup, kind) : null;
-  const uploadingTotal = Object.values(uploading).reduce((a, b) => a + b, 0);
   const shownPreview = form && cooking ? currentCookingPreview(form, preview) : null;
   const blocker = !form
     ? null
     : notConfigured
       ? notConfigured
-      : uploadingTotal > 0
+      : uploading > 0
         ? "Дождитесь загрузки фото"
         : reasons.kind !== "ready"
           ? reasons.kind === "error"
@@ -332,7 +337,7 @@ export function useStockActSheet({
             : cooking
               ? "Загружаем настройки приготовления"
               : "Загружаем причины списания"
-          : submitBlocker(form, reasonList, preview);
+          : submitBlocker(form, reasons.setup, preview);
   // Состав не загрузился: отправить можно, Quick Resto посчитает его сам.
   const previewNote =
     shownPreview?.kind === "unavailable" && !blocker && !notConfigured ? PREVIEW_UNAVAILABLE_TEXT : null;
@@ -360,6 +365,8 @@ export function useStockActSheet({
           requestKey: form.requestKey,
           kind: form.kind,
           comment: form.comment.trim() || null,
+          reasonExternalId: form.reasonExternalId,
+          photoFileIds: form.photos.map((p) => p.fileId),
           lines: toSaveLines(form),
         }),
       );
@@ -407,6 +414,9 @@ export function useStockActSheet({
   }
 
   const shownLines = form?.lines ?? [];
+  const reasonsLoading = reasons.kind === "loading" || reasons.kind === "idle";
+  // Сначала — что: причина, фото и комментарий появляются вместе с первой позицией.
+  const showDetails = !!form && formHasInput(form);
   const canAddLine = shownLines.length < MAX_LINES;
   const title = editing
     ? cooking
@@ -511,17 +521,13 @@ export function useStockActSheet({
                               : null
                           }
                           onRecompute={recompute}
-                          reasons={reasonList}
-                          reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
-                          uploading={uploading[line.key] ?? 0}
-                          photoError={photoErrors[line.key] || null}
                           disabled={busy}
                           focusQuantity={line.key === freshKey}
                           onChange={(next) => updateLine(line.key, next)}
                           onRemove={() =>
                             setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
                           }
-                          onAddPhotos={(files) => void addPhotos(line.key, files)}
+                          onOpenPhoto={setViewer}
                         />
                       ))}
                     </ul>
@@ -540,10 +546,41 @@ export function useStockActSheet({
                       disabled={busy}
                       autoFocus={shownLines.length === 0}
                       onPick={pickProduct}
+                      onOpenPhoto={setViewer}
                     />
                   )}
                 </div>
-                {(shownLines.length > 0 || !!form.comment) && (
+                {showDetails && !cooking && (
+                  <Field label="Причина" required>
+                    {(control) => (
+                      <OptionSelect
+                        {...control}
+                        value={form.reasonExternalId === null ? "" : String(form.reasonExternalId)}
+                        onValueChange={(v) =>
+                          setForm((f) => (f ? { ...f, reasonExternalId: v ? Number(v) : null } : f))
+                        }
+                        placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
+                        disabled={busy || reasonsLoading || reasonList.length === 0}
+                        options={reasonList.map((r) => ({ value: String(r.externalId), label: r.title }))}
+                      />
+                    )}
+                  </Field>
+                )}
+                {showDetails && (
+                  <ActPhotos
+                    photos={form.photos}
+                    uploading={uploading}
+                    required={reasons.kind === "ready" && photoRequired(form, reasons.setup)}
+                    error={photoError}
+                    disabled={busy}
+                    onAdd={(files) => void addPhotos(files)}
+                    onRemove={(fileId) =>
+                      setForm((f) => (f ? { ...f, photos: f.photos.filter((p) => p.fileId !== fileId) } : f))
+                    }
+                    onOpen={setViewer}
+                  />
+                )}
+                {showDetails && (
                   <Field label="Комментарий">
                     {(control) => (
                       <Textarea
@@ -563,6 +600,7 @@ export function useStockActSheet({
           </>
         )}
       </EditDrawer>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
       {confirmDialog}
       {discardDialog}
     </>

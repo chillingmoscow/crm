@@ -10,24 +10,28 @@ import {
   COOKING_ISSUE_TEXT,
   formatComponentQuantity,
   PREVIEW_PENDING_TEXT,
+  lineQuantity,
   quantityHint,
   type ActFormLine,
   type ActKind,
   type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
+import { formatSmall, smallUnit } from "@/lib/stock/acts/processing";
 import { ProductKindLine } from "./product-kind";
 import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 /**
  * Строка акта, как в чеке: фото и название, справа — сколько, единица прямо в поле. У
- * приготовления ниже — что спишется по техкарте. Причина и фото — на весь акт, в форме.
+ * приготовления ниже — что спишется по техкарте, у переработки — граммы и остаток склада
+ * «откуда». Причина и фото — на весь акт, в форме.
  * Позицию не меняют: убирают строку и находят другую.
  */
 export function ActLineEditor({
   kind,
   line,
   composition,
+  stock,
   onRecompute,
   disabled,
   focusQuantity,
@@ -39,6 +43,8 @@ export function ActLineEditor({
   line: ActFormLine;
   /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
   composition: CookingLinePreview | "pending" | null;
+  /** Переработка: сколько на складе «откуда»; null — неизвестно или не про неё. */
+  stock: number | null;
   /** Посчитать состав заново (после отказа строки: техкарту могли поправить). */
   onRecompute: () => void;
   disabled: boolean;
@@ -49,8 +55,11 @@ export function ActLineEditor({
   onOpenPhoto: (photo: ViewedPhoto) => void;
 }) {
   const name = line.product?.name ?? "Позиция";
-  const unit = line.product?.unitName ?? null;
-  const hint = quantityHint(unit, line.quantity);
+  const small = kind === "processing" ? smallUnit(line.product?.unitName ?? null) : null;
+  const unit = small?.label ?? line.product?.unitName ?? null;
+  const hint = kind === "processing" ? null : quantityHint(unit, line.quantity);
+  const quantity = lineQuantity(kind, line);
+  const short = stock !== null && quantity !== null && quantity > stock;
 
   const quantityRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -64,16 +73,34 @@ export function ActLineEditor({
   return (
     <li aria-label={name} className="motion-rise space-y-3 py-3 first:pt-0">
       <div className="flex min-w-0 items-start gap-3">
-        <PhotoButton
-          url={line.product?.photoUrl ?? null}
-          fullUrl={line.product?.photoFullUrl}
-          name={name}
-          className="size-12"
-          onOpen={onOpenPhoto}
-        />
+        {/* В переработке десятки табаков, и фото у них обычно нет: заглушки только съели бы ширину. */}
+        {(kind !== "processing" || line.product?.photoUrl) && (
+          <PhotoButton
+            url={line.product?.photoUrl ?? null}
+            fullUrl={line.product?.photoFullUrl}
+            name={name}
+            className="size-12"
+            onOpen={onOpenPhoto}
+          />
+        )}
         <div className="min-w-0 flex-1 pt-0.5">
           <p className="break-words text-sm font-medium">{name}</p>
-          <ProductKindLine kind={line.product?.kind ?? null} rest={[line.product?.groupName]} className="text-xs" />
+          {kind !== "processing" ? (
+            <ProductKindLine kind={line.product?.kind ?? null} rest={[line.product?.groupName]} className="text-xs" />
+          ) : (
+            stock !== null && (
+              <p
+                className={cn(
+                  "mt-0.5 flex items-start gap-1 text-[13px] tabular-nums",
+                  short ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                )}
+              >
+                {short && <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
+                На складе {short ? "только " : ""}
+                {formatSmall(stock, line.product?.unitName ?? null)}
+              </p>
+            )
+          )}
         </div>
         {/* На телефоне корзина под количеством, иначе названию не хватает ширины. */}
         <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-1 gap-y-0.5">
@@ -82,7 +109,7 @@ export function ActLineEditor({
               ref={quantityRef}
               aria-label={`Количество: ${name}${unit ? `, ${unit}` : ""}`}
               aria-required
-              inputMode="decimal"
+              inputMode={small ? "numeric" : "decimal"}
               autoComplete="off"
               enterKeyHint="done"
               placeholder="0"

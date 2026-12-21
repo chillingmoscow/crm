@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addDays } from "date-fns";
+import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/components/shared/confirm-dialog";
@@ -19,6 +20,7 @@ import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { randomUuid } from "@/lib/hall/uuid";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import {
+  activeTemplate,
   actWhen,
   addProduct,
   commentRequired,
@@ -27,9 +29,11 @@ import {
   currentCookingPreview,
   emptyForm,
   formHasInput,
+  isActKind,
+  lineQuantity,
   MAX_BACKDATE_DAYS,
   MAX_COMMENT,
-  MAX_LINES,
+  maxLines,
   photoRequired,
   PREVIEW_TIMEOUT_MS,
   PREVIEW_TIMEOUT_TEXT,
@@ -50,12 +54,15 @@ import {
   type CookingPreviewState,
 } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatSmall, processingResults } from "@/lib/stock/acts/processing";
 import {
   loadActFormOptions,
+  loadProcessingProducts,
   postStockActAction as postStockActActionRaw,
   previewCooking,
   saveStockAct as saveStockActRaw,
   uploadStockActPhoto as uploadStockActPhotoRaw,
+  type ProcessingProducts,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
 import { ActPhotos } from "./act-photos";
@@ -73,9 +80,41 @@ const postStockAct = deploySafe(postStockActActionRaw);
 const postFailed = () => ({ ok: false as const, error: "Нет ответа от сервера" });
 
 /** Черновик открытой формы на время выкатки (`useDeployDraft`); у каждого вида свой. */
-const DEPLOY_FORM: Record<ActKind, string> = { writeoff: "stock.act", cooking: "stock.act.cooking" };
+const DEPLOY_FORM: Record<ActKind, string> = {
+  writeoff: "stock.act",
+  cooking: "stock.act.cooking",
+  processing: "stock.act.processing",
+};
 /** Ввод новой формы, который переживает закрытие окна (не правка своего акта). */
-const KEPT_FORM: Record<ActKind, string> = { writeoff: "stock.act.kept", cooking: "stock.act.cooking.kept" };
+const KEPT_FORM: Record<ActKind, string> = {
+  writeoff: "stock.act.kept",
+  cooking: "stock.act.cooking.kept",
+  processing: "stock.act.processing.kept",
+};
+/** Подписи формы каждого вида. */
+const TEXT: Record<ActKind, { create: string; edit: string; lines: string; search: string; settings: string }> = {
+  writeoff: {
+    create: "Новое списание",
+    edit: "Изменение списания",
+    lines: "Что списываем",
+    search: "Найти позицию",
+    settings: "причины списания",
+  },
+  cooking: {
+    create: "Новое приготовление",
+    edit: "Изменение приготовления",
+    lines: "Что приготовили",
+    search: "Найти полуфабрикат или блюдо",
+    settings: "настройки приготовления",
+  },
+  processing: {
+    create: "Новая переработка",
+    edit: "Изменение переработки",
+    lines: "Что перекладываем",
+    search: "Найти позицию",
+    settings: "шаблоны переработки",
+  },
+};
 /** Состав приготовления считается после паузы в вводе позиции или количества. */
 const PREVIEW_DELAY_MS = 600;
 
@@ -88,13 +127,15 @@ function draftOf(value: unknown, kind: ActKind): ActForm | null {
 export type StockActSaved = { id: string; revision: number; status: string; repeated: boolean };
 
 function formFromCard(card: StockActCard): ActForm {
+  const kind: ActKind = isActKind(card.kind) ? card.kind : "writeoff";
   return {
     requestKey: randomUuid(),
-    kind: card.kind === "cooking" ? "cooking" : "writeoff",
+    kind,
     actId: card.id,
     revision: card.revision,
     comment: card.comment ?? "",
     reasonExternalId: card.reasonExternalId,
+    templateId: card.processing?.templateId ?? null,
     photos: card.photos,
     when: null,
     occurredAt: card.occurredAt,
@@ -110,16 +151,16 @@ function formFromCard(card: StockActCard): ActForm {
         photoUrl: l.catalogPhotoUrl,
         photoFullUrl: l.catalogPhotoFullUrl,
       },
-      quantity: quantityText(l.quantity),
+      quantity: quantityText(l.quantity, kind, l.unitName),
     })),
   };
 }
 
-const editable = (f: ActForm | null) => f && [f.lines, f.reasonExternalId, f.when, f.photos, f.comment];
+const editable = (f: ActForm | null) => f && [f.lines, f.reasonExternalId, f.templateId, f.when, f.photos, f.comment];
 const sameForm = (a: ActForm | null, b: ActForm | null) => JSON.stringify(editable(a)) === JSON.stringify(editable(b));
 
 /**
- * Форма акта одного вида (`kind`): списания или приготовления. Это разные документы, у каждого
+ * Форма акта одного вида (`kind`): списания, приготовления или переработки. Это разные документы, у каждого
  * свой раздел, поэтому переключателя вида нет. Окно на весь экран телефона, боковая панель на
  * компьютере.
  * `openNew` — новый акт (введённое переживает закрытие окна, обновление приложения и
@@ -170,16 +211,58 @@ export function useStockActSheet({
 
   const loadReasons = useCallback(() => {
     setReasons({ kind: "loading" });
-    loadActFormOptions(venueId)
+    loadActFormOptions(venueId, kind)
       .then(unwrapAction)
       .then((r) => setReasons({ kind: "ready", setup: r }))
       .catch((e: unknown) =>
         setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
       );
-  }, [venueId]);
+  }, [venueId, kind]);
   useEffect(() => {
     if (open && reasons.kind === "idle") loadReasons();
   }, [open, reasons.kind, loadReasons]);
+
+  // Шаблоны переработки могли поменять, пока страница открыта (экран станции — весь день):
+  // перечитываем при каждом открытии формы. Не вышло — работаем с теми, что есть.
+  useEffect(() => {
+    if (!open || kind !== "processing") return;
+    let active = true;
+    loadActFormOptions(venueId, kind)
+      .then((r) => active && r.ok && setReasons({ kind: "ready", setup: r.data }))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, kind, venueId]);
+
+  // Переработка: позиции шаблона с остатком склада — сразу все, поиск по ним на устройстве.
+  // Читаются при каждом открытии формы: остаток мог измениться.
+  const template =
+    form && reasons.kind === "ready" ? activeTemplate(form, reasons.setup.templates) : null;
+  const templateId = open ? (template?.id ?? null) : null;
+  const [catalog, setCatalog] = useState<
+    ({ kind: "ready"; templateId: string } & ProcessingProducts) | { kind: "loading" } | { kind: "error"; message: string }
+  >({ kind: "loading" });
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  useEffect(() => {
+    if (!templateId) return;
+    let active = true;
+    setCatalog((c) => (c.kind === "ready" && c.templateId === templateId ? c : { kind: "loading" }));
+    loadProcessingProducts(venueId, templateId)
+      .then(unwrapAction)
+      .then((r) => active && setCatalog({ kind: "ready", templateId, ...r }))
+      .catch(
+        (e: unknown) =>
+          active && setCatalog({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить позиции" }),
+      );
+    return () => {
+      active = false;
+    };
+  }, [venueId, templateId, catalogAttempt]);
+  const stockById = useMemo(
+    () => new Map(catalog.kind === "ready" ? catalog.products.map((p) => [p.id, p.stock]) : []),
+    [catalog],
+  );
 
   // Состав приготовления: через паузу после последней правки позиции или количества.
   // Ответ идёт по порядку отправленных строк и раскладывается по их ключам. Отказ действия
@@ -339,6 +422,18 @@ export function useStockActSheet({
   }
 
   const cooking = kind === "cooking";
+  const processing = kind === "processing";
+  const text = TEXT[kind];
+  const results =
+    form && template
+      ? processingResults(
+          template,
+          form.lines.flatMap((l) => {
+            const quantity = lineQuantity(kind, l);
+            return l.product && quantity !== null ? [{ name: l.product.name, quantity, unitName: l.product.unitName }] : [];
+          }),
+        )
+      : [];
   const reasonList = reasons.kind === "ready" ? reasons.setup.reasons : [];
   // Вид не настроен (нет склада, у списания — ещё и причин): позиции не показываем вовсе —
   // заполненное всё равно не сохранится.
@@ -351,13 +446,7 @@ export function useStockActSheet({
       : uploading > 0
         ? "Дождитесь загрузки фото"
         : reasons.kind !== "ready"
-          ? reasons.kind === "error"
-            ? cooking
-              ? "Не загрузились настройки приготовления"
-              : "Не загрузились причины списания"
-            : cooking
-              ? "Загружаем настройки приготовления"
-              : "Загружаем причины списания"
+          ? `${reasons.kind === "error" ? "Не загрузились" : "Загружаем"} ${text.settings}`
           : (whenIssue(form.when, reasons.setup.timezone, Date.now()) ?? submitBlocker(form, reasons.setup, preview));
   // Состав не загрузился: отправить можно, Quick Resto посчитает его сам.
   const previewNote =
@@ -393,6 +482,7 @@ export function useStockActSheet({
           kind: form.kind,
           comment: form.comment.trim() || null,
           reasonExternalId: form.reasonExternalId,
+          templateId: template?.id ?? null,
           photoFileIds: form.photos.map((p) => p.fileId),
           when: form.when,
           lines: toSaveLines(form),
@@ -407,6 +497,10 @@ export function useStockActSheet({
       setBase(null);
       setRestoredNote(false);
       if (posted?.ok) toastPosted(posted.data, new Map(form.lines.map((l) => [l.product?.name ?? "", l.product?.unitName ?? null])));
+      else if (processing)
+        toast.success(saved.repeated ? "Этот акт уже был отправлен" : "Акт сохранён, проводим его в Quick Resto", {
+          description: "Можно закрыть страницу: статус в списке обновится сам",
+        });
       else if (posted) toast.error("Акт сохранён, но не проведён", { description: `${posted.error}. Откройте акт в списке и проведите ещё раз` });
       else if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
         toast.success(
@@ -439,7 +533,7 @@ export function useStockActSheet({
     if (
       !(await confirm({
         title: "Очистить форму?",
-        description: "Позиции, фото и комментарий уберутся из формы",
+        description: processing ? "Позиции и комментарий уберутся из формы" : "Позиции, фото и комментарий уберутся из формы",
         confirmLabel: "Очистить форму",
         tone: "destructive",
       }))
@@ -451,14 +545,7 @@ export function useStockActSheet({
 
   const shownLines = form?.lines ?? [];
   const reasonsLoading = reasons.kind === "loading" || reasons.kind === "idle";
-  const canAddLine = shownLines.length < MAX_LINES;
-  const title = editing
-    ? cooking
-      ? "Изменение приготовления"
-      : "Изменение списания"
-    : cooking
-      ? "Новое приготовление"
-      : "Новое списание";
+  const canAddLine = shownLines.length < maxLines(kind);
   const setup = reasons.kind === "ready" ? reasons.setup : null;
   // Не выбирали — показываем «сейчас», а у правки — дату акта.
   const shownWhen =
@@ -473,7 +560,7 @@ export function useStockActSheet({
         onOpenChange={(next) => {
           if (!next) close();
         }}
-        title={title}
+        title={editing ? text.edit : text.create}
         footer={
           <div className="flex w-full flex-col gap-3">
             {error ? (
@@ -501,7 +588,7 @@ export function useStockActSheet({
                   Очистить
                 </Button>
               )}
-              {setup?.canPost && !notConfigured ? (
+              {setup?.canPost && !processing && !notConfigured ? (
                 // Кто проводит, тому акт ждать некого. Закрыть форму — крестиком: трём кнопкам
                 // на телефоне тесно.
                 <>
@@ -538,7 +625,7 @@ export function useStockActSheet({
                     disabled={busy || !!blocker}
                     onClick={() => void submit()}
                   >
-                    {editing ? "Сохранить" : "Отправить"}
+                    {!editing ? "Отправить" : processing ? "Сохранить и провести" : "Сохранить"}
                   </Button>
                 </>
               )}
@@ -596,7 +683,28 @@ export function useStockActSheet({
                     )}
                   </Field>
                 </div>
-                {!cooking && (
+                {processing && setup && (setup.templates.length > 1 || !template) && (
+                  <Field label="Шаблон" required>
+                    {(control) => (
+                      <OptionSelect
+                        {...control}
+                        value={template?.id ?? ""}
+                        placeholder="Выберите шаблон"
+                        onValueChange={(v) => setForm((f) => (f ? { ...f, templateId: v } : f))}
+                        disabled={busy}
+                        options={setup.templates.map((t) => ({ value: t.id, label: t.name }))}
+                      />
+                    )}
+                  </Field>
+                )}
+                {template && (
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                    <span className="break-words">{template.fromTitle}</span>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" role="img" aria-label="на склад" />
+                    <span className="break-words">{template.toTitle}</span>
+                  </p>
+                )}
+                {kind === "writeoff" && (
                   <Field label="Причина" required>
                     {(control) => (
                       <OptionSelect
@@ -614,7 +722,7 @@ export function useStockActSheet({
                 )}
                 <div role="group" aria-label="Позиции" className="space-y-2">
                   <p className="text-sm font-medium leading-none">
-                    {cooking ? "Что приготовили" : "Что списываем"}
+                    {text.lines}
                     <RequiredMark />
                   </p>
                   {shownLines.length > 0 && (
@@ -635,6 +743,7 @@ export function useStockActSheet({
                                     : null
                               : null
                           }
+                          stock={line.product ? (stockById.get(line.product.id) ?? null) : null}
                           onRecompute={recompute}
                           disabled={busy}
                           focusQuantity={line.key === freshKey}
@@ -647,35 +756,66 @@ export function useStockActSheet({
                       ))}
                     </ul>
                   )}
-                  {canAddLine && (
+                  {canAddLine && (!processing || template) && (
                     <ProductPicker
                       venueId={venueId}
                       mode={kind}
-                      placeholder={
-                        shownLines.length > 0
-                          ? "Добавить ещё позицию"
-                          : cooking
-                            ? "Найти полуфабрикат или блюдо"
-                            : "Найти позицию"
+                      catalog={
+                        processing
+                          ? {
+                              state: catalog.kind === "error" ? catalog.message : catalog.kind,
+                              products: catalog.kind === "ready" ? catalog.products : [],
+                              taken: shownLines.flatMap((l) => (l.product ? [l.product.id] : [])),
+                              onRetry: () => setCatalogAttempt((n) => n + 1),
+                            }
+                          : undefined
                       }
+                      placeholder={shownLines.length > 0 ? "Добавить ещё позицию" : text.search}
                       disabled={busy}
                       onPick={pickProduct}
                       onOpenPhoto={setViewer}
                     />
                   )}
+                  {processing && catalog.kind === "ready" && catalog.stockError && (
+                    <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <span>Остаток не загрузился: {catalog.stockError}</span>
+                      <button
+                        type="button"
+                        className="text-[13px] text-brand hover:underline"
+                        onClick={() => setCatalogAttempt((n) => n + 1)}
+                      >
+                        Повторить
+                      </button>
+                    </p>
+                  )}
                 </div>
-                <ActPhotos
-                  photos={form.photos}
-                  uploading={uploading}
-                  required={!!setup && photoRequired(form, setup)}
-                  error={photoError}
-                  disabled={busy}
-                  onAdd={(files) => void addPhotos(files)}
-                  onRemove={(fileId) =>
-                    setForm((f) => (f ? { ...f, photos: f.photos.filter((p) => p.fileId !== fileId) } : f))
-                  }
-                  onOpen={setViewer}
-                />
+                {template && results.length > 0 && (
+                  <div className="space-y-2 rounded-lg border p-3">
+                    <p className="text-[13px] text-muted-foreground">Появится на складе «{template.toTitle}»:</p>
+                    <ul className="space-y-1.5" aria-live="polite">
+                      {results.map((r) => (
+                        <li key={r.category} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                          <span className="min-w-0 break-words">{r.name}</span>
+                          <span className="shrink-0 font-medium tabular-nums">{formatSmall(r.quantity, r.unitName)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {!processing && (
+                  <ActPhotos
+                    photos={form.photos}
+                    uploading={uploading}
+                    required={!!setup && photoRequired(form, setup)}
+                    error={photoError}
+                    disabled={busy}
+                    onAdd={(files) => void addPhotos(files)}
+                    onRemove={(fileId) =>
+                      setForm((f) => (f ? { ...f, photos: f.photos.filter((p) => p.fileId !== fileId) } : f))
+                    }
+                    onOpen={setViewer}
+                  />
+                )}
                 <Field label="Комментарий" required={mustComment}>
                   {(control) => (
                     <Textarea

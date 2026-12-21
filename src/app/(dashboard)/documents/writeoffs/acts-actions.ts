@@ -1,11 +1,12 @@
 "use server";
 
-// Акты списания и приготовления, оформленные в Sheerly: действия сотрудника и ответственного.
+// Акты списания, приготовления и переработки, оформленные в Sheerly: действия сотрудника и ответственного.
 // Права и состояние акта проверяет база (RPC 526); здесь — заведение, право проводить для
 // действий, где Quick Resto меняется раньше команды базы, и порядок «база → Quick Resto».
 // Заведение берётся из сессии (`get_active_venue_id`): на станции профиль не используется.
 
 import { cookies, headers } from "next/headers";
+import { after } from "next/server";
 import { z } from "zod";
 import { actionResult } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
@@ -21,15 +22,17 @@ import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { mediaUrl } from "@/lib/storage/media";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { masterDepartmentIds, type WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
-import { createStockActDeps } from "@/lib/stock/acts/runtime";
-import { portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
+import { sendAndPostStockAct } from "@/lib/stock/acts/autopost";
+import { createAutopostDeps, createStockActDeps, readStoreStock } from "@/lib/stock/acts/runtime";
+import { itemRole, portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
-import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, maxLines, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { parseProcessingTemplates, ruleFor, type ProcessingTemplate, type ProcessingTemplateView } from "@/lib/stock/acts/processing";
 import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
 import { localTimestamp } from "@/lib/sales/time";
@@ -39,6 +42,7 @@ import {
   COOKING_PRODUCT_KINDS,
   PRODUCT_SEARCH_LIMIT,
   WRITEOFF_PRODUCT_KINDS,
+  categoryFilter,
   productSearchFilter,
   rankProducts,
 } from "@/lib/stock/acts/product-search";
@@ -81,12 +85,17 @@ export type ActProductOption = {
   photoUrl: string | null;
   photoFullUrl: string | null;
 };
+/** Табак шаблона переработки; `stock` — остаток на складе «откуда», null — неизвестен. */
+export type ProcessingProduct = ActProductOption & { stock: number | null };
+export type ProcessingProducts = { products: ProcessingProduct[]; stockError: string | null };
 
 const MY_ACTS_DAYS = 30;
+/** Дольше форма переработки остатков не ждёт: без них позиции уже можно искать и отправлять. */
+const STOCK_WAIT_MS = 6_000;
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
-/** Списание и приготовление — разные разделы: каждый читает только свои акты. */
-const kindSchema = z.enum(["writeoff", "cooking"]);
+/** У каждого вида свой раздел: он читает только свои акты. */
+const kindSchema = z.enum(["writeoff", "cooking", "processing"]);
 
 async function scope(venueId?: string) {
   const [client, user, accountId, permissions] = await Promise.all([
@@ -112,7 +121,10 @@ async function fromPhone() {
   return !jar.has(WS_KEY_COOKIE) && isPhoneUserAgent(head.get("user-agent"));
 }
 
-const canCreate = (s: Scope) => s.permissions.includes("stock.create_acts");
+/** Право оформлять акты вида; без вида — хоть какие-нибудь. */
+const canCreate = (s: Scope, kind?: ActKind) =>
+  (kind !== "processing" && s.permissions.includes("stock.create_acts")) ||
+  ((kind === undefined || kind === "processing") && s.permissions.includes("stock.create_processing"));
 const canPost = (s: Scope) => s.permissions.includes("stock.post_acts");
 
 function requirePost(s: Scope) {
@@ -132,19 +144,23 @@ const saveSchema = z.object({
   actId: uuid.optional(),
   revision: z.number().int().min(0).optional(),
   requestKey: uuid,
-  kind: z.enum(["writeoff", "cooking"]),
+  kind: kindSchema,
   comment: z.string().max(1000).nullable(),
   reasonExternalId: z.number().int().positive().nullable(),
+  /** Переработка: шаблон заведения. */
+  templateId: uuid.nullable().default(null),
   photoFileIds: z.array(uuid).max(MAX_PHOTOS),
   /** Дата и время акта по поясу заведения; null — сейчас, а у правки — прежние. */
   when: z.object({ date: z.string(), time: z.string() }).nullable(),
-  lines: z.array(lineSchema).min(1).max(50),
-});
+  lines: z.array(lineSchema).min(1).max(100),
+}).refine((v) => v.lines.length <= maxLines(v.kind), { message: "Слишком много позиций для одного акта" });
 export type SaveStockActInput = z.input<typeof saveSchema>;
 
 /**
  * Сохранить акт и отправить его в Quick Resto черновиком. Ответ отдаётся и когда отправка
  * не удалась (`status` = send_failed / send_unknown): акт у нас сохранён, дошлёт фоновый шаг.
+ * Переработка не ждёт Quick Resto: 30 табаков пишутся до полуминуты, поэтому отправка и
+ * проведение идут после ответа (`status` = saved), а список показывает «Проводится».
  */
 export async function saveStockAct(input: SaveStockActInput) {
   return actionResult(async () => {
@@ -156,7 +172,7 @@ export async function saveStockAct(input: SaveStockActInput) {
     if (value.kind === "cooking") {
       // Каталог читается сервисным клиентом и отказ называет позицию — сначала право, как в
       // базе: создать — оформлять акты; править — ещё и ответственный (проводить).
-      if (!canCreate(s) && (!value.actId || !canPost(s))) throw new Error("Нет права оформлять акты");
+      if (!canCreate(s, "cooking") && (!value.actId || !canPost(s))) throw new Error("Нет права оформлять акты");
       const catalog = await cookingCatalog(s.accountId, value.lines.map((l) => l.productId));
       if (!catalog) throw new Error(CATALOG_UNREADABLE);
       for (const l of value.lines) {
@@ -177,13 +193,19 @@ export async function saveStockAct(input: SaveStockActInput) {
       p_kind: value.kind,
       p_comment: value.comment,
       p_lines: value.lines,
-      p_reason: value.kind === "cooking" ? null : value.reasonExternalId,
+      p_reason: value.kind === "writeoff" ? value.reasonExternalId : null,
+      p_template: value.kind === "processing" ? value.templateId : null,
       p_photos: value.photoFileIds,
       p_from_phone: await fromPhone(),
       p_occurred_at: occurredAt === null ? null : new Date(occurredAt).toISOString(),
     });
     if (saved.error) throw new Error(errorText(saved.error, "Не удалось сохранить акт"));
     const act = saved.data as { id: string; revision: number; status: string; repeated: boolean };
+
+    if (value.kind === "processing") {
+      after(() => runProcessing(s.accountId, s.venueId, act.id));
+      return { id: act.id, revision: act.revision, status: "saved", repeated: act.repeated === true };
+    }
 
     // Отправка идемпотентна: по уже отправленному акту Quick Resto не вызывается.
     let status = act.status;
@@ -198,6 +220,15 @@ export async function saveStockAct(input: SaveStockActInput) {
     }
     return { id: act.id, revision: act.revision, status, repeated: act.repeated === true };
   }, "Не удалось сохранить акт");
+}
+
+/** Отправить и провести переработку после ответа формы; прерванное доведёт общий тик. */
+async function runProcessing(accountId: string, venueId: string, actId: string) {
+  try {
+    await sendAndPostStockAct(await createAutopostDeps({ accountId, venueId }), actId);
+  } catch (error) {
+    console.error("[stock-acts] переработка не проведена:", error instanceof Error ? error.message : error);
+  }
 }
 
 /** Загрузить фото позиции. `form`: поле `file`. Привязка к акту — в `saveStockAct`. */
@@ -243,13 +274,23 @@ export async function retrySendStockAct(actId: string) {
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет права оформлять акты");
     // Чтение идёт под RLS: видит автор и тот, кто проводит.
     const row = await s.db
-      .from<{ id: string; status: string }>("stock_acts")
-      .select("id,status")
+      .from<{ id: string; status: string; kind: string }>("stock_acts")
+      .select("id,status,kind")
       .eq("id", actId)
       .maybeSingle();
     if (row.error || !row.data) throw new Error("Акт не найден");
     if (!["saved", "send_failed", "send_unknown"].includes(row.data.status))
       throw new Error("Акт уже отправлен — обновите карточку");
+    if (row.data.kind === "processing") {
+      const deps = await createAutopostDeps({ accountId: s.accountId, venueId: s.venueId });
+      const { sent, posted } = await sendAndPostStockAct(deps, actId);
+      // Акт мог тем временем провести тик или отменить ответственный — отвечаем тем, что в базе.
+      const now = await deps.db.loadAct(actId);
+      return {
+        status: now?.status ?? sent.status,
+        error: posted && !posted.ok ? posted.error : (sent.error ?? null),
+      };
+    }
     const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
     const sent = await sendStockAct(deps, actId);
     return { status: sent.status, error: sent.error ?? null };
@@ -340,7 +381,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
   const [lines, photos, docs] = await Promise.all([
     read<RawLine>(
       "stock_act_lines",
-      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id",
+      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id,role,store_external_id",
       "act_id",
       ids,
     ),
@@ -350,7 +391,13 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
 
   const productIds = [...new Set(lines.map((l) => l.product_id))];
   const authorIds = [...new Set(acts.map((a) => a.created_by).filter((id): id is string => id !== null))];
-  const [products, authors, reasons] = await Promise.all([
+  const processingIds = new Set(acts.filter((a) => a.kind === "processing").map((a) => a.id));
+  const storeIds = [
+    ...new Set(
+      lines.filter((l) => processingIds.has(l.act_id) && l.store_external_id != null).map((l) => String(l.store_external_id)),
+    ),
+  ];
+  const [products, authors, reasons, stores] = await Promise.all([
     read<{ id: string; primary_image_file_id: string | null }>(
       "ingredients",
       "id,primary_image_file_id",
@@ -371,6 +418,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
       .select("external_id,title")
       .eq("account_id", s.accountId)
       .eq("venue_id", s.venueId),
+    read<{ external_id: string; title: string | null }>("stores", "external_id,title", "external_id", storeIds),
   ]);
   if (reasons.error) throw new Error("Не удалось загрузить акты");
 
@@ -426,6 +474,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
       ]),
     ),
     reasons: new Map((reasons.data ?? []).map((r) => [Number(r.external_id), r.title])),
+    stores: new Map(stores.map((x) => [Number(x.external_id), x.title ?? ""])),
     fileUrls,
     catalogPhotos,
     catalogPhotosFull,
@@ -470,7 +519,7 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
 }
 
 const ACT_COLUMNS =
-  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason";
+  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason,auto_post_by,template_id,template_name";
 
 /** Акты вида за месяц и кто смотрит — чтобы экран отличал «мои». */
 export type StockActsMonth = { me: string; acts: StockActCard[] };
@@ -484,7 +533,7 @@ export async function loadStockActsMonth(venueId: string, kind: ActKind, month: 
     kindSchema.parse(kind);
     const [year, number] = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(month).split("-").map(Number);
     const s = await scope(venueId);
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, kind) && !canPost(s)) throw new Error("Нет доступа к актам");
     const timezone = await venueTimezone();
     const next = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
     const at = (m: string) => new Date(localTimestamp(`${m}-01`, 0, timezone)).toISOString();
@@ -538,17 +587,20 @@ export async function loadStockActStock(actId: string) {
           return { kind: "unavailable", reason: "Не удалось прочитать состав в Quick Resto — попробуйте ещё раз" };
         return { kind: "ready", lines: [], components: cookingLevels(act.stores, docs, read) };
       }
+      const spent = act.lines.filter((l) => act.kind !== "processing" || l.role !== "in");
       const before = new Map(
         stockLevels(
-          act.lines,
+          spent,
           docs.map((d, i) => ({
             storeExternalId: d.storeExternalId,
             reasonExternalId: d.reasonExternalId,
-            items: read[i].invoiceItems,
+            // У переработки остаток интересен у ушедшего, строка результата — не позиция акта.
+            items:
+              act.kind === "processing" ? read[i].invoiceItems.filter((x) => itemRole(x) === "out") : read[i].invoiceItems,
           })),
         ).map((l) => [l.lineId, l.before]),
       );
-      const sent = act.lines.flatMap((l) =>
+      const sent = spent.flatMap((l) =>
         l.productExternalId === null || l.storeExternalId === null
           ? []
           : [{ ...l, productExternalId: l.productExternalId, storeExternalId: l.storeExternalId }],
@@ -626,7 +678,7 @@ export async function loadMyStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<StockActCard[]> => {
     kindSchema.parse(kind);
     const s = await scope(venueId);
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, kind) && !canPost(s)) throw new Error("Нет доступа к актам");
     const r = await s.db
       .from<RawAct[]>("stock_acts")
       .select(ACT_COLUMNS)
@@ -656,6 +708,7 @@ export type ActFormOptions = {
   fromPhone: boolean;
   /** Проводит акты: сохранить и провести можно сразу из формы. */
   canPost: boolean;
+  templates: ProcessingTemplateView[];
   timezone: string;
 };
 
@@ -665,7 +718,7 @@ export type ActFormOptions = {
  * говорит об этом сразу, а не после заполнения. Читается под RLS (право оформлять или
  * проводить акты).
  */
-export async function loadActFormOptions(venueId: string) {
+export async function loadActFormOptions(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<ActFormOptions> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
@@ -679,8 +732,8 @@ export async function loadActFormOptions(venueId: string) {
         .eq("deleted", false)
         .order("title"),
       s.db
-        .from<{ default_store_external_id: number | string | null; category_rules: unknown }>("stock_store_rules")
-        .select("default_store_external_id,category_rules")
+        .from<{ default_store_external_id: number | string | null; category_rules: unknown; processing_templates: unknown }>("stock_store_rules")
+        .select("default_store_external_id,category_rules,processing_templates")
         .eq("venue_id", s.venueId)
         .maybeSingle(),
     ]);
@@ -699,9 +752,88 @@ export async function loadActFormOptions(venueId: string) {
       reasonsAvailable: reasons.length > 0,
       fromPhone: await fromPhone(),
       canPost: canPost(s),
+      templates:
+        kind === "processing" ? await templateViews(s.accountId, parseProcessingTemplates(store.data?.processing_templates)) : [],
       timezone: await venueTimezone(),
     };
   }, "Не удалось загрузить причины списания");
+}
+
+/** Шаблоны переработки для формы: склады и позиции результата — названиями. */
+async function templateViews(accountId: string, templates: ProcessingTemplate[]): Promise<ProcessingTemplateView[]> {
+  if (templates.length === 0) return [];
+  const admin = asLooseDb(createAdminClient());
+  const [stores, products] = await Promise.all([
+    admin
+      .from<Array<{ external_id: string; title: string | null }>>("stores")
+      .select("external_id,title")
+      .eq("account_id", accountId)
+      .in("external_id", [...new Set(templates.flatMap((t) => [String(t.fromStore), String(t.toStore)]))]),
+    admin
+      .from<Array<{ id: string; name: string }>>("ingredients")
+      .select("id,name")
+      .eq("account_id", accountId)
+      .in("id", [...new Set(templates.flatMap((t) => t.rules.map((r) => r.productId)))]),
+  ]);
+  if (stores.error || products.error) throw new Error("Не удалось загрузить шаблоны переработки");
+  const store = new Map((stores.data ?? []).map((x) => [Number(x.external_id), x.title ?? ""]));
+  const product = new Map((products.data ?? []).map((x) => [x.id, x.name]));
+  return templates.map((t) => ({
+    id: t.id,
+    name: t.name,
+    fromTitle: store.get(t.fromStore) ?? "Склад не найден",
+    toTitle: store.get(t.toStore) ?? "Склад не найден",
+    results: t.rules.map((r) => ({ category: r.category, name: product.get(r.productId) ?? "Позиция не найдена" })),
+  }));
+}
+
+/**
+ * Позиции шаблона переработки сразу списком — поиск по ним идёт на устройстве, без запроса на
+ * каждую букву. Остаток склада «откуда» — из Quick Resto одним запросом; не ответил за
+ * `STOCK_WAIT_MS` — позиции всё равно есть, без остатков (`stockError`).
+ */
+export async function loadProcessingProducts(venueId: string, templateId: string) {
+  return actionResult(async (): Promise<ProcessingProducts> => {
+    uuid.parse(templateId);
+    const s = await scope(venueId);
+    if (!canCreate(s, "processing") && !canPost(s)) throw new Error("Нет доступа к актам");
+    const settings = await s.db
+      .from<{ processing_templates: unknown }>("stock_store_rules")
+      .select("processing_templates")
+      .eq("venue_id", s.venueId)
+      .maybeSingle();
+    if (settings.error) throw new Error("Не удалось загрузить шаблон переработки");
+    const template = parseProcessingTemplates(settings.data?.processing_templates).find((t) => t.id === templateId);
+    if (!template) throw new Error("Шаблон переработки изменился — откройте форму заново");
+    const admin = asLooseDb(createAdminClient());
+    const stockRead = Promise.race([
+      readStoreStock({ accountId: s.accountId, venueId: s.venueId, storeExternalId: template.fromStore }).then(
+        (stock) => ({ stock, error: null }),
+        (error: unknown) => ({ stock: null, error: qrErrorText(error) }),
+      ),
+      new Promise<{ stock: null; error: string }>((resolve) =>
+        setTimeout(() => resolve({ stock: null, error: "Quick Resto не ответил вовремя" }), STOCK_WAIT_MS),
+      ),
+    ]);
+    const rows = (
+      await fetchAllRows<ProductRow & { external_id: string }>(() =>
+        admin
+          .from<Array<ProductRow & { external_id: string }>>("ingredients")
+          .select("id,name,kind,measure_unit_name,group_id,primary_image_file_id,external_id")
+          .eq("account_id", s.accountId)
+          .eq("kind", "ingredient")
+          .is("archived_at", null)
+          .or(categoryFilter(template.rules.map((r) => r.category)))
+          .order("name")
+          .order("id"),
+      )
+    ).filter((p) => ruleFor(template.rules, p.name));
+    const [options, { stock, error }] = await Promise.all([productOptions(s.accountId, rows), stockRead]);
+    return {
+      products: options.map((p, i) => ({ ...p, stock: stock ? (stock.get(Number(rows[i].external_id)) ?? 0) : null })),
+      stockError: error,
+    };
+  }, "Не удалось загрузить позиции шаблона");
 }
 
 // ---------------------------------------------------------------------------
@@ -716,6 +848,46 @@ type ProductRow = {
   group_id: string | null;
   primary_image_file_id: string | null;
 };
+
+/** Позиции каталога для формы: группа и фото. */
+async function productOptions(accountId: string, rows: ProductRow[]): Promise<ActProductOption[]> {
+  if (rows.length === 0) return [];
+  const admin = asLooseDb(createAdminClient());
+  const groupIds = [...new Set(rows.map((p) => p.group_id).filter((x): x is string => !!x))];
+  const fileIds = [...new Set(rows.map((p) => p.primary_image_file_id).filter((x): x is string => !!x))];
+  // Каталог шаблона переработки — сотни позиций: длинный список id не влез бы в адрес запроса.
+  const byIds = async <T,>(table: string, columns: string, ids: string[]): Promise<T[]> =>
+    (
+      await Promise.all(
+        chunk(ids, 100).map((part) => admin.from<T[]>(table).select(columns).eq("account_id", accountId).in("id", part)),
+      )
+    ).flatMap((r) => r.data ?? []);
+  const [groups, files] = await Promise.all([
+    byIds<{ id: string; name: string }>("ingredient_groups", "id,name", groupIds),
+    byIds<{ id: string; storage_path: string }>("account_files", "id,storage_path", fileIds),
+  ]);
+  const groupName = new Map(groups.map((g) => [g.id, g.name]));
+  const path = new Map(files.map((f) => [f.id, f.storage_path]));
+  return rows.map((p) => {
+    const file = p.primary_image_file_id ? path.get(p.primary_image_file_id) : undefined;
+    return {
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      unitName: p.measure_unit_name,
+      groupName: p.group_id ? (groupName.get(p.group_id) ?? null) : null,
+      photoUrl: file
+        ? mediaUrl("account-attachments", file, {
+            access: "admin",
+            transform: { width: 96, height: 96, resize: "cover" },
+          })
+        : null,
+      photoFullUrl: file
+        ? mediaUrl("account-attachments", file, { access: "admin", transform: { width: 800, resize: "contain" } })
+        : null,
+    };
+  });
+}
 
 export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" = "writeoff") {
   return actionResult(async (): Promise<ActProductOption[]> => {
@@ -737,47 +909,7 @@ export async function loadActProducts(venueId: string, query: string, mode: "wri
       .limit(500);
     if (r.error) throw new Error("Не удалось найти позиции");
     const rows = rankProducts(r.data ?? [], text).slice(0, PRODUCT_SEARCH_LIMIT);
-    if (rows.length === 0) return [];
-
-    const groupIds = [...new Set(rows.map((p) => p.group_id).filter((x): x is string => !!x))];
-    const fileIds = [...new Set(rows.map((p) => p.primary_image_file_id).filter((x): x is string => !!x))];
-    const [groups, files] = await Promise.all([
-      groupIds.length
-        ? admin
-            .from<Array<{ id: string; name: string }>>("ingredient_groups")
-            .select("id,name")
-            .eq("account_id", s.accountId)
-            .in("id", groupIds)
-        : Promise.resolve({ data: [], error: null }),
-      fileIds.length
-        ? admin
-            .from<Array<{ id: string; storage_path: string }>>("account_files")
-            .select("id,storage_path")
-            .eq("account_id", s.accountId)
-            .in("id", fileIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-    const groupName = new Map((groups.data ?? []).map((g) => [g.id, g.name]));
-    const path = new Map((files.data ?? []).map((f) => [f.id, f.storage_path]));
-    return rows.map((p) => {
-      const file = p.primary_image_file_id ? path.get(p.primary_image_file_id) : undefined;
-      return {
-        id: p.id,
-        name: p.name,
-        kind: p.kind,
-        unitName: p.measure_unit_name,
-        groupName: p.group_id ? (groupName.get(p.group_id) ?? null) : null,
-        photoUrl: file
-          ? mediaUrl("account-attachments", file, {
-              access: "admin",
-              transform: { width: 96, height: 96, resize: "cover" },
-            })
-          : null,
-        photoFullUrl: file
-          ? mediaUrl("account-attachments", file, { access: "admin", transform: { width: 800, resize: "contain" } })
-          : null,
-      };
-    });
+    return productOptions(s.accountId, rows);
   }, "Не удалось найти позиции");
 }
 

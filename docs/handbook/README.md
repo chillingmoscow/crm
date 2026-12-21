@@ -29,7 +29,7 @@
 | **Организация** | [Обзор](./org/index.md) · [Юридические лица](./org/legal-entities.md) · [Заведения](./org/venues.md) · [Рабочие станции](./org/workstations.md) · [Склады](./org/stores.md) · [Журнал событий](./org/audit.md) |
 | **Финансы** | [Обзор](./finance/index.md) · [Дашборд](./finance/dashboard.md) · [Транзакции](./finance/transactions.md) · [Счета и кассы](./finance/accounts.md) · [Статьи](./finance/categories.md) · [Контрагенты](./finance/counterparties.md) · [Повторяющиеся и «На разбор»](./finance/recurring.md) · [Правила](./finance/rules.md) |
 | **Номенклатура** | [Ингредиенты, блюда, полуфабрикаты](./catalog/index.md) |
-| **Документы** | [Обзор](./documents/index.md) · [Приходные накладные](./documents/supplies.md) · [Акты списаний](./documents/writeoffs.md) · [Как оформить списание и приготовление](./documents/stock-acts.md) |
+| **Документы** | [Обзор](./documents/index.md) · [Приходные накладные](./documents/supplies.md) · [Акты списаний](./documents/writeoffs.md) · [Как оформить списание, приготовление и переработку](./documents/stock-acts.md) |
 | **Документы → Акты инвентаризации** | [Обзор](./inventory/index.md) · [Список актов](./inventory/documents.md) · [Создание акта](./inventory/create-act.md) · [Статусы](./inventory/statuses.md) · [Пересчёт](./inventory/recount.md) · [Пересорт](./inventory/resort.md) · [Итоги](./inventory/results.md) · [Исключения](./inventory/exclusions.md) · [Удержание по недостаче](./inventory/deduction.md) |
 | **CRM** | [Обзор](./crm/index.md) · [Резервы](./crm/hall.md) · [Гости](./crm/guests.md) |
 | **База знаний** | [База знаний](./knowledge/index.md) |

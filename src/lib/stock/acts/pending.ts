@@ -25,6 +25,8 @@ export async function readPendingActs(db: LooseDb, venueId: string, kind: ActKin
     .eq("venue_id", venueId)
     .eq("kind", kind)
     .in("status", [...PENDING_ACT_STATUSES])
+    // Переработка проводится сама: человека она ждёт, только если отменена или не получилась.
+    .or("auto_post_by.is.null,last_error.not.is.null")
     .order("occurred_at", { ascending: true })
     .limit(1);
   if (r.error) throw new Error(r.error.message);

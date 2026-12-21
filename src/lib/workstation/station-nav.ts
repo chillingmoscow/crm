@@ -1,4 +1,4 @@
-import { BookOpen, CalendarRange, Contact, CookingPot, House, LayoutGrid, ListTodo, PackageMinus, type LucideIcon } from "lucide-react";
+import { BookOpen, CalendarRange, Contact, CookingPot, House, LayoutGrid, ListTodo, PackageMinus, PackageOpen, type LucideIcon } from "lucide-react";
 
 /**
  * Меню станции: те же разделы, что в `station-paths.ts`, с иконками и правами.
@@ -32,6 +32,7 @@ export const STATION_NAV: { title: string; items: StationNavItem[] }[] = [
     items: [
       { title: "Акты списаний", href: "/documents/writeoffs", icon: PackageMinus, permission: "stock.create_acts" },
       { title: "Акты приготовлений", href: "/documents/cooking", icon: CookingPot, permission: "stock.create_acts" },
+      { title: "Акты переработки", href: "/documents/processing", icon: PackageOpen, permission: "stock.create_processing" },
     ],
   },
 ];

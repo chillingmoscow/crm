@@ -1,10 +1,11 @@
 /**
- * Отправка акта списания или приготовления в Quick Resto черновиками и правка этих черновиков.
+ * Отправка акта списания, приготовления или переработки в Quick Resto черновиками и правка этих черновиков.
  *
  * Акт списания пишется одним документом Quick Resto («АС…») на пару «склад, причина»
  * (`planQrDocuments`), акт приготовления — одним документом («ПР…») на склад: причины у
  * него нет, склад расхода и выхода один (`cookingInvoiceBody`); расход по техкарте Quick
- * Resto считает сам по строкам выхода. Порт Quick Resto — своего вида (`portFor`).
+ * Resto считает сам по строкам выхода. Акт переработки — одним документом («АП…») на
+ * категорию шаблона: ушедшее и строка результата. Порт Quick Resto — своего вида (`portFor`).
  * Отправка — сверка «что должно быть» с тем, что уже есть:
  *  - документ уже известен (`stock_act_qr_docs.qr_external_id`) — читаем его и
  *    сравниваем строки: совпало — не трогаем, не хватает строк — дописываем, иначе
@@ -32,6 +33,10 @@ import {
   discardComment,
   discardInvoiceBody,
   discardItemBody,
+  processingComment,
+  processingInvoiceBody,
+  processingItemBody,
+  PROCESSING_RESULT_CLASS,
 } from "./qr-body.ts";
 import {
   actInScope,
@@ -135,10 +140,16 @@ class Outcome {
   }
 }
 
-type GroupKey = { storeExternalId: number; reasonExternalId: number | null };
+type GroupKey = { storeExternalId: number; reasonExternalId: number | null; groupKey?: string };
 
-function sameGroup(a: GroupKey, b: GroupKey) {
-  return a.storeExternalId === b.storeExternalId && a.reasonExternalId === b.reasonExternalId;
+type GroupRef = Omit<GroupKey, "groupKey"> & { groupKey?: string | null };
+
+function sameGroup(a: GroupRef, b: GroupRef) {
+  return (
+    a.storeExternalId === b.storeExternalId &&
+    a.reasonExternalId === b.reasonExternalId &&
+    (a.groupKey ?? null) === (b.groupKey ?? null)
+  );
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -149,10 +160,13 @@ function isSynced(act: ActSnapshot) {
   return act.qrSyncedRevision !== null && act.qrSyncedRevision >= act.revision;
 }
 
-/** Склад документа из ответа `select`/`read`; null — поле не пришло. */
-function storeIdOf(doc: QrDocHeader): number | null {
-  const store = doc.store;
-  return isObject(store) && typeof store.id === "number" ? store.id : null;
+function refId(value: unknown): number | null {
+  return isObject(value) && typeof value.id === "number" ? value.id : null;
+}
+
+/** Ушедшее или результат переработки — по классу строки Quick Resto. */
+export function itemRole(item: QrDoc["invoiceItems"][number]): "out" | "in" {
+  return item.className === PROCESSING_RESULT_CLASS ? "in" : "out";
 }
 
 /** Причина документа; undefined — поле не пришло (сравнивать нечем). */
@@ -161,12 +175,6 @@ function reasonIdOf(doc: QrDocHeader): number | null | undefined {
   const reason = doc.discardReason;
   if (reason === null || reason === undefined) return null;
   return isObject(reason) && typeof reason.id === "number" ? reason.id : undefined;
-}
-
-function fitsGroup(doc: QrDocHeader, key: GroupKey) {
-  if (storeIdOf(doc) !== key.storeExternalId) return false;
-  const reason = reasonIdOf(doc);
-  return reason === undefined || reason === key.reasonExternalId;
 }
 
 /**
@@ -207,14 +215,20 @@ function sendLines(act: ActSnapshot, kind: StockActKind): SendLine[] {
       throw new Error(`Позиция «${line.productName}» не связана с Quick Resto — синхронизируйте номенклатуру`);
     if (line.storeExternalId === null)
       throw new Error(`Для позиции «${line.productName}» не настроен склад — обратитесь к управляющему`);
+    if (kind === "processing" && (!line.groupKey || line.productKind !== "ingredient"))
+      throw new Error(`Позиция «${line.productName}» не подходит к шаблону переработки — исправьте акт`);
     if (kind === "cooking" && !COOKABLE_KINDS.has(line.productKind))
       throw new Error(`Позиция «${line.productName}» — не полуфабрикат или блюдо: приготовить её нельзя`);
     return line as SendLine;
   });
 }
 
-/** Группы документов: у списания — склад и причина, у приготовления — только склад. */
+/**
+ * Группы документов: у списания — склад и причина, у приготовления — только склад, у
+ * переработки — склад «откуда» и категория (строка результата идёт к своей категории).
+ */
 function planGroups(lines: SendLine[], kind: StockActKind): QrDocumentPlan[] {
+  const from = new Map(lines.filter((l) => l.role !== "in").map((l) => [l.groupKey, l.storeExternalId]));
   return planQrDocuments(
     lines.map((line) => ({
       id: line.id,
@@ -222,8 +236,9 @@ function planGroups(lines: SendLine[], kind: StockActKind): QrDocumentPlan[] {
       productClass: PRODUCT_CLASS_BY_KIND[line.productKind] ?? "",
       measureUnitId: line.measureUnit.id ?? 0,
       quantity: line.quantity,
-      reasonExternalId: kind === "cooking" ? null : line.reasonExternalId,
-      storeExternalId: line.storeExternalId,
+      reasonExternalId: kind === "writeoff" ? line.reasonExternalId : null,
+      storeExternalId: (kind === "processing" ? from.get(line.groupKey) : undefined) ?? line.storeExternalId,
+      groupKey: kind === "processing" ? line.groupKey : null,
     })),
   );
 }
@@ -253,8 +268,8 @@ function invoiceDateOf(doc: QrDocHeader): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** Совпадает ли документ Quick Resto с группой: дата, комментарий и строки (товар и количество). */
-function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: number): Compare {
+/** Совпадает ли документ Quick Resto с группой: дата, комментарий и строки (товар, количество, роль). */
+function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: number, kind: StockActKind): Compare {
   const date = invoiceDateOf(doc);
   if (date !== null && Math.abs(date - occurredAt) >= DATE_EPS_MS) return { kind: "differs" };
   if ((typeof doc.comment === "string" ? doc.comment : "").trim() !== comment.trim()) return { kind: "differs" };
@@ -266,6 +281,7 @@ function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: 
       (line, i) =>
         !used[i] &&
         line.productExternalId === productId &&
+        (kind !== "processing" || line.role === itemRole(item)) &&
         typeof amount === "number" &&
         Math.abs(line.quantity - amount) < AMOUNT_EPS,
     );
@@ -305,8 +321,31 @@ class ActSync {
     if (date !== null) this.removedDates.push(date);
   }
 
-  private key(row: GroupKey): GroupKey {
-    return { storeExternalId: row.storeExternalId, reasonExternalId: row.reasonExternalId };
+  private key(row: GroupRef): GroupKey {
+    return {
+      storeExternalId: row.storeExternalId,
+      reasonExternalId: row.reasonExternalId,
+      ...(row.groupKey ? { groupKey: row.groupKey } : {}),
+    };
+  }
+
+  /** Склад документа, по которому узнаём группу; null — поле не пришло. */
+  private storeIdOf(doc: QrDocHeader): number | null {
+    return refId(this.kind === "processing" ? doc.fromStore : doc.store);
+  }
+
+  private commentFor(key: GroupKey): string {
+    return this.kind === "processing"
+      ? processingComment(this.act.id, key.groupKey ?? "", this.act.comment)
+      : discardComment(this.act.id, this.act.comment);
+  }
+
+  private fitsGroup(doc: QrDocHeader, key: GroupKey): boolean {
+    if (this.storeIdOf(doc) !== key.storeExternalId) return false;
+    if (this.kind === "processing")
+      return typeof doc.comment === "string" && doc.comment.startsWith(processingComment(this.act.id, key.groupKey ?? "", null));
+    const reason = reasonIdOf(doc);
+    return reason === undefined || reason === key.reasonExternalId;
   }
 
   /**
@@ -329,8 +368,8 @@ class ActSync {
     const matches: QrDocHeader[] = [];
     for (const doc of found) {
       if (known.has(doc.id) || doc.deleted === true) continue;
-      const store = storeIdOf(doc);
-      const sharedStore = store !== null && this.keys.filter((k) => k.storeExternalId === store).length > 1;
+      const store = this.storeIdOf(doc);
+      const sharedStore = this.kind !== "processing" && store !== null && this.keys.filter((k) => k.storeExternalId === store).length > 1;
       if (sharedStore && reasonIdOf(doc) === undefined) {
         const full = await this.port.read(doc.id);
         if (full.deleted) continue;
@@ -353,9 +392,9 @@ class ActSync {
   private async findFor(key: GroupKey): Promise<QrDocHeader | null> {
     await this.loadMatches();
     if (this.matches === null) return null;
-    const fits = this.matches.filter((doc) => fitsGroup(doc, key)).sort((a, b) => a.id - b.id);
+    const fits = this.matches.filter((doc) => this.fitsGroup(doc, key)).sort((a, b) => a.id - b.id);
     if (fits.length === 0) {
-      if (this.matches.some((doc) => storeIdOf(doc) === null))
+      if (this.matches.some((doc) => this.storeIdOf(doc) === null))
         throw new Error("Не удалось сверить акт с Quick Resto — проверим ещё раз");
       return null;
     }
@@ -392,13 +431,40 @@ class ActSync {
   }
 
   private async itemBodies(lines: SendLine[]): Promise<object[]> {
-    const itemBody = this.kind === "cooking" ? cookingItemBody : discardItemBody;
     const bodies: object[] = [];
-    for (const line of lines) bodies.push(itemBody(await this.productFor(line), line.quantity));
+    for (const line of lines) {
+      const product = await this.productFor(line);
+      bodies.push(
+        this.kind === "processing"
+          ? processingItemBody(product, line.quantity, line.role ?? "out")
+          : (this.kind === "cooking" ? cookingItemBody : discardItemBody)(product, line.quantity),
+      );
+    }
     return bodies;
   }
 
-  private headerBody(key: GroupKey): HeaderBody {
+  /** Склад «куда» группы переработки — у строки результата. */
+  private targetStore(lines: SendLine[]): number {
+    const result = lines.find((line) => line.role === "in");
+    if (!result) throw new Error("В акте нет результата переработки — откройте акт и сохраните ещё раз");
+    return result.storeExternalId;
+  }
+
+  private headerBody(key: GroupKey, lines: SendLine[]): HeaderBody {
+    if (this.kind === "processing") {
+      const store = (externalId: number) => ({ externalId, title: this.act.stores.get(externalId) ?? "" });
+      const toStore = store(this.targetStore(lines));
+      return (number) =>
+        processingInvoiceBody({
+          number,
+          invoiceDate: this.act.occurredAt,
+          fromStore: store(key.storeExternalId),
+          toStore,
+          actId: this.act.id,
+          category: key.groupKey ?? "",
+          comment: this.act.comment,
+        });
+    }
     const common = {
       invoiceDate: this.act.occurredAt,
       storeExternalId: key.storeExternalId,
@@ -438,7 +504,7 @@ class ActSync {
     let bodies: object[];
     let header: HeaderBody;
     try {
-      header = this.headerBody(key);
+      header = this.headerBody(key, lines);
       bodies = await this.itemBodies(lines);
     } catch (error) {
       this.out.doc({ ...key, qrExternalId: null, qrNumber: null });
@@ -450,9 +516,8 @@ class ActSync {
     try {
       created = await withAccountCreateLock(this.act.accountId, async () => {
         const number = await this.port.preinitNumber();
-        // Шапке приготовления номер обязателен (без него Quick Resto не проверялся).
-        if (this.kind === "cooking" && !number)
-          throw new Error("Quick Resto не выдал номер акта приготовления — попробуем ещё раз");
+        // Приготовлению и переработке номер обязателен (без него Quick Resto не проверялся).
+        if (this.kind !== "writeoff" && !number) throw new Error("Quick Resto не выдал номер акта — попробуем ещё раз");
         createStarted = true;
         return this.port.create(header(number));
       });
@@ -522,12 +587,11 @@ class ActSync {
       this.out.fail(new Error(`Акт ${number ?? documentId} уже проведён в Quick Resto — правка в него не попадёт`), false);
       return "done" as const;
     }
-    const diff = compareDoc(
-      doc,
-      lines,
-      discardComment(this.act.id, this.act.comment),
-      this.act.occurredAt,
-    );
+    // Шаблону сменили склад «куда»: шапка документа уже не та — пересоздаём.
+    const moved = this.kind === "processing" && refId(doc.store) !== this.targetStore(lines);
+    const diff: Compare = moved
+      ? { kind: "differs" }
+      : compareDoc(doc, lines, this.commentFor(key), this.act.occurredAt, this.kind);
     if (diff.kind === "same") {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
       return "done" as const;
@@ -649,7 +713,7 @@ export function syncStockActEdits(deps: SendDeps, actId: string): Promise<SendRe
  * `stock_act_reject`). Документ без номера (исход создания неизвестен) ищется по метке.
  * Проведённый в Quick Resto документ не удаляется — ошибка. Удалённый документ списания
  * мог уже попасть в журнал «Списаний» черновиком — журнал обновляется
- * (`followUp.refreshJournal`); приготовления в журнале нет.
+ * (`followUp.refreshJournal`); приготовления и переработки в журнале нет.
  */
 export function removeStockActDrafts(
   deps: SendDeps,

@@ -4046,6 +4046,7 @@ export type Database = {
         Row: {
           account_id: string
           act_id: string
+          group_key: string | null
           id: string
           measure_unit_id: number | null
           my_fault: boolean
@@ -4061,6 +4062,7 @@ export type Database = {
         Insert: {
           account_id: string
           act_id: string
+          group_key?: string | null
           id?: string
           measure_unit_id?: number | null
           my_fault?: boolean
@@ -4076,6 +4078,7 @@ export type Database = {
         Update: {
           account_id?: string
           act_id?: string
+          group_key?: string | null
           id?: string
           measure_unit_id?: number | null
           my_fault?: boolean
@@ -4159,6 +4162,7 @@ export type Database = {
           account_id: string
           act_id: string
           deleted: boolean
+          group_key: string | null
           id: string
           payer_applied_at: string | null
           processed: boolean
@@ -4172,6 +4176,7 @@ export type Database = {
           account_id: string
           act_id: string
           deleted?: boolean
+          group_key?: string | null
           id?: string
           payer_applied_at?: string | null
           processed?: boolean
@@ -4185,6 +4190,7 @@ export type Database = {
           account_id?: string
           act_id?: string
           deleted?: boolean
+          group_key?: string | null
           id?: string
           payer_applied_at?: string | null
           processed?: boolean
@@ -4207,6 +4213,7 @@ export type Database = {
       stock_acts: {
         Row: {
           account_id: string
+          auto_post_by: string | null
           business_date: string
           comment: string | null
           created_at: string
@@ -4227,11 +4234,14 @@ export type Database = {
           request_key: string | null
           revision: number
           status: string
+          template_id: string | null
+          template_name: string | null
           updated_at: string
           venue_id: string
         }
         Insert: {
           account_id: string
+          auto_post_by?: string | null
           business_date: string
           comment?: string | null
           created_at?: string
@@ -4252,11 +4262,14 @@ export type Database = {
           request_key?: string | null
           revision?: number
           status?: string
+          template_id?: string | null
+          template_name?: string | null
           updated_at?: string
           venue_id: string
         }
         Update: {
           account_id?: string
+          auto_post_by?: string | null
           business_date?: string
           comment?: string | null
           created_at?: string
@@ -4277,6 +4290,8 @@ export type Database = {
           request_key?: string | null
           revision?: number
           status?: string
+          template_id?: string | null
+          template_name?: string | null
           updated_at?: string
           venue_id?: string
         }
@@ -4363,18 +4378,21 @@ export type Database = {
           account_id: string
           category_rules: Json
           default_store_external_id: number | null
+          processing_templates: Json
           venue_id: string
         }
         Insert: {
           account_id: string
           category_rules?: Json
           default_store_external_id?: number | null
+          processing_templates?: Json
           venue_id: string
         }
         Update: {
           account_id?: string
           category_rules?: Json
           default_store_external_id?: number | null
+          processing_templates?: Json
           venue_id?: string
         }
         Relationships: [
@@ -5376,9 +5394,14 @@ export type Database = {
           p_reason?: number | null
           p_request_key: string
           p_revision: number | null
+          p_template?: string | null
           p_venue: string
         }
         Returns: Json
+      }
+      stock_processing_settings_save: {
+        Args: { p_templates: Json; p_venue: string }
+        Returns: undefined
       }
       stock_acts_settings_save: {
         Args: { p_category_rules: Json; p_default_store: number | null; p_reasons: Json; p_venue: string }

@@ -7,7 +7,14 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { countRu } from "@/lib/format/plural";
 
-export type ActPreviewLine = { id: string; name: string; unit: string | null; quantity: number | null };
+export type ActPreviewLine = {
+  id: string;
+  name: string;
+  unit: string | null;
+  quantity: number | null;
+  /** Готовая подпись количества (граммы переработки). */
+  text?: string;
+};
 
 /** Больше строк окно не вмещает: остальное — в самом акте. */
 const MAX_LINES = 10;
@@ -41,7 +48,7 @@ export function ActPreview({
             <li key={l.id} className="flex items-baseline justify-between gap-4 text-xs">
               <span className="min-w-0 break-words">{l.name}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground">
-                {l.quantity === null ? "—" : formatInventoryQuantity(l.quantity, l.unit)}
+                {l.text ?? (l.quantity === null ? "—" : formatInventoryQuantity(l.quantity, l.unit))}
               </span>
             </li>
           ))}

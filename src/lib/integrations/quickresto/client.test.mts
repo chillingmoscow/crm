@@ -294,3 +294,26 @@ test("финальное ревью II п. 13: техкарта на потол�
   );
   assert.equal(calls, 20);
 });
+
+test("остатки склада читаются одним запросом: на любую «страницу» Quick Resto отдаёт весь список", async () => {
+  const { listStoreStockBackOffice } = await import("./client.ts");
+  const real = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    urls.push(String(url));
+    const rows = [
+      { productId: 2376, productQuantityMU: 2 },
+      { productId: 2841, productQuantityMU: 0 },
+      { productId: 5, productQuantityMU: null },
+    ];
+    return new Response(JSON.stringify({ ds: rows.map((object) => ({ object })) }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const stock = await listStoreStockBackOffice({ layerName: "qa", authorization: "Bearer qa", timeZoneOffset: -180, storeExternalId: 16 });
+    assert.deepEqual([...stock], [[2376, 2], [2841, 0]]);
+    assert.equal(urls.length, 1);
+    assert.match(urls[0], /ownerContextId=16/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

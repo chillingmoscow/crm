@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, ClipboardList, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowRight, ClipboardList, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { Disclosure } from "@/components/shared/disclosure";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,6 +16,8 @@ import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { ACT_SECTION, actStatusView, type ActKind } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
+import { countRu } from "@/lib/format/plural";
 import {
   deleteStockAct as deleteStockActRaw,
   retrySendStockAct as retrySendStockActRaw,
@@ -59,7 +62,8 @@ export function MyActs({
     setBusyId(card.id);
     try {
       const r = unwrapAction(await retrySendStockAct(card.id));
-      if (r.status === "pending") toast.success("Акт отправлен и ждёт проведения");
+      if (r.status === "posted") toast.success("Акт проведён");
+      else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
       else toast.warning("Quick Resto пока не принял акт", { description: "Отправим ещё раз автоматически" });
       await onChanged();
     } catch (e) {
@@ -113,7 +117,7 @@ export function MyActs({
       ) : (
         <ul className="space-y-3">
           {shown.map((card) => {
-            const view = actStatusView(card.status)!;
+            const view = actStatusView(card.status, isActInProgress(card))!;
             const busy = busyId === card.id;
             return (
               <li key={card.id} className="space-y-3 rounded-lg border bg-background p-4">
@@ -131,23 +135,26 @@ export function MyActs({
                   </StatusBadge>
                 </div>
 
-                <ul className="space-y-2">
-                  {card.lines.map((line) => (
-                    <li key={line.id} className="flex min-w-0 items-center gap-3">
-                      <PhotoButton
-                        url={line.catalogPhotoUrl}
-                        fullUrl={line.catalogPhotoFullUrl}
-                        name={line.name}
-                        className="size-9 rounded-md"
-                        onOpen={setViewer}
-                      />
-                      <p className="min-w-0 flex-1 break-words text-sm">{line.name}</p>
-                      <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
-                        {formatInventoryQuantity(line.quantity, line.unitName)}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
+                {card.processing && <ProcessingSummary card={card} />}
+                {!card.processing && (
+                  <ul className="space-y-2">
+                    {card.lines.map((line) => (
+                      <li key={line.id} className="flex min-w-0 items-center gap-3">
+                        <PhotoButton
+                          url={line.catalogPhotoUrl}
+                          fullUrl={line.catalogPhotoFullUrl}
+                          name={line.name}
+                          className="size-9 rounded-md"
+                          onOpen={setViewer}
+                        />
+                        <p className="min-w-0 flex-1 break-words text-sm">{line.name}</p>
+                        <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                          {formatInventoryQuantity(line.quantity, line.unitName)}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 {card.reason && (
                   <p className="text-[13px] text-muted-foreground">
@@ -175,10 +182,18 @@ export function MyActs({
                     Отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}
                   </p>
                 )}
+                {/* Проведение переработки сорвалось: повторим сами, автору делать нечего. */}
+                {card.autoPost && card.status === "posting" && card.lastError && (
+                  <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                    Quick Resto не закончил проведение. Попробуем ещё раз сами, оформлять заново не нужно
+                  </p>
+                )}
                 {view.resend && (
                   <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    Акт сохранён. Отправим в Quick Resto ещё раз автоматически, оформлять заново не нужно
+                    Акт сохранён. {card.autoPost ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, оформлять
+                    заново не нужно
                   </p>
                 )}
 
@@ -235,6 +250,43 @@ export function MyActs({
       />
 
       <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
+    </div>
+  );
+}
+
+/** Переработка в списке автора: откуда и куда, что получилось; сами позиции — под строкой. */
+function ProcessingSummary({ card }: { card: StockActCard }) {
+  const p = card.processing!;
+  return (
+    <div className="space-y-2">
+      {p.fromStore && p.toStore && (
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground">
+          {p.fromStore}
+          <ArrowRight className="size-3.5 shrink-0" role="img" aria-label="на склад" />
+          {p.toStore}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {p.results.map((r) => (
+          <li key={r.id} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+            <span className="min-w-0 break-words">{r.name}</span>
+            <span className="shrink-0 font-medium tabular-nums">{formatSmall(r.quantity, r.unitName)}</span>
+          </li>
+        ))}
+      </ul>
+      <Disclosure
+        title={countRu(card.lines.length, "позиция", "позиции", "позиций")}
+        triggerClassName="min-h-9 text-[13px] text-muted-foreground"
+      >
+        <ul className="space-y-1.5 pt-1">
+          {card.lines.map((l) => (
+            <li key={l.id} className="flex min-w-0 items-start justify-between gap-3 text-[13px]">
+              <span className="min-w-0 break-words">{l.name}</span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">{formatSmall(l.quantity, l.unitName)}</span>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
     </div>
   );
 }

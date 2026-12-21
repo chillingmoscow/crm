@@ -1,6 +1,6 @@
 /**
  * Фоновая сверка актов заведения с Quick Resto — шаг тика `/api/cron/sales-shifts`.
- * Списание и приготовление сверяются одинаково, каждое — через порт своего вида.
+ * Все виды сверяются одинаково, каждый — через порт своего вида.
  *
  *  - «Ждёт проведения» / «Проводится» старше 2 минут: документы проведены прямо в Quick
  *    Resto — акт «Проведён» (журнал от «Системы»), удалены — «Удалён», удалена часть —
@@ -11,6 +11,8 @@
  *  - Досылка: «сохранён» (отправка не записалась) и неотправленная правка — через 2 минуты,
  *    «Не отправлен» / «проверить» — не чаще раза в 10 минут (по `updated_at`, его двигает
  *    каждая попытка).
+ *  - Переработка с меткой `auto_post_by` проводится здесь, если форма не успела: дошедшая до
+ *    Quick Resto — через 2 минуты, прерванное проведение — раз в 10 минут.
  *  - Удалённые и отклонённые акты с неубранными черновиками — повтор удаления раз в 10 минут.
  *  - «Проведён» с ошибкой (отмена проведения прошла не по всем документам) — статус
  *    доводится до Quick Resto.
@@ -18,10 +20,12 @@
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
+import { autopostStockAct } from "./autopost.ts";
 import { loadScopedAct, portForAct, removeStockActDrafts, sendStockAct } from "./send.ts";
 import {
   refreshJournalQuietly,
   withActLock,
+  type ActCommands,
   type ActFollowUp,
   type ActScope,
   type QrPort,
@@ -39,6 +43,8 @@ export type ReconcileDeps = {
   /** Мс: после этого момента новые акты не начинаются (дедлайн тика). */
   deadline?: number;
   followUp?: ActFollowUp;
+  /** Серверные команды проведения для актов, которые проводятся сами. */
+  autopost?: ActCommands;
 };
 
 export type ReconcileSummary = {
@@ -207,7 +213,14 @@ async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summa
     const r = await sendStockAct(deps, brief.id);
     if (r.status === "pending") summary.sent += 1;
     else summary.sendFailed += 1;
+    if (r.status !== "pending") return;
+  } else if (!(brief.status === "pending" && age >= SEND_AGE_MS) && !(brief.status === "posting" && age >= RETRY_MS)) {
+    return;
   }
+  if (!brief.autoPost || !deps.autopost) return;
+  const posted = await autopostStockAct({ ...deps, commands: deps.autopost }, brief.id);
+  if (posted?.ok) summary.posted += 1;
+  else if (posted) summary.errors += 1;
 }
 
 /** Сверить, дослать и подчистить акты заведения `deps.scope`. Сбой акта не останавливает остальные. */

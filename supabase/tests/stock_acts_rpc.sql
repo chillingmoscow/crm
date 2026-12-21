@@ -105,8 +105,8 @@ begin
   if to_regprocedure('private.stock_act_apply_payer(bigint)') is not null then
     raise exception 'FAIL 3a: apply_payer still matches by QR number alone';
   end if;
-  if has_function_privilege('anon', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz)', 'execute')
-     or not has_function_privilege('authenticated', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz)', 'execute') then
+  if has_function_privilege('anon', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz,uuid)', 'execute')
+     or not has_function_privilege('authenticated', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz,uuid)', 'execute') then
     raise exception 'FAIL 4: stock_act_save grants';
   end if;
 end $test$;

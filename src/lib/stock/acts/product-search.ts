@@ -39,6 +39,11 @@ export function productSearchFilter(query: string): string | null {
   return parts.length ? `and(${parts.join(",")})` : null;
 }
 
+/** Фильтр для `.or(...)`: названия, которые начинаются с одной из категорий шаблона переработки. */
+export function categoryFilter(categories: readonly string[]): string {
+  return categories.map((c) => `name.ilike.${quoted(`${c.replace(/[\\%_]/g, (x) => `\\${x}`)}%`)}`).join(",");
+}
+
 /** Что это за позиция: в каталоге «Coca-Cola» есть и ингредиентом, и блюдом, — без подписи их не различить. */
 export const PRODUCT_KIND_LABEL: Record<string, string> = {
   ingredient: "Ингредиент",
@@ -65,4 +70,17 @@ export function rankProducts<T extends { name: string; kind: string }>(rows: rea
   const needle = plain(query);
   const rank = (r: T) => (r.kind === "modifier" ? 2 : 0) + (plain(r.name).startsWith(needle) ? 0 : 1);
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ru"));
+}
+
+/**
+ * Поиск по уже загруженным позициям (переработка: табаки шаблона с остатком склада): те же
+ * слова в любом порядке, «ё» = «е». Сначала то, что есть на складе, дальше по алфавиту.
+ */
+export function filterProducts<T extends { name: string; stock: number | null }>(rows: readonly T[], query: string): T[] {
+  const words = productSearchWords(query).map(plain);
+  if (words.length === 0) return [];
+  const empty = (r: T) => (r.stock !== null && r.stock <= 0 ? 1 : 0);
+  return rows
+    .filter((r) => words.every((w) => plain(r.name).includes(w)))
+    .sort((a, b) => empty(a) - empty(b) || a.name.localeCompare(b.name, "ru"));
 }

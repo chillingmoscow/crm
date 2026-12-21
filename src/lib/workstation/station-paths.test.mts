@@ -5,7 +5,7 @@ import { STATION_HOME, STATION_PATHS, isStationNavActive, isStationNotification,
 test("разделы станции — Главная, Резервы, Гости, График, База знаний, Списания", () => {
   assert.deepEqual(
     STATION_PATHS.map((s) => s.path),
-    ["/station", "/crm/hall", "/crm/guests", "/schedule", "/knowledge", "/documents/writeoffs", "/documents/cooking"],
+    ["/station", "/crm/hall", "/crm/guests", "/schedule", "/knowledge", "/documents/writeoffs", "/documents/cooking", "/documents/processing"],
   );
   assert.equal(STATION_HOME, "/station");
 });
@@ -41,6 +41,7 @@ test("похожий префикс — не раздел станции", () =>
 test("списания: свои акты открыты, журнал списаний — нет", () => {
   assert.equal(isStationPath("/documents/writeoffs"), true);
   assert.equal(isStationPath("/documents/cooking"), true);
+  assert.equal(isStationPath("/documents/processing"), true);
   assert.equal(isStationPath("/documents/writeoffs?create=1"), true);
   assert.equal(isStationPath("/documents"), false);
   assert.equal(isStationPath("/documents/inventory"), false);

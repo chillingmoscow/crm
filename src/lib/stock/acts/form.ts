@@ -1,12 +1,15 @@
-// Форма акта списания и приготовления на телефоне и станции: чистые правила без React —
+// Форма акта списания, приготовления и переработки на телефоне и станции: чистые правила без React —
 // разбор количества, подсказка единицы, готовность к отправке, состав приготовления,
 // статус в «Моих актах», размер сжатого фото и разбор черновика после обновления приложения.
 
 import { round5 } from "./cooking.ts";
+import { ruleFor, smallUnit, type ProcessingTemplateView } from "./processing.ts";
 import { validDate, zonedParts } from "../../sales/time.ts";
 
 export const MAX_QUANTITY = 10_000;
 export const MAX_LINES = 50;
+/** За раз переносят по 30–40 табаков: запас больше, чем у списания (в базе — столько же). */
+export const maxLines = (kind: ActKind) => (kind === "processing" ? 100 : MAX_LINES);
 export const MAX_PHOTOS = 20;
 export const MAX_COMMENT = 1000;
 /** Длинная сторона фото после сжатия на устройстве. */
@@ -31,9 +34,8 @@ export type ActFormLine = {
   /** Как набрал человек: «0,35». */
   quantity: string;
 };
-/** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
-export type ActKind = "writeoff" | "cooking";
-const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+export type ActKind = "writeoff" | "cooking" | "processing";
+const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление", processing: "Переработка" };
 /** Раздел «Документы» каждого вида: названия и подписи. */
 export const ACT_SECTION: Record<
   ActKind,
@@ -53,12 +55,20 @@ export const ACT_SECTION: Record<
     queueEmpty: "Новые приготовления сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши приготовления за последние 30 дней",
   },
+  processing: {
+    title: "Акты переработки",
+    href: "/documents/processing",
+    noAccess: "Нет доступа к актам переработки",
+    queueEmpty: "Новые переработки сотрудников появятся здесь",
+    mineEmpty: "Здесь будут ваши переработки за последние 30 дней",
+  },
 };
-/** Подписи всех видов акта из базы (`stock_acts.kind`), включая «переработку» без формы. */
-const STORED_KIND_LABEL: Record<string, string> = { ...ACT_KIND_LABEL, processing: "Переработка" };
+export function isActKind(kind: unknown): kind is ActKind {
+  return typeof kind === "string" && Object.hasOwn(ACT_KIND_LABEL, kind);
+}
 /** Вид акта из базы: подпись или «Акт», если вид незнакомый. */
 export function actKindLabel(kind: string): string {
-  return Object.hasOwn(STORED_KIND_LABEL, kind) ? STORED_KIND_LABEL[kind] : "Акт";
+  return isActKind(kind) ? ACT_KIND_LABEL[kind] : "Акт";
 }
 
 export type ActForm = {
@@ -69,8 +79,10 @@ export type ActForm = {
   actId: string | null;
   revision: number | null;
   lines: ActFormLine[];
-  /** Причина — одна на весь акт; у приготовления её нет. */
+  /** Причина — одна на весь акт; только у списания. */
   reasonExternalId: number | null;
+  /** Переработка: выбранный шаблон; null — первый из настроек. */
+  templateId: string | null;
   /** Фото акта целиком: разбитое снимают вместе. */
   photos: ActFormPhoto[];
   /** Выбранные дата и время по поясу заведения; null — сейчас, а у правки — прежние. */
@@ -95,6 +107,8 @@ export type ActFormSetup = {
   fromPhone: boolean;
   /** Человек проводит акты: в форме есть «Сохранить и провести». */
   canPost: boolean;
+  /** Шаблоны переработки заведения. */
+  templates: ProcessingTemplateView[];
   /** Пояс заведения: в нём показываем и вводим дату акта. */
   timezone: string;
 };
@@ -109,15 +123,27 @@ export function isPhoneUserAgent(ua: string | null | undefined): boolean {
 
 export const NOT_CONFIGURED_TEXT = "Списание пока не настроено — обратитесь к управляющему";
 export const COOKING_NOT_CONFIGURED_TEXT = "Приготовление пока не настроено — обратитесь к управляющему";
+export const TEMPLATE_GONE_TEXT = "Шаблон этого акта убрали из настроек — выберите другой";
+export const PROCESSING_NOT_CONFIGURED_TEXT = "Переработка пока не настроена — обратитесь к управляющему";
 
 /**
  * Вид акта в заведении не настроен: форма говорит об этом сразу, вместо позиций, — база всё
  * равно не примет акт. Списанию нужны склад для актов и хотя бы одна причина, приготовлению —
- * только склад (причины у него нет).
+ * только склад (причины у него нет), переработке — шаблон.
  */
 export function setupBlocker(setup: ActFormSetup, kind: ActKind = "writeoff"): string | null {
+  if (kind === "processing") return setup.templates.length > 0 ? null : PROCESSING_NOT_CONFIGURED_TEXT;
   if (kind === "cooking") return setup.storeConfigured ? null : COOKING_NOT_CONFIGURED_TEXT;
   return !setup.storeConfigured || setup.reasons.length === 0 ? NOT_CONFIGURED_TEXT : null;
+}
+
+/**
+ * Шаблон формы: выбранный, а если его нет — первый. Правка — исключение: шаблон акта убрали из
+ * настроек, и подставить другой молча значило бы сменить акту склады. Там выбирает человек.
+ */
+export function activeTemplate(form: ActForm, templates: readonly ProcessingTemplateView[]): ProcessingTemplateView | null {
+  if (form.kind !== "processing") return null;
+  return templates.find((t) => t.id === form.templateId) ?? (form.actId ? null : (templates[0] ?? null));
 }
 
 export function emptyLine(key: string): ActFormLine {
@@ -133,6 +159,7 @@ export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActFo
     revision: null,
     lines: [],
     reasonExternalId: null,
+    templateId: null,
     photos: [],
     when: null,
     occurredAt: null,
@@ -169,8 +196,23 @@ export function parseActQuantity(raw: string): number | null {
   return value;
 }
 
-/** Количество для поля: «0,35», «2». */
-export function quantityText(value: number): string {
+/**
+ * Количество строки в единице каталога. Переработку вводят в граммах и миллилитрах целыми:
+ * «200» — это 0,2 кг.
+ */
+export function lineQuantity(kind: ActKind, line: ActFormLine): number | null {
+  const small = kind === "processing" ? smallUnit(line.product?.unitName ?? null) : null;
+  if (!small) return parseActQuantity(line.quantity);
+  const text = line.quantity.replace(/[\s\u00a0]/g, "");
+  if (!/^\d+$/.test(text)) return null;
+  const value = Number(text) / small.factor;
+  return value > 0 && value <= MAX_QUANTITY ? value : null;
+}
+
+/** Количество для поля: «0,35», «2»; у переработки — в граммах: «200». */
+export function quantityText(value: number, kind: ActKind = "writeoff", unitName: string | null = null): string {
+  const small = kind === "processing" ? smallUnit(unitName) : null;
+  if (small) return String(Math.round(value * small.factor));
   return String(Math.round(value * 1000) / 1000).replace(".", ",");
 }
 
@@ -179,15 +221,14 @@ export function quantityText(value: number): string {
  * дальше — сам ввод в граммах («= 40 г»), чтобы не ошибиться нулём.
  */
 export function quantityHint(unitName: string | null, raw = ""): string | null {
-  const unit = (unitName ?? "").trim().toLowerCase().replace(/\.$/, "");
-  const small = unit === "кг" || unit === "килограмм" ? "г" : unit === "л" || unit === "литр" ? "мл" : null;
+  const small = smallUnit(unitName)?.label;
   if (!small) return null;
   if (!raw.trim()) return `0,35 = 350 ${small}`;
   const value = parseActQuantity(raw);
   return value !== null && value < 1 ? `= ${Math.round(value * 1000)} ${small}` : null;
 }
 
-type SetupRules = Pick<ActFormSetup, "reasons" | "fromPhone">;
+type SetupRules = Pick<ActFormSetup, "reasons" | "fromPhone"> & Partial<Pick<ActFormSetup, "templates">>;
 
 /**
  * Списание с телефона: ответственный не видел, что случилось, поэтому нужны комментарий и фото.
@@ -270,6 +311,9 @@ export function submitBlocker(
   // По порядку полей формы (дату проверяет `whenIssue`): причина, позиции, фото, комментарий.
   if (form.kind === "writeoff" && !setup.reasons.some((r) => r.externalId === form.reasonExternalId))
     return "Выберите причину";
+  const template = activeTemplate(form, setup.templates ?? []);
+  if (form.kind === "processing" && !template)
+    return form.actId && setup.templates?.length ? TEMPLATE_GONE_TEXT : PROCESSING_NOT_CONFIGURED_TEXT;
   const lines = meaningfulLines(form.lines);
   if (lines.length === 0) return "Добавьте позицию";
   if (form.comment.length > MAX_COMMENT) return "Комментарий — не длиннее 1000 символов";
@@ -279,9 +323,16 @@ export function submitBlocker(
       : `${line.product?.name ?? "Позиция"}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   for (const line of lines) {
     if (!line.product) return "Выберите позицию";
-    if (parseActQuantity(line.quantity) === null) return numbered(line, "Укажите количество");
+    if (lineQuantity(form.kind, line) === null) {
+      const small = form.kind === "processing" && line.quantity.trim() ? smallUnit(line.product.unitName) : null;
+      return numbered(line, small ? `Укажите ${small.label === "г" ? "граммы" : "миллилитры"} целым числом` : "Укажите количество");
+    }
   }
-  if (form.kind !== "cooking") {
+  if (template) {
+    const alien = lines.find((line) => !ruleFor(template.results, line.product?.name ?? ""));
+    return alien ? numbered(alien, `Не подходит к шаблону «${template.name}»`) : null;
+  }
+  if (form.kind === "writeoff") {
     if (photoRequired(form, setup) && form.photos.length === 0) return "Приложите фото";
     return commentRequired(form, setup) && !form.comment.trim() ? "Напишите в комментарии, что случилось" : null;
   }
@@ -383,7 +434,7 @@ export function meaningfulLines(lines: readonly ActFormLine[]): ActFormLine[] {
 export function toSaveLines(form: ActForm) {
   return meaningfulLines(form.lines).map((l) => ({
     productId: l.product!.id,
-    quantity: parseActQuantity(l.quantity)!,
+    quantity: lineQuantity(form.kind, l)!,
   }));
 }
 
@@ -399,8 +450,12 @@ export function formHasInput(form: ActForm): boolean {
 export type ActStatusTone = "neutral" | "info" | "success" | "warning" | "danger";
 export type ActStatusView = { label: string; tone: ActStatusTone; editable: boolean; resend: boolean };
 
-/** Статус акта для автора. Удалённые в «Моих актах» не показываются (`null`). */
-export function actStatusView(status: string): ActStatusView | null {
+/**
+ * Статус акта для автора. Удалённые в «Моих актах» не показываются (`null`). `inProgress` —
+ * переработка, которая отправляется и проводится сама (`isActInProgress`): менять её рано.
+ */
+export function actStatusView(status: string, inProgress = false): ActStatusView | null {
+  if (inProgress) return { label: "Проводится", tone: "info", editable: false, resend: false };
   switch (status) {
     case "pending":
       return { label: "Ждёт проведения", tone: "info", editable: true, resend: false };
@@ -480,12 +535,12 @@ export function readFormDraft(raw: unknown): ActForm | null {
   const actId = typeof d.actId === "string" && UUID.test(d.actId) ? d.actId : null;
   const revision = typeof d.revision === "number" && Number.isSafeInteger(d.revision) && d.revision > 0 ? d.revision : null;
   if (actId && revision === null) return null;
-  if (d.kind !== undefined && d.kind !== "writeoff" && d.kind !== "cooking") return null;
-  const kind: ActKind = d.kind === "cooking" ? "cooking" : "writeoff";
+  if (d.kind !== undefined && !isActKind(d.kind)) return null;
+  const kind: ActKind = isActKind(d.kind) ? d.kind : "writeoff";
   if (!Array.isArray(d.lines)) return null;
   // Строка без позиции — из прежней формы: в новой строка появляется вместе с позицией.
   const lines = d.lines
-    .slice(0, MAX_LINES)
+    .slice(0, maxLines(kind))
     .map((l, i) => readLine(l, `l${i}`))
     .filter((l): l is ActFormLine => l !== null && l.product !== null);
   // Черновик прежней формы: причина и фото лежали в строках. Причину берём, если она одна.
@@ -500,6 +555,7 @@ export function readFormDraft(raw: unknown): ActForm | null {
     revision: actId ? revision : null,
     lines,
     reasonExternalId: kind === "writeoff" ? reason : null,
+    templateId: kind === "processing" && typeof d.templateId === "string" && UUID.test(d.templateId) ? d.templateId : null,
     photos: photos.slice(0, MAX_PHOTOS),
     when: readWhen(d.when),
     occurredAt: actId && typeof d.occurredAt === "string" && Number.isFinite(Date.parse(d.occurredAt)) ? d.occurredAt : null,

@@ -19,6 +19,16 @@ export type StockActCard = {
   createdAt: string;
   /** Списание оформили с телефона: фото и комментарий обязательны и при правке. */
   fromPhone: boolean;
+  /** Проводится сам, без ответственного (переработка до первого проведения). */
+  autoPost: boolean;
+  /** Переработка: шаблон, склады и что получилось; `lines` у неё — то, что ушло. */
+  processing: {
+    templateId: string | null;
+    name: string;
+    fromStore: string | null;
+    toStore: string | null;
+    results: Array<{ id: string; name: string; unitName: string | null; quantity: number }>;
+  } | null;
   comment: string | null;
   lines: Array<{
     id: string;
@@ -56,6 +66,9 @@ export type RawAct = {
   occurred_at: string;
   created_at: string;
   from_phone: boolean;
+  auto_post_by?: string | null;
+  template_id?: string | null;
+  template_name?: string | null;
   comment: string | null;
   payer_pool: PayerPool | null;
   payer_key: string | null;
@@ -71,6 +84,8 @@ export type RawLine = {
   unit_name: string | null;
   quantity: number | string;
   reason_external_id: number | string | null;
+  role?: string;
+  store_external_id?: number | string | null;
 };
 export type RawPhoto = { act_id: string; line_id: string | null; file_id: string; position: number };
 export type RawDoc = { act_id: string; qr_number: string | null; deleted: boolean };
@@ -83,6 +98,8 @@ export type CardSources = {
   authors: Map<string, { name: string; avatarUrl: string | null }>;
   /** Внешний id причины → название. */
   reasons: Map<number, string>;
+  /** Внешний id склада → название (для переработки). */
+  stores?: Map<number, string>;
   /** `account_files.id` → адрес картинки. */
   fileUrls: Map<string, string>;
   /** `ingredients.id` → адрес фото из каталога. */
@@ -113,7 +130,11 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
   const docsByAct = group(src.docs);
 
   return src.acts.map((act) => {
-    const lines = [...(linesByAct.get(act.id) ?? [])].sort((a, b) => a.position - b.position);
+    const all = [...(linesByAct.get(act.id) ?? [])].sort((a, b) => a.position - b.position);
+    const results = act.kind === "processing" ? all.filter((l) => l.role === "in") : [];
+    const lines = results.length > 0 ? all.filter((l) => l.role !== "in") : all;
+    const storeOf = (line: RawLine | undefined) =>
+      line?.store_external_id == null ? null : (src.stores?.get(Number(line.store_external_id)) ?? null);
     const photos = [...(photosByAct.get(act.id) ?? [])].sort((a, b) => a.position - b.position);
     const lineOrder = new Map(lines.map((l, i) => [l.id, i]));
     const orderedPhotos = [...photos].sort(
@@ -147,6 +168,17 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       occurredAt: act.occurred_at,
       createdAt: act.created_at,
       fromPhone: act.from_phone,
+      autoPost: (act.auto_post_by ?? null) !== null,
+      processing:
+        act.kind === "processing"
+          ? {
+              templateId: act.template_id ?? null,
+              name: act.template_name ?? "Переработка",
+              fromStore: storeOf(lines[0]),
+              toStore: storeOf(results[0]),
+              results: results.map((l) => ({ id: l.id, name: l.product_name, unitName: l.unit_name, quantity: Number(l.quantity) })),
+            }
+          : null,
       comment: act.comment,
       lines: lines.map((line) => ({
         id: line.id,
@@ -168,7 +200,8 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       payer: act.payer_pool ? { pool: act.payer_pool, key: act.payer_key } : null,
       qrNumbers: (docsByAct.get(act.id) ?? [])
         .filter((d) => !d.deleted && d.qr_number)
-        .map((d) => d.qr_number as string),
+        .map((d) => d.qr_number as string)
+        .sort((x, y) => x.localeCompare(y, "ru", { numeric: true })),
       lastError: act.last_error,
       rejectReason: act.reject_reason ?? null,
     };

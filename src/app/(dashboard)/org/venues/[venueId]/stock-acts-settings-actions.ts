@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
+import { categoryOf, parseProcessingTemplates, type ProcessingTemplate } from "@/lib/stock/acts/processing";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/types/database";
@@ -26,8 +27,17 @@ export type StockActsSettings = {
 
 const NO_RIGHTS = "Нет права менять настройки заведения";
 
-/** Настройки актов заведения: читает сервер после проверки права в этом заведении. */
-async function readSettings(venueId: string): Promise<StockActsSettings> {
+export type ProcessingSettings = {
+  stores: StockActsStore[];
+  /** Ингредиенты каталога — для позиции результата. */
+  products: Array<{ id: string; name: string; unitName: string | null }>;
+  /** Начала названий до « / » и сколько позиций в каждом. */
+  categories: Array<{ name: string; count: number }>;
+  templates: ProcessingTemplate[];
+};
+
+/** Аккаунт того, кто управляет этим заведением; иначе — отказ. */
+async function requireManager(venueId: string): Promise<string> {
   const [user, accountId] = await Promise.all([getCachedUser(), getCachedActiveAccountId()]);
   if (!user || !accountId) throw new Error("Не авторизован");
   const supabase = await createClient();
@@ -36,6 +46,12 @@ async function readSettings(venueId: string): Promise<StockActsSettings> {
     p_permission_code: "org.manage_venues",
   });
   if (can !== true) throw new Error(NO_RIGHTS);
+  return accountId;
+}
+
+/** Настройки актов заведения: читает сервер после проверки права в этом заведении. */
+async function readSettings(venueId: string): Promise<StockActsSettings> {
+  const accountId = await requireManager(venueId);
 
   const admin = asLooseDb(createAdminClient());
   const [stores, groups, reasons, rules] = await Promise.all([
@@ -129,4 +145,66 @@ export async function saveStockActsSettings(
     revalidatePath(`/org/venues/${venueId}`);
     return readSettings(venueId);
   }, "Не удалось сохранить настройки актов");
+}
+
+async function readProcessing(venueId: string): Promise<ProcessingSettings> {
+  const accountId = await requireManager(venueId);
+  const admin = asLooseDb(createAdminClient());
+  const [stores, products, rules] = await Promise.all([
+    admin
+      .from<Array<{ external_id: string; title: string }>>("stores")
+      .select("external_id,title")
+      .eq("account_id", accountId)
+      .eq("local_venue_id", venueId)
+      .is("archived_at", null)
+      .order("title"),
+    fetchAllRows(() =>
+      admin
+        .from<Array<{ id: string; name: string; measure_unit_name: string | null }>>("ingredients")
+        .select("id,name,measure_unit_name")
+        .eq("account_id", accountId)
+        .eq("kind", "ingredient")
+        .is("archived_at", null)
+        .order("name")
+        .order("id"),
+    ),
+    admin
+      .from<{ processing_templates: unknown } | null>("stock_store_rules")
+      .select("processing_templates")
+      .eq("account_id", accountId)
+      .eq("venue_id", venueId)
+      .maybeSingle(),
+  ]);
+  if (stores.error || rules.error) throw new Error("Не удалось загрузить шаблоны переработки");
+  const categories = new Map<string, number>();
+  for (const p of products) {
+    const name = categoryOf(p.name);
+    // Категория — это начало названия до « / »: у позиции без него категории нет.
+    if (name && name !== p.name.trim() && !/[[\]/]/.test(name)) categories.set(name, (categories.get(name) ?? 0) + 1);
+  }
+  return {
+    stores: (stores.data ?? [])
+      .map((s) => ({ externalId: Number(s.external_id), title: s.title }))
+      .filter((s) => Number.isFinite(s.externalId)),
+    products: products.map((p) => ({ id: p.id, name: p.name, unitName: p.measure_unit_name })),
+    categories: [...categories].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name, "ru")),
+    templates: parseProcessingTemplates(rules.data?.processing_templates),
+  };
+}
+
+export async function loadProcessingSettings(venueId: string): Promise<ActionResult<ProcessingSettings>> {
+  return actionResult(() => readProcessing(venueId), "Не удалось загрузить шаблоны переработки");
+}
+
+export async function saveProcessingSettings(
+  venueId: string,
+  templates: ProcessingTemplate[],
+): Promise<ActionResult<ProcessingSettings>> {
+  return actionResult(async () => {
+    const supabase = asLooseDb(await createClient());
+    const { error } = await supabase.rpc("stock_processing_settings_save", { p_venue: venueId, p_templates: templates });
+    if (error) throw new Error(error.message);
+    revalidatePath(`/org/venues/${venueId}`);
+    return readProcessing(venueId);
+  }, "Не удалось сохранить шаблоны переработки");
 }

@@ -73,6 +73,7 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   // Акты из Sheerly ждут того, кто их проводит.
   stock_writeoffs: (can) => can("stock.post_acts"),
   stock_cooking: (can) => can("stock.post_acts"),
+  stock_processing: (can) => can("stock.post_acts"),
   // Разносит тот, у кого есть право; журнал со списком — за `inventory.view_results`.
   writeoff_payers: (can) => can("inventory.assign_writeoff_pool") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
@@ -91,11 +92,17 @@ type MedicalRow = {
     | null;
 };
 
+const PENDING_KIND = {
+  writeoff: "stock_writeoffs",
+  cooking: "stock_cooking",
+  processing: "stock_processing",
+} as const satisfies Record<ActKind, AttentionKind>;
+
 async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<AttentionItem | null> {
   const { count, oldestAt } = await readPendingActs(asLooseDb(await createClient()), ctx.venueId, kind);
   if (!count) return null;
   return {
-    kind: kind === "cooking" ? "stock_cooking" : "stock_writeoffs",
+    kind: PENDING_KIND[kind],
     count,
     tone: "warning",
     title: stockActsTitle(count, kind),
@@ -285,6 +292,8 @@ const SOURCES: Record<AttentionKind, Source> = {
   // Resto): списания и приготовления — разные документы, у каждого свой пункт.
   stock_writeoffs: (ctx) => pendingActsItem(ctx, "writeoff"),
   stock_cooking: (ctx) => pendingActsItem(ctx, "cooking"),
+  // Переработка проводится сама; сюда попадает отменённая или та, что не прошла.
+  stock_processing: (ctx) => pendingActsItem(ctx, "processing"),
 
   // Проведённые списания Quick Resto, у которых не выбрано, кто платит: пока такие есть,
   // удержание за месяц не посчитать. Правило — то же, что у журнала (`writeoffPoolState`).

@@ -9,7 +9,9 @@ import { auditModuleOf } from "./modules.ts";
 import { STOCK_ACT_AUDIT_CODES, stockActPhrase } from "./stock-acts-text.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const SQL = readFileSync(join(root, "supabase/migrations/526_stock_acts_rpc.sql"), "utf8");
+const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql"]
+  .map((name) => readFileSync(join(root, "supabase/migrations", name), "utf8"))
+  .join("\n");
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -19,7 +21,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("у каждого кода stock.acts.* из миграции 526 и кода приложения есть фраза, и наоборот", () => {
+test("у каждого кода stock.acts.* из миграций 526, 533 и кода приложения есть фраза, и наоборот", () => {
   const used = new Set<string>(SQL.match(/'stock\.acts\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
   for (const file of sourceFiles(join(root, "src/lib/stock/acts"))) {
     if (file.endsWith(".test.mts")) continue;
@@ -61,5 +63,13 @@ test("фразы", () => {
     }).lines,
     ["Склад по умолчанию изменён", "Причины списания: изменено 1 причина"],
   );
+  assert.deepEqual(
+    stockActPhrase("stock.acts.settings_saved", {
+      before: { processingTemplates: [] },
+      after: { processingTemplates: [{ name: "Табак: Сейф → Зал" }] },
+    }),
+    { text: "изменил(а) шаблоны переработки", lines: ["Шаблоны: Табак: Сейф → Зал"] },
+  );
+  assert.equal(stockActPhrase("stock.acts.posted", { kind: "processing" }).text, "провёл(а) акт переработки");
   assert.equal(stockActPhrase("stock.acts.created", {}).text, "оформил(а) акт списания");
 });

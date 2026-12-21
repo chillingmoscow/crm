@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, CalendarClock, Hash, MessageSquare, Tag } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, CalendarClock, Hash, MessageSquare, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -25,6 +25,7 @@ import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { actKindLabel, actStatusView, formatComponentQuantity } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
 import type { PayerPool } from "@/lib/stock/acts/ports";
 import type { WithdrawMove, WithdrawResult } from "@/lib/stock/acts/withdraw";
 import { cn } from "@/lib/utils";
@@ -150,10 +151,13 @@ export function ActCard({
   onEdit: (card: StockActCard) => void;
   onChanged: () => Promise<unknown> | void;
 }) {
-  const view = actStatusView(card.status);
+  // Переработка отправляется и проводится сама: пока это идёт, делать с ней нечего.
+  const inProgress = isActInProgress(card);
+  const view = actStatusView(card.status, inProgress);
   const isWriteoff = card.kind === "writeoff";
   const isCooking = card.kind === "cooking";
-  const unsent = UNSENT.has(card.status);
+  const isProcessing = card.kind === "processing";
+  const unsent = UNSENT.has(card.status) && !inProgress;
   const posted = card.status === "posted";
   const posting = card.status === "posting";
   const rejected = card.status === "rejected";
@@ -162,7 +166,7 @@ export function ActCard({
   const [stock, setStock] = useState<StockState>({ kind: "loading" });
   const [stockAttempt, setStockAttempt] = useState(0);
   useEffect(() => {
-    if (posted || rejected || !canPost) return;
+    if (posted || rejected || inProgress || !canPost) return;
     let active = true;
     setStock({ kind: "loading" });
     loadStockActStock(card.id)
@@ -174,7 +178,7 @@ export function ActCard({
     return () => {
       active = false;
     };
-  }, [card.id, card.revision, posted, rejected, canPost, stockAttempt]);
+  }, [card.id, card.revision, posted, rejected, inProgress, canPost, stockAttempt]);
   // Дату акта выбрали другую: показываем, когда его внесли на самом деле.
   const backdated = Math.abs(Date.parse(card.createdAt) - Date.parse(card.occurredAt)) > 60 * 60_000;
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
@@ -264,7 +268,8 @@ export function ActCard({
       "resend",
       async () => {
         const r = unwrapAction(await retrySendStockAct(card.id));
-        if (r.status === "pending") toast.success("Акт отправлен и ждёт проведения");
+        if (r.status === "posted") toast.success("Акт проведён");
+        else if (r.status === "pending" && !isProcessing) toast.success("Акт отправлен и ждёт проведения");
         else toast.warning("Quick Resto пока не принял акт", { description: r.error ?? "Отправим ещё раз автоматически" });
         await onChanged();
         setStockAttempt((n) => n + 1);
@@ -321,7 +326,7 @@ export function ActCard({
 
   const author = card.author.name;
   // Проводимый акт меняет только тот, кто проводит; отклонённый — только смотрят.
-  const idle = rejected || (!canPost && (posted || posting));
+  const idle = rejected || inProgress || (!canPost && (posted || posting));
   const footer = idle ? undefined : (
     <div className="flex w-full flex-col gap-3">
       {error ? (
@@ -362,18 +367,16 @@ export function ActCard({
             >
               {own ? "Удалить" : "Отклонить"}
             </Button>
-            {(isWriteoff || isCooking) && (
-              <Button
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => {
-                  onClose();
-                  onEdit(card);
-                }}
-              >
-                Изменить
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => {
+                onClose();
+                onEdit(card);
+              }}
+            >
+              Изменить
+            </Button>
           </>
         )}
         {unsent && (
@@ -414,6 +417,11 @@ export function ActCard({
           <DrawerSummaryItem icon={<DrawerAvatar name={author} src={card.author.avatarUrl} />} avatar label="Оформил">
             {author}
           </DrawerSummaryItem>
+          {card.processing?.fromStore && card.processing.toStore && (
+            <DrawerSummaryItem icon={<ArrowLeftRight />} label={card.processing.name}>
+              {card.processing.fromStore} → {card.processing.toStore}
+            </DrawerSummaryItem>
+          )}
           {card.qrNumbers.length > 0 && (
             <DrawerSummaryItem icon={<Hash />} label="Номер в Quick Resto">
               {card.qrNumbers.join(", ")}
@@ -441,13 +449,18 @@ export function ActCard({
             Акт отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}. Если нужно, оформите новый
           </p>
         )}
-        {unsent && (
-          <p role="note" className={warningClass}>
-            Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически. Провести акт
-            можно после отправки
+        {inProgress && (
+          <p role="status" className="rounded-lg border p-3 text-sm text-muted-foreground">
+            Проводим акт в Quick Resto. Обычно это меньше минуты
           </p>
         )}
-        {posting && (
+        {unsent && (
+          <p role="note" className={warningClass}>
+            Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически.{" "}
+            {card.autoPost ? "Проведётся он тоже сам" : "Провести акт можно после отправки"}
+          </p>
+        )}
+        {posting && !inProgress && (
           <p role="note" className={warningClass}>
             Проведение не закончилось{card.lastError ? `: ${card.lastError}` : ""}. Проведите ещё раз — продолжим с
             того, что не провелось
@@ -462,13 +475,32 @@ export function ActCard({
           <p role="note" className={cn(warningClass, "flex gap-2")}>
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
             <span>
-              {isCooking ? "На складе меньше, чем нужно по техкарте:" : "На складе меньше, чем списываем:"}{" "}
+              {isCooking
+                ? "На складе меньше, чем нужно по техкарте:"
+                : isProcessing
+                  ? "На складе меньше, чем перекладываем:"
+                  : "На складе меньше, чем списываем:"}{" "}
               {shortages.join(", ")}. Провести всё равно можно — остаток уйдёт в минус
             </span>
           </p>
         )}
 
-        <DrawerSection title={`${isCooking ? "Что получилось" : "Позиции"} · ${card.lines.length}`}>
+        {card.processing && card.processing.results.length > 0 && (
+          <DrawerSection title="Что получилось">
+            <ul className="space-y-2">
+              {card.processing.results.map((r) => (
+                <li key={r.id} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words">{r.name}</span>
+                  <span className="shrink-0 font-medium tabular-nums">{formatSmall(r.quantity, r.unitName)}</span>
+                </li>
+              ))}
+            </ul>
+          </DrawerSection>
+        )}
+
+        <DrawerSection
+          title={`${isCooking ? "Что получилось" : isProcessing ? "Что переложили" : "Позиции"} · ${card.lines.length}`}
+        >
           <ul className="divide-y">
             {card.lines.map((line) => {
               const level = levels.get(line.id);
@@ -484,9 +516,12 @@ export function ActCard({
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="break-words text-sm font-medium">{line.name}</p>
                     <p className="text-[13px] text-muted-foreground">
-                      {formatInventoryQuantity(line.quantity, line.unitName)}
+                      {isProcessing
+                        ? formatSmall(line.quantity, line.unitName)
+                        : formatInventoryQuantity(line.quantity, line.unitName)}
                     </p>
                     {!posted &&
+                      !inProgress &&
                       !isCooking &&
                       (stock.kind === "loading" ? (
                         <Skeleton className="h-4 w-40" />
@@ -498,7 +533,7 @@ export function ActCard({
               );
             })}
           </ul>
-          {!posted && (stock.kind === "error" || stock.kind === "unavailable") && (
+          {!posted && !inProgress && (stock.kind === "error" || stock.kind === "unavailable") && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>
                 Остаток не загрузился: {stock.kind === "error" ? stock.message : stock.reason}

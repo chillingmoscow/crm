@@ -19,11 +19,13 @@ import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import { ACT_SECTION, type ActFormSetup, type ActKind } from "@/lib/stock/acts/form";
+import { isActInProgress } from "@/lib/stock/acts/processing";
 import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 import { actsViewOptions, type ActsView } from "@/lib/stock/writeoff-acts";
 import { loadMyStockActs } from "../writeoffs/acts-actions";
 import { ActCard } from "../writeoffs/_components/act-card";
 import { ActList } from "./act-list";
+import { useActsProgress } from "./use-acts-progress";
 import { useMonthActs, type ActsLoadState, type InitialMonthActs } from "./use-month-acts";
 
 type ActsResult = ActionResult<StockActCard[]>;
@@ -95,6 +97,7 @@ export function MyActsSection({
   }, [venueId, kind]);
   const { openNew, openEdit, sheet } = useStockActSheet({ venueId, kind, initialSetup: setup, onSaved: reload });
   useCreateRequest(true, openNew);
+  useActsProgress(acts, reload);
 
   return (
     <PageFrame className="space-y-4">
@@ -159,12 +162,13 @@ export function StockActsSection({
   });
   const { openNew, openEdit, sheet } = useStockActSheet({ venueId, kind, initialSetup: setup, onSaved: reload });
   useCreateRequest(canCreate, openNew);
+  useActsProgress(acts, reload);
 
   const lists = useMemo(
     () => ({
       // Отклонённый акт — не документ: его видит только автор в «Моих».
       all: acts.filter((a) => a.status !== "rejected"),
-      pending: acts.filter((a) => isPendingAct(a.status)),
+      pending: acts.filter((a) => isPendingAct(a.status) && !isActInProgress(a)),
       mine: acts.filter((a) => a.author.id !== null && a.author.id === me),
     }),
     [acts, me],
@@ -290,7 +294,7 @@ export function StockActsSection({
           card={openAct ?? shownAct}
           own={shownAct.author.id !== null && shownAct.author.id === me}
           // Плательщика выбирают в журнале «Актов списаний»: здесь журнал не открыт, а у
-          // приготовления плательщика нет.
+          // приготовления и переработки плательщика нет.
           targets={NO_TARGETS}
           canAssign={false}
           timezone={timezone}

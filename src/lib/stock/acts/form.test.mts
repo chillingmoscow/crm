@@ -306,7 +306,8 @@ test("черновик: вид сохраняется, старый чернов
   delete legacy.kind;
   assert.equal(readFormDraft(legacy)?.kind, "writeoff");
   // Вид, которого форма не знает, — не списание: черновик не возвращается.
-  assert.equal(readFormDraft({ ...legacy, kind: "processing" }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: "transfer" }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: "processing" })?.kind, "processing");
   assert.equal(readFormDraft({ ...legacy, kind: 5 }), null);
   assert.equal(readFormDraft({ ...legacy, kind: "writeoff" })?.kind, "writeoff");
   // У приготовления причина из черновика не возвращается.

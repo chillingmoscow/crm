@@ -16,7 +16,7 @@ import {
 import { MyActsSection, StockActsSection } from "./stock-acts-section";
 
 /**
- * Раздел актов одного вида: «Акты приготовлений» целиком и «Акты списаний» у того, кому журнал
+ * Раздел актов одного вида: «Акты приготовлений» и «Акты переработки» целиком и «Акты списаний» у того, кому журнал
  * Quick Resto не открыт (сотрудник на телефоне и на станции). Кто оформляет, видит свои акты;
  * кто проводит — все акты месяца и фильтр по ним.
  */
@@ -24,7 +24,7 @@ export async function StockActsPage({ kind }: { kind: ActKind }) {
   if (!(await getCachedUser())) redirect("/login");
   const section = ACT_SECTION[kind];
   const can = await getCachedPermissionChecker();
-  const canCreate = can("stock.create_acts");
+  const canCreate = can(kind === "processing" ? "stock.create_processing" : "stock.create_acts");
   const canPost = can("stock.post_acts");
   const ctx = canCreate || canPost ? await getHomeContext() : null;
   if (!ctx)

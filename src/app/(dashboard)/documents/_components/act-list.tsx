@@ -7,6 +7,7 @@ import { ProductPhoto } from "@/components/shared/stock-acts/product-photo";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { actStatusView } from "@/lib/stock/acts/form";
+import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
 import type { StockActCard } from "@/lib/stock/acts/card";
 
 /**
@@ -28,11 +29,14 @@ export function ActList({
   return (
     <ul className="space-y-3" aria-label={label}>
       {acts.map((card) => {
-        const view = actStatusView(card.status);
-        const previews = card.lines
-          .map((l) => ({ id: l.id, url: l.catalogPhotoUrl, name: l.name }))
-          .slice(0, 4);
-        const names = card.lines.map((l) => l.name);
+        const view = actStatusView(card.status, isActInProgress(card));
+        // У переработки важно, что получилось, — табаков в ней десятки, и фото у них нет.
+        const previews = card.processing
+          ? []
+          : card.lines.map((l) => ({ id: l.id, url: l.catalogPhotoUrl, name: l.name })).slice(0, 4);
+        const names = card.processing
+          ? card.processing.results.map((r) => `${r.name} — ${formatSmall(r.quantity, r.unitName)}`)
+          : card.lines.map((l) => l.name);
         return (
           <li key={card.id}>
             <button
@@ -53,7 +57,13 @@ export function ActList({
                   </p>
                   <ActPreview
                     comment={card.comment}
-                    lines={card.lines.map((l) => ({ id: l.id, name: l.name, unit: l.unitName, quantity: l.quantity }))}
+                    lines={card.lines.map((l) => ({
+                      id: l.id,
+                      name: l.name,
+                      unit: l.unitName,
+                      quantity: l.quantity,
+                      text: card.processing ? formatSmall(l.quantity, l.unitName) : undefined,
+                    }))}
                   >
                     <p className="break-words text-[13px] text-muted-foreground">
                       {names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ")}

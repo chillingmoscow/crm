@@ -5,6 +5,7 @@
  */
 
 import { countRu, pluralRu } from "../format/plural.ts";
+import type { ActKind } from "../stock/acts/form.ts";
 
 /** Источник пункта очереди. Порядок массива — порядок в очереди. */
 export const ATTENTION_KINDS = [
@@ -17,6 +18,7 @@ export const ATTENTION_KINDS = [
   "inventory_acts",
   "stock_writeoffs",
   "stock_cooking",
+  "stock_processing",
   "writeoff_payers",
   "payout_plan",
   "medical_books",
@@ -73,9 +75,11 @@ export function inventoryActsTitle(count: number): string {
   return `${countRu(count, "акт", "акта", "актов")} инвентаризации ${pluralRu(count, "не проведён", "не проведены", "не проведены")}`;
 }
 
+const ACTS_OF: Record<ActKind, string> = { writeoff: "списаний", cooking: "приготовлений", processing: "переработок" };
+
 /** «Не проведено списаний: 5» — акты одного вида из Sheerly, ждущие проведения. */
-export function stockActsTitle(count: number, kind: "writeoff" | "cooking"): string {
-  return `Не проведено ${kind === "cooking" ? "приготовлений" : "списаний"}: ${count.toLocaleString("ru-RU")}`;
+export function stockActsTitle(count: number, kind: ActKind): string {
+  return `Не проведено ${ACTS_OF[kind]}: ${count.toLocaleString("ru-RU")}`;
 }
 
 /** «Не выбрано, кто платит за списания: 3» — проведённые акты, по которым не понять плательщика. */

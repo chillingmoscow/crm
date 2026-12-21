@@ -18,9 +18,10 @@ export const PALETTE_ACTION_PERMISSIONS = {
   guest: ["crm.view_guests", "crm.manage_guests", "crm.view_guest_details"],
   // crm/hall/page.tsx: view_reservations; панель брони — canManage из crm_hall_day.
   reservation: ["crm.view_reservations", "crm.manage_reservations"],
-  // documents/writeoffs и documents/cooking: раздел и форма открыты тому, кто оформляет акты.
+  // documents/writeoffs, documents/cooking и documents/processing: раздел и форма открыты тому, кто оформляет акты.
   writeoff: ["stock.create_acts"],
   cooking: ["stock.create_acts"],
+  processing: ["stock.create_processing"],
   // people/staff/page.tsx: view_staff, панель — canInvite.
   casual: ["people.view_staff", "people.invite_staff"],
   counterparty: ["finance.view_counterparties", "finance.manage_counterparties"],

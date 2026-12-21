@@ -30,6 +30,7 @@ import { restoreVenue, type VenueArchiveImpact } from "../../actions";
 import { RecountThresholdsSection } from "./recount-thresholds-section";
 import { StockSettingsTab } from "./stock-settings-tab";
 import { StockActsSettings } from "./stock-acts-settings";
+import { ProcessingSettings } from "./processing-settings";
 import { VenueDangerZone } from "./venue-danger-zone";
 import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
@@ -333,6 +334,7 @@ export function VenueDetailPage({
                 />
                 <StockSettingsTab key={venue.id} venueId={venue.id} />
                 {canManageTables && <StockActsSettings key={`acts:${venue.id}`} venueId={venue.id} canEdit={!readOnly} />}
+                {canManageTables && <ProcessingSettings key={`processing:${venue.id}`} venueId={venue.id} canEdit={!readOnly} />}
               </TabsContent>
             )}
 

@@ -90,6 +90,7 @@ test("ПИН для рабочей станции: число и имена", ()
 test("акты Sheerly: сколько не проведено и самый старый", () => {
   assert.equal(stockActsTitle(1, "writeoff"), "Не проведено списаний: 1");
   assert.equal(stockActsTitle(5, "cooking"), "Не проведено приготовлений: 5");
+  assert.equal(stockActsTitle(2, "processing"), "Не проведено переработок: 2");
   assert.equal(nb(stockActsTitle(1200, "writeoff")), "Не проведено списаний: 1 200");
   const now = new Date("2026-12-20T09:00:00Z"); // 12:00 по Москве
   // Вчера 23:10 по Москве = 20:10 UTC.

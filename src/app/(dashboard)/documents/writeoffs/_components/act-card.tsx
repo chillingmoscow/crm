@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Hash, MessageSquare, Tag } from "lucide-react";
+import { AlertTriangle, CalendarClock, Hash, MessageSquare, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -118,6 +118,8 @@ export function ActCard({
       active = false;
     };
   }, [card.id, card.revision, posted, rejected, canPost, stockAttempt]);
+  // Дату акта выбрали другую: показываем, когда его внесли на самом деле.
+  const backdated = Math.abs(Date.parse(card.createdAt) - Date.parse(card.occurredAt)) > 60 * 60_000;
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
   const components = stock.kind === "ready" ? (stock.components ?? []) : [];
   const shortages = isCooking
@@ -370,6 +372,11 @@ export function ActCard({
           {card.qrNumbers.length > 0 && (
             <DrawerSummaryItem icon={<Hash />} label="Номер в Quick Resto">
               {card.qrNumbers.join(", ")}
+            </DrawerSummaryItem>
+          )}
+          {backdated && (
+            <DrawerSummaryItem icon={<CalendarClock />} label="Внесён в Sheerly">
+              {formatDayMonthTime(card.createdAt, new Date(), timezone)}
             </DrawerSummaryItem>
           )}
           {card.reason && (

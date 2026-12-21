@@ -3,10 +3,11 @@
 // статус в «Моих актах», размер сжатого фото и разбор черновика после обновления приложения.
 
 import { round5 } from "./cooking.ts";
+import { validDate, zonedParts } from "../../sales/time.ts";
 
 export const MAX_QUANTITY = 10_000;
 export const MAX_LINES = 50;
-export const MAX_PHOTOS = 10;
+export const MAX_PHOTOS = 20;
 export const MAX_COMMENT = 1000;
 /** Длинная сторона фото после сжатия на устройстве. */
 export const PHOTO_MAX_SIDE = 1600;
@@ -70,17 +71,29 @@ export type ActForm = {
   reasonExternalId: number | null;
   /** Фото акта целиком: разбитое снимают вместе. */
   photos: ActFormPhoto[];
-  /** Правка: у акта уже были фото — последнее снять нельзя. */
-  hadPhotos: boolean;
+  /** Выбранные дата и время по поясу заведения; null — сейчас, а у правки — прежние. */
+  when: ActWhen | null;
+  /** Правка: дата акта, с которой открыли (ISO). */
+  occurredAt: string | null;
+  /** Правка: акт оформляли с телефона — фото и комментарий обязательны и теперь. */
+  fromPhone: boolean;
   comment: string;
 };
+/** «2026-12-21» и «14:53» по поясу заведения. */
+export type ActWhen = { date: string; time: string };
 export type ActFormReason = { externalId: number; title: string; photoRequired: boolean };
 
 /**
  * Настройки заведения для формы: причины, задан ли склад для актов и телефон ли это — с него
- * фото обязательно (решает сервер: `isPhoneUserAgent`).
+ * фото и комментарий обязательны (решает сервер: `isPhoneUserAgent`).
  */
-export type ActFormSetup = { reasons: ActFormReason[]; storeConfigured: boolean; fromPhone: boolean };
+export type ActFormSetup = {
+  reasons: ActFormReason[];
+  storeConfigured: boolean;
+  fromPhone: boolean;
+  /** Пояс заведения: в нём показываем и вводим дату акта. */
+  timezone: string;
+};
 
 /**
  * Телефон ли это по строке браузера. Планшеты и компьютеры — нет: iPad представляется
@@ -117,7 +130,9 @@ export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActFo
     lines: [],
     reasonExternalId: null,
     photos: [],
-    hadPhotos: false,
+    when: null,
+    occurredAt: null,
+    fromPhone: false,
     comment: "",
   };
 }
@@ -168,15 +183,52 @@ export function quantityHint(unitName: string | null, raw = ""): string | null {
   return value !== null && value < 1 ? `= ${Math.round(value * 1000)} ${small}` : null;
 }
 
+type SetupRules = Pick<ActFormSetup, "reasons" | "fromPhone">;
+
 /**
- * Нужно ли фото: новое списание — с телефона, если причина его требует; с компьютера и со
- * станции — по желанию. У акта, где фото было, должно остаться хотя бы одно. То же правило
- * в базе (`stock_act_save`).
+ * Списание с телефона: ответственный не видел, что случилось, поэтому нужны комментарий и фото.
+ * С компьютера и со станции — по желанию. При правке важно, откуда акт оформили, а не откуда
+ * правят. То же правило в базе (`stock_act_save`).
  */
-export function photoRequired(form: ActForm, setup: Pick<ActFormSetup, "reasons" | "fromPhone">): boolean {
-  if (form.kind !== "writeoff") return false;
-  const reason = setup.reasons.find((r) => r.externalId === form.reasonExternalId);
-  return !!reason?.photoRequired && (form.actId ? form.hadPhotos : setup.fromPhone);
+export function commentRequired(form: ActForm, setup: SetupRules): boolean {
+  return form.kind === "writeoff" && (form.actId ? form.fromPhone : setup.fromPhone);
+}
+/** Фото — ещё и только для причин, которые его требуют (настройки заведения). */
+export function photoRequired(form: ActForm, setup: SetupRules): boolean {
+  return (
+    commentRequired(form, setup) &&
+    !!setup.reasons.find((r) => r.externalId === form.reasonExternalId)?.photoRequired
+  );
+}
+
+/** Дата и время акта для полей формы. */
+export function actWhen(at: string | number | Date, timezone: string): ActWhen {
+  const p = zonedParts(new Date(at), timezone);
+  return { date: p.date, time: `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}` };
+}
+const WHEN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Момент по дате и времени заведения, мс; null — дата или время не заполнены. */
+export function whenToMs(when: ActWhen, timezone: string): number | null {
+  if (!validDate(when.date) || !WHEN_TIME.test(when.time)) return null;
+  const wall = Date.parse(`${when.date}T${when.time}:00Z`);
+  let instant = wall;
+  for (let i = 0; i < 3; i++) {
+    const shown = actWhen(instant, timezone);
+    instant += wall - Date.parse(`${shown.date}T${shown.time}:00Z`);
+  }
+  return instant;
+}
+/** Насколько давней датой можно оформить акт (в базе — год). */
+export const MAX_BACKDATE_DAYS = 365;
+const FUTURE_SLACK_MS = 5 * 60_000;
+/** Что не так с выбранной датой; null — всё в порядке или дату не меняли. */
+export function whenIssue(when: ActWhen | null, timezone: string, now: number): string | null {
+  if (!when) return null;
+  const at = whenToMs(when, timezone);
+  if (at === null) return "Укажите дату и время";
+  if (at > now + FUTURE_SLACK_MS) return "Дата акта ещё не наступила";
+  if (at < now - MAX_BACKDATE_DAYS * 24 * 60 * 60_000) return "Дата акта — не раньше чем год назад";
+  return null;
 }
 
 export const NO_TECH_CARD_TEXT = "У позиции нет техкарты в Quick Resto";
@@ -208,9 +260,12 @@ export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
  */
 export function submitBlocker(
   form: ActForm,
-  setup: Pick<ActFormSetup, "reasons" | "fromPhone">,
+  setup: SetupRules,
   preview: CookingPreviewState | null = null,
 ): string | null {
+  // По порядку полей формы: причина, позиции, фото, комментарий.
+  if (form.kind === "writeoff" && !setup.reasons.some((r) => r.externalId === form.reasonExternalId))
+    return "Выберите причину";
   const lines = meaningfulLines(form.lines);
   if (lines.length === 0) return "Добавьте позицию";
   if (form.comment.length > MAX_COMMENT) return "Комментарий — не длиннее 1000 символов";
@@ -223,8 +278,8 @@ export function submitBlocker(
     if (parseActQuantity(line.quantity) === null) return numbered(line, "Укажите количество");
   }
   if (form.kind !== "cooking") {
-    if (!setup.reasons.some((r) => r.externalId === form.reasonExternalId)) return "Выберите причину";
-    return photoRequired(form, setup) && form.photos.length === 0 ? "Приложите фото" : null;
+    if (photoRequired(form, setup) && form.photos.length === 0) return "Приложите фото";
+    return commentRequired(form, setup) && !form.comment.trim() ? "Напишите в комментарии, что случилось" : null;
   }
   const current = currentCookingPreview(form, preview);
   if (!current) return PREVIEW_PENDING_TEXT;
@@ -330,7 +385,7 @@ export function toSaveLines(form: ActForm) {
 
 /** Есть ли в форме что терять (для «Очистить» и подтверждения). */
 export function formHasInput(form: ActForm): boolean {
-  return meaningfulLines(form.lines).length > 0 || form.photos.length > 0 || form.comment.trim() !== "";
+  return meaningfulLines(form.lines).length > 0 || form.reasonExternalId !== null || form.when !== null || form.photos.length > 0 || form.comment.trim() !== "";
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +457,10 @@ const readPhotos = (v: unknown): ActFormPhoto[] =>
           && UUID.test((p as ActFormPhoto).fileId) && typeof (p as ActFormPhoto).url === "string")
         .map((p) => ({ fileId: p.fileId, url: p.url }))
     : [];
+function readWhen(v: unknown): ActWhen | null {
+  const w = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  return w && typeof w.date === "string" && typeof w.time === "string" ? { date: w.date.slice(0, 10), time: w.time.slice(0, 5) } : null;
+}
 const readReason = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /**
@@ -438,7 +497,9 @@ export function readFormDraft(raw: unknown): ActForm | null {
     lines,
     reasonExternalId: kind === "writeoff" ? reason : null,
     photos: photos.slice(0, MAX_PHOTOS),
-    hadPhotos: d.hadPhotos === true,
+    when: readWhen(d.when),
+    occurredAt: actId && typeof d.occurredAt === "string" && Number.isFinite(Date.parse(d.occurredAt)) ? d.occurredAt : null,
+    fromPhone: d.fromPhone === true,
     comment: str(d.comment, MAX_COMMENT) ?? "",
   };
 }

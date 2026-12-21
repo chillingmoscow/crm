@@ -111,7 +111,7 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
       if (await deps.db.markDeletedFromQr(act)) {
         summary.deleted += 1;
         // Журнал «Списаний» — только у списания: приготовления в нём нет.
-        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
       }
       return "final";
     }
@@ -126,6 +126,7 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
               venueId: act.venueId,
               actId: act.id,
               qrExternalIds: docs.map((d) => d.qrExternalId as number),
+              occurredAt: act.occurredAt,
               payerPool: act.payerPool,
               source: "quickresto",
             });
@@ -162,7 +163,7 @@ async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: Rec
     if (processed.every((p) => !p)) {
       if (await deps.db.markUnpostedFromQr(act)) {
         summary.unposted += 1;
-        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
       }
     } else if (processed.every((p) => p)) {
       await deps.db.clearLastError(act);

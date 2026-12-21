@@ -211,6 +211,8 @@ export function fakeCommands(store) {
  */
 export function fakePort(opts = {}) {
   const docs = new Map();
+  /** Окна поиска по метке: [с, по], мс. */
+  const searches = [];
   const calls = [];
   /** Тела запросов записи: `{ op: "create" | "item", body }`. */
   const bodies = [];
@@ -224,6 +226,7 @@ export function fakePort(opts = {}) {
   const tick = () => new Promise((resolve) => setTimeout(resolve, opts.delayMs ?? 0));
   return {
     calls,
+    searches,
     docs,
     bodies,
     opts,
@@ -287,8 +290,9 @@ export function fakePort(opts = {}) {
       }
       return doc;
     },
-    async findByMarker(marker) {
+    async findByMarker(marker, since, till) {
       calls.push("find");
+      searches.push([since, till]);
       return [...docs.values()]
         .filter((d) => !d.deleted && typeof d.comment === "string" && d.comment.includes(marker))
         .map((d) => {

@@ -1553,6 +1553,55 @@ export async function readInventoryDocument(input: {
 export function listDiscardDocuments(input:{layerName:string;login:string;password:string;from:string;to:string}) {
   return callQuickResto<unknown>({...input,path:"list",moduleName:"warehouse.documents.discard",className:"ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice",body:{filters:[{field:"invoiceDate",operation:"range",value:{since:input.from,till:input.to}}]}});
 }
+const MARKED_INVOICES = {
+  writeoff: {
+    moduleName: "warehouse.documents.discard",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice",
+  },
+  cooking: {
+    moduleName: "warehouse.documents.cooking",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice",
+  },
+} as const;
+/**
+ * Свои акты по метке в `comment` среди актов с датой `from`…`to` (мс) — публичный `list`. Нужен
+ * для актов задним числом: поиск back-office (`findDiscardsByMarkerBackOffice`) видит только
+ * последние 30 дней. Комментарий `list` отдаёт, удалённых актов в нём нет (проверено 21.12.2026
+ * на октябрьских актах списания и приготовления).
+ */
+export async function listInvoicesByMarker(input: {
+  layerName: string;
+  login: string;
+  password: string;
+  kind: keyof typeof MARKED_INVOICES;
+  marker: string;
+  from: number;
+  to: number;
+}): Promise<QuickRestoWarehouseInvoice[]> {
+  const { layerName, login, password } = input;
+  const response = await callQuickResto<unknown>({
+    layerName,
+    login,
+    password,
+    path: "list",
+    ...MARKED_INVOICES[input.kind],
+    body: {
+      filters: [
+        {
+          field: "invoiceDate",
+          operation: "range",
+          value: { since: new Date(input.from).toISOString(), till: new Date(input.to).toISOString() },
+        },
+      ],
+    },
+  });
+  // Непонятный ответ — ошибка, а не «не найдено»: на «не найдено» отправка создала бы второй акт.
+  if (!Array.isArray(response)) throw new Error("Quick Resto не отдал список актов — проверим ещё раз");
+  const wanted = input.marker.replace(/^Sheerly:/, "");
+  return (response as QuickRestoWarehouseInvoice[]).filter(
+    (row) => typeof row.comment === "string" && findMarker(row.comment) === wanted,
+  );
+}
 export function readDiscardDocument(input:{layerName:string;login:string;password:string;objectId:number}) {
   return callQuickResto<unknown>({...input,path:"read",moduleName:"warehouse.documents.discard",className:"ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice"});
 }

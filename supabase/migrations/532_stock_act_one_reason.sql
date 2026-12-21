@@ -1,15 +1,20 @@
--- Акт списания: одна причина и общие фото на весь акт, фото обязательно только с телефона
--- (решения владельца 21.12.2026).
+-- Акт из Sheerly: одна причина и общие фото на весь акт, дата акта выбирается, а с телефона
+-- обязательны фото и комментарий (решения владельца 21.12.2026).
 --
--- stock_act_save пересоздана из 529: причина, фото и признак «с телефона» — параметры акта, а
--- не строк. В таблицах ничего не меняется: причину по-прежнему хранит каждая строка (одну и ту
--- же), фото лежат в stock_act_photos без line_id. Отметки «По моей вине» больше нет: кто
--- платит, решают причина и ответственный. Колонка my_fault осталась, в неё никто не пишет.
+-- stock_act_save пересоздана из 529: причина, фото, дата и признак «с телефона» — параметры
+-- акта, а не строк. Причину по-прежнему хранит каждая строка (одну и ту же), фото лежат в
+-- stock_act_photos без line_id. «С телефона» запоминает сам акт: при правке правила те же,
+-- с какого бы устройства его ни правили. Отметки «По моей вине» больше нет: кто платит, решают
+-- причина и ответственный. Колонка my_fault осталась, в неё никто не пишет.
 --
 -- Старая сборка между миграцией и выкаткой работает: новые параметры необязательны, а причина и
 -- фото внутри строк читаются. Функция удаляется, а не заменяется: у двух версий с общими
 -- именами параметров PostgREST не выберет ни одну.
 -- Без своих begin/commit: применять одной транзакцией (psql -1).
+
+alter table public.stock_acts add column from_phone boolean not null default false;
+comment on column public.stock_acts.from_phone is
+  'Списание оформили с телефона (не со станции): фото и комментарий обязательны, в том числе при правке';
 
 drop function public.stock_act_save(uuid, uuid, integer, uuid, text, text, jsonb);
 
@@ -17,7 +22,8 @@ drop function public.stock_act_save(uuid, uuid, integer, uuid, text, text, jsonb
 -- единицы и склад строки — из базы. Ответ: {id, revision, status, repeated}.
 create function public.stock_act_save(p_venue uuid, p_act uuid, p_revision integer, p_request_key uuid,
   p_kind text, p_comment text, p_lines jsonb,
-  p_reason bigint default null, p_photos jsonb default null, p_from_phone boolean default false)
+  p_reason bigint default null, p_photos jsonb default null, p_from_phone boolean default false,
+  p_occurred_at timestamptz default null)
 returns jsonb language plpgsql security definer set search_path = public, pg_catalog as $$
 declare
   u uuid := (select auth.uid());
@@ -39,7 +45,8 @@ declare
   store bigint;
   reason_src jsonb;
   photo_src jsonb;
-  photo_needed boolean;
+  occurred timestamptz;
+  day date;
 begin
   if u is null or a is null or v is null then
     raise exception 'Нет доступа к актам';
@@ -65,7 +72,7 @@ begin
 
   -- Повтор ключа запроса (ответ потерялся при обрыве сети или выкатке).
   hash := md5(jsonb_build_object('act', p_act, 'revision', p_revision, 'kind', p_kind, 'comment', cmt, 'lines', p_lines,
-    'reason', p_reason, 'photos', p_photos)::text);
+    'reason', p_reason, 'photos', p_photos, 'occurredAt', p_occurred_at)::text);
   perform pg_advisory_xact_lock(hashtextextended('stock-act-request:' || p_request_key, 0));
   select * into prior from private.stock_act_requests where id = p_request_key;
   if found then
@@ -84,6 +91,14 @@ begin
     raise exception 'Запрос уже использован для другого изменения';
   end if;
 
+  -- Дата акта: сейчас, если не выбрали; при правке без выбора остаётся прежней.
+  if p_occurred_at > now() + interval '5 minutes' then
+    raise exception 'Дата акта не может быть в будущем';
+  end if;
+  if p_occurred_at < now() - interval '1 year' then
+    raise exception 'Дата акта — не раньше чем год назад';
+  end if;
+
   if op = 'create' then
     if coalesce(p_revision, 0) <> 0 then
       raise exception 'Проверьте действие с актом';
@@ -91,8 +106,10 @@ begin
     if not public.has_permission('stock.create_acts') then
       raise exception 'Нет права оформлять акты';
     end if;
-    insert into public.stock_acts (account_id, venue_id, kind, status, business_date, comment, created_by, request_key)
-    values (a, v, p_kind, 'saved', private.crm_venue_today(v), cmt, u, p_request_key)
+    occurred := coalesce(p_occurred_at, now());
+    select private.crm_business_date(occurred, c.tz, c.day_start) into day from private.crm_hall_clock(v) c;
+    insert into public.stock_acts (account_id, venue_id, kind, status, business_date, occurred_at, comment, created_by, request_key, from_phone)
+    values (a, v, p_kind, 'saved', day, occurred, cmt, u, p_request_key, p_kind = 'writeoff' and coalesce(p_from_phone, false))
     returning * into r;
   else
     r := private.stock_act_for_command(p_act, false);
@@ -108,7 +125,10 @@ begin
       from public.stock_act_photos where account_id = a and act_id = r.id;
     delete from public.stock_act_photos where account_id = a and act_id = r.id;
     delete from public.stock_act_lines where account_id = a and act_id = r.id;
-    update public.stock_acts set comment = cmt, revision = revision + 1, updated_at = now()
+    occurred := coalesce(p_occurred_at, r.occurred_at);
+    select private.crm_business_date(occurred, c.tz, c.day_start) into day from private.crm_hall_clock(v) c;
+    update public.stock_acts set comment = cmt, revision = revision + 1, updated_at = now(),
+           occurred_at = occurred, business_date = case when occurred = r.occurred_at then business_date else day end
      where id = r.id returning * into r;
   end if;
 
@@ -147,21 +167,21 @@ begin
       from jsonb_array_elements(p_lines) with ordinality l
       cross join lateral jsonb_array_elements(case when jsonb_typeof(l.value->'photoFileIds') = 'array' then l.value->'photoFileIds' else '[]'::jsonb end) with ordinality f
   ), '[]'::jsonb);
-  if jsonb_typeof(photo_src) <> 'array' or jsonb_array_length(photo_src) > 10
+  if jsonb_typeof(photo_src) <> 'array' or jsonb_array_length(photo_src) > 20
      or exists (select 1 from jsonb_array_elements(photo_src) e
                  where jsonb_typeof(e) <> 'string'
                     or (e #>> '{}') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
      or (select count(*) <> count(distinct e) from jsonb_array_elements(photo_src) e) then
-    raise exception 'Проверьте фото: не больше 10 на акт';
+    raise exception 'Проверьте фото: не больше 20 на акт';
   end if;
   select coalesce(array_agg(x::uuid order by o), '{}') into photos
     from jsonb_array_elements_text(photo_src) with ordinality t(x, o);
-  -- Фото нужно, когда списание оформляют с телефона: с компьютера и со станции — по желанию.
-  -- При правке устройство не важно, но снять последнее фото с акта, где оно было, нельзя.
-  photo_needed := p_kind = 'writeoff' and coalesce(rsn.photo_required, false)
-    and case when op = 'create' then coalesce(p_from_phone, false) else cardinality(old_files) > 0 end;
-  if photo_needed and cardinality(photos) = 0 then
+  -- Списание с телефона: видно, что списали и почему. С компьютера и станции — по желанию.
+  if r.from_phone and coalesce(rsn.photo_required, false) and cardinality(photos) = 0 then
     raise exception 'Приложите фото: для причины «%» оно обязательно', rsn.title;
+  end if;
+  if r.from_phone and cmt is null then
+    raise exception 'Напишите в комментарии, что случилось';
   end if;
   if exists (select 1 from unnest(photos) f
               where not exists (select 1 from public.account_files af
@@ -222,14 +242,36 @@ begin
 end;
 $$;
 
-revoke all on function public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean) from public, anon;
-grant execute on function public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean) to authenticated;
+revoke all on function public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz) from public, anon;
+grant execute on function public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz) to authenticated;
+
+-- Журнал списаний сам обновляет только текущий месяц. Акт с датой прошлого месяца провели, сняли
+-- или передвинули — его месяц ставим в очередь, иначе удержание посчиталось бы без него.
+create function public.stock_writeoff_refresh_at(p_venue uuid, p_at timestamptz)
+returns boolean language plpgsql security definer set search_path = public, pg_catalog as $$
+declare
+  tz text;
+  month date;
+begin
+  select config->>'timezone' into tz from public.stock_writeoff_sources where venue_id = p_venue and enabled;
+  if tz is null then return false; end if;
+  month := date_trunc('month', p_at at time zone tz)::date;
+  if month >= date_trunc('month', now() at time zone tz)::date then return false; end if;
+  return private.stock_enqueue_writeoffs(p_venue, month, true, null);
+end;
+$$;
+revoke all on function public.stock_writeoff_refresh_at(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.stock_writeoff_refresh_at(uuid, timestamptz) to service_role;
 
 do $$
 begin
-  if has_function_privilege('anon', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean)', 'execute')
-     or not has_function_privilege('authenticated', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean)', 'execute') then
+  if has_function_privilege('anon', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz)', 'execute')
+     or not has_function_privilege('authenticated', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb,bigint,jsonb,boolean,timestamptz)', 'execute') then
     raise exception 'Права на stock_act_save не применились';
+  end if;
+  if has_function_privilege('anon', 'public.stock_writeoff_refresh_at(uuid,timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.stock_writeoff_refresh_at(uuid,timestamptz)', 'execute') then
+    raise exception 'Права на stock_writeoff_refresh_at не отозваны — применяйте от supabase_admin';
   end if;
   if (select count(*) from pg_proc where proname = 'stock_act_save' and pronamespace = 'public'::regnamespace) <> 1 then
     raise exception 'Осталась прежняя stock_act_save';

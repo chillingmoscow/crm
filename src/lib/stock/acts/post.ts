@@ -277,6 +277,7 @@ export function postStockAct(
           venueId: act.venueId,
           actId,
           qrExternalIds: posting.docs.map((d) => d.qrExternalId).filter((id): id is number => id !== null),
+          occurredAt: act.occurredAt,
           payerPool: posting.payerPool,
           source: "manager",
         });
@@ -348,7 +349,7 @@ export function unpostStockAct(
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
     }
     // Приготовления в журнале «Списаний» нет.
-    if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
+    if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
     return { ok: true as const };
   });
 }

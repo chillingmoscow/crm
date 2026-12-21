@@ -31,6 +31,7 @@ const retrySendStockAct = deploySafe(retrySendStockActRaw);
  */
 export function MyActs({
   kind,
+  timezone,
   acts,
   state,
   onRetryLoad,
@@ -38,6 +39,8 @@ export function MyActs({
   onChanged,
 }: {
   kind: ActKind;
+  /** Пояс заведения: даты актов — в нём, как и в форме. */
+  timezone: string;
   acts: StockActCard[];
   /** Загрузка списка: `loading` — скелетон, `error` — блок с повтором над прежним списком. */
   state: { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
@@ -117,7 +120,7 @@ export function MyActs({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">
-                      {formatDayMonthTime(card.occurredAt) ?? "—"}
+                      {formatDayMonthTime(card.occurredAt, new Date(), timezone) ?? "—"}
                     </p>
                     {card.qrNumbers.length > 0 && (
                       <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.join(", ")}</p>

@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  actWhen,
   addProduct,
+  commentRequired,
+  whenIssue,
+  whenToMs,
   isPhoneUserAgent,
   photoRequired,
   actStatusView,
@@ -39,7 +43,9 @@ const filled = (over: Partial<ActFormLine> = {}): ActFormLine => ({
   ...over,
 });
 const form = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({ ...emptyForm(KEY), reasonExternalId: 2, lines, ...over });
-const setup = { reasons, fromPhone: true };
+/** Компьютер: фото и комментарий по желанию. Телефон — `phone`. */
+const setup = { reasons, fromPhone: false };
+const phone = { reasons, fromPhone: true };
 const noReasons = { reasons: [], fromPhone: false };
 
 test("количество: запятая и точка, до трёх знаков, предел 10 000", () => {
@@ -81,24 +87,45 @@ test("отправка: пустая форма, название позиции
   assert.equal(submitBlocker(form([filled()], { reasonExternalId: null }), setup), "Выберите причину");
   // Скрытая причина (нет в списке видимых) — как не выбрана.
   assert.equal(submitBlocker(form([filled()], { reasonExternalId: 99 }), setup), "Выберите причину");
-  assert.equal(submitBlocker(form([filled()], { reasonExternalId: 1 }), setup), "Приложите фото");
-  assert.equal(submitBlocker(form([filled()], { reasonExternalId: 1, photos: [{ fileId: F1, url: "/m" }] }), setup), null);
+  // Причина стоит первой — о ней и пишем первой.
+  assert.equal(submitBlocker(form([], { reasonExternalId: null }), setup), "Выберите причину");
   assert.equal(submitBlocker(form([filled(), filled({ key: "b" })]), setup), null);
   assert.equal(submitBlocker(form([filled()], { comment: "x".repeat(1001) }), setup), "Комментарий — не длиннее 1000 символов");
 });
 
-test("фото: обязательно с телефона, с компьютера и станции — нет; снятое не убрать совсем", () => {
+test("с телефона обязательны фото и комментарий, с компьютера и станции — нет", () => {
+  const photos = [{ fileId: F1, url: "/m" }];
   const broken = form([filled()], { reasonExternalId: 1 });
-  const desk = { reasons, fromPhone: false };
-  assert.equal(photoRequired(broken, setup), true);
-  assert.equal(photoRequired(broken, desk), false);
-  assert.equal(submitBlocker(broken, desk), null);
-  // Причина без фото — не нужно и с телефона.
-  assert.equal(photoRequired(form([filled()]), setup), false);
-  // Правка: важно не устройство, а было ли фото у акта.
-  assert.equal(photoRequired({ ...broken, actId: P1, revision: 1 }, setup), false);
-  assert.equal(photoRequired({ ...broken, actId: P1, revision: 1, hadPhotos: true }, desk), true);
-  assert.equal(photoRequired({ ...broken, kind: "cooking" }, setup), false);
+  assert.equal(submitBlocker(broken, setup), null);
+  assert.equal(submitBlocker(broken, phone), "Приложите фото");
+  assert.equal(submitBlocker({ ...broken, photos }, phone), "Напишите в комментарии, что случилось");
+  assert.equal(submitBlocker({ ...broken, photos, comment: "  " }, phone), "Напишите в комментарии, что случилось");
+  assert.equal(submitBlocker({ ...broken, photos, comment: "Уронил поднос" }, phone), null);
+  // Причина без фото: нужен только комментарий.
+  assert.equal(photoRequired(form([filled()]), phone), false);
+  assert.equal(commentRequired(form([filled()]), phone), true);
+  // Правка: важно, откуда акт оформили, а не откуда правят.
+  const edit = { ...broken, actId: P1, revision: 1 };
+  assert.equal(submitBlocker(edit, phone), null);
+  assert.equal(submitBlocker({ ...edit, fromPhone: true }, setup), "Приложите фото");
+  assert.equal(commentRequired({ ...broken, kind: "cooking" }, phone), false);
+});
+
+test("дата акта: по поясу заведения, не в будущем и не старше года", () => {
+  const tz = "Europe/Moscow";
+  assert.deepEqual(actWhen("2026-12-20T21:30:00Z", tz), { date: "2026-12-21", time: "00:30" });
+  assert.equal(whenToMs({ date: "2026-12-21", time: "00:30" }, tz), Date.parse("2026-12-20T21:30:00Z"));
+  // Переход на летнее время в другом поясе.
+  assert.equal(whenToMs({ date: "2026-07-01", time: "12:00" }, "Europe/Berlin"), Date.parse("2026-07-01T10:00:00Z"));
+  assert.equal(whenToMs({ date: "2026-02-30", time: "12:00" }, tz), null);
+  assert.equal(whenToMs({ date: "2026-12-21", time: "" }, tz), null);
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  assert.equal(whenIssue(null, tz, now), null);
+  assert.equal(whenIssue({ date: "2026-12-21", time: "15:00" }, tz, now), null);
+  assert.equal(whenIssue({ date: "2026-11-05", time: "15:00" }, tz, now), null);
+  assert.equal(whenIssue({ date: "2026-12-21", time: "15:10" }, tz, now), "Дата акта ещё не наступила");
+  assert.equal(whenIssue({ date: "2025-12-01", time: "15:00" }, tz, now), "Дата акта — не раньше чем год назад");
+  assert.equal(whenIssue({ date: "", time: "15:00" }, tz, now), "Укажите дату и время");
 });
 
 test("телефон — по строке браузера; планшет и компьютер — нет", () => {
@@ -122,11 +149,14 @@ test("сохранение: только заполненные строки, к
 });
 
 test("есть ли что терять", () => {
-  assert.equal(formHasInput(form([emptyLine("a")])), false);
-  assert.equal(formHasInput(form([emptyLine("a")], { comment: " " })), false);
-  assert.equal(formHasInput(form([emptyLine("a")], { comment: "бой" })), true);
-  assert.equal(formHasInput(form([{ ...emptyLine("a"), quantity: "1" }])), true);
-  assert.equal(formHasInput(form([], { photos: [{ fileId: F1, url: "/m" }] })), true);
+  const blank = emptyForm(KEY);
+  assert.equal(formHasInput(blank), false);
+  assert.equal(formHasInput({ ...blank, comment: " " }), false);
+  assert.equal(formHasInput({ ...blank, comment: "бой" }), true);
+  assert.equal(formHasInput({ ...blank, reasonExternalId: 1 }), true);
+  assert.equal(formHasInput({ ...blank, when: { date: "2026-12-20", time: "10:00" } }), true);
+  assert.equal(formHasInput({ ...blank, lines: [filled()] }), true);
+  assert.equal(formHasInput({ ...blank, photos: [{ fileId: F1, url: "/m" }] }), true);
 });
 
 test("статус для автора", () => {
@@ -152,7 +182,7 @@ test("сжатие: длинная сторона до 1600, без увелич
 });
 
 test("черновик: целый возвращается, испорченный — нет", () => {
-  const ok = form([filled()], { comment: "бой", photos: [{ fileId: F1, url: "/m" }] });
+  const ok = form([filled()], { comment: "бой", photos: [{ fileId: F1, url: "/m" }], when: { date: "2026-12-20", time: "10:05" } });
   assert.deepEqual(readFormDraft(JSON.parse(JSON.stringify(ok))), ok);
   assert.equal(readFormDraft(null), null);
   assert.equal(readFormDraft({ ...ok, requestKey: "nope" }), null);
@@ -164,6 +194,9 @@ test("черновик: целый возвращается, испорченн�
   const edit = readFormDraft({ ...ok, actId: P1, revision: 3 });
   assert.equal(edit?.actId, P1);
   assert.equal(edit?.revision, 3);
+  const phoneEdit = readFormDraft({ ...ok, actId: P1, revision: 3, occurredAt: "2026-12-19T10:00:00Z", fromPhone: true });
+  assert.equal(phoneEdit?.occurredAt, "2026-12-19T10:00:00Z");
+  assert.equal(phoneEdit?.fromPhone, true);
   // Мусор в строке отбрасывается, строка остаётся; строка без позиции — нет: в форме ей нет места.
   const dirty = readFormDraft({
     ...ok,
@@ -199,9 +232,9 @@ test("черновик прежней формы: причина и фото и�
 test("финальное ревью п. 5: без склада или причин форма закрыта сразу", () => {
   const reason = { externalId: 1, title: "Бой посуды", photoRequired: false };
   const text = "Списание пока не настроено — обратитесь к управляющему";
-  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true, fromPhone: false }), null);
-  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false, fromPhone: false }), text);
-  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false }), text);
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true, fromPhone: false, timezone: "UTC" }), null);
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false, fromPhone: false, timezone: "UTC" }), text);
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC" }), text);
 });
 
 // ---------------------------------------------------------------------------
@@ -218,9 +251,9 @@ const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm
 });
 
 test("приготовление: без причин в заведении форма открыта, без склада — закрыта", () => {
-  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false }, "cooking"), null);
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC" }, "cooking"), null);
   assert.equal(
-    setupBlocker({ reasons: [], storeConfigured: false, fromPhone: false }, "cooking"),
+    setupBlocker({ reasons: [], storeConfigured: false, fromPhone: false, timezone: "UTC" }, "cooking"),
     "Приготовление пока не настроено — обратитесь к управляющему",
   );
 });

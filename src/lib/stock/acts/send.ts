@@ -91,8 +91,12 @@ const PRODUCT_CLASS_BY_KIND: Record<string, string> = {
   dish: "ru.edgex.quickresto.modules.warehouse.nomenclature.dish.Dish",
 };
 
-/** Окно поиска по метке: от даты акта назад (дата документа = дата акта). */
+/** Окно поиска по метке: дата документа = дата акта. */
 const MARKER_WINDOW_MS = 10 * 60_000;
+/** Насколько назад акт можно датировать (`stock_act_save` — год), с запасом. */
+const MAX_BACKDATE_MS = 370 * 24 * 60 * 60_000;
+/** Дата документа совпадает с датой акта до минуты. */
+const DATE_EPS_MS = 60_000;
 /** Количество в Quick Resto — с точностью до тысячной. */
 const AMOUNT_EPS = 0.0005;
 
@@ -241,8 +245,17 @@ type HeaderBody = (number: string) => object;
 
 type Compare = { kind: "same" } | { kind: "missing"; missing: SendLine[] } | { kind: "differs" };
 
-/** Совпадает ли документ Quick Resto с группой: комментарий и строки (товар и количество). */
-function compareDoc(doc: QrDoc, lines: SendLine[], comment: string): Compare {
+/** Дата документа, мс: back-office отдаёт число, публичный API — ISO; null — поле не пришло. */
+function invoiceDateOf(doc: QrDocHeader): number | null {
+  const raw: unknown = doc.invoiceDate;
+  const ms = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Совпадает ли документ Quick Resto с группой: дата, комментарий и строки (товар и количество). */
+function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: number): Compare {
+  const date = invoiceDateOf(doc);
+  if (date !== null && Math.abs(date - occurredAt) >= DATE_EPS_MS) return { kind: "differs" };
   if ((typeof doc.comment === "string" ? doc.comment : "").trim() !== comment.trim()) return { kind: "differs" };
   const used = new Array<boolean>(lines.length).fill(false);
   for (const item of doc.invoiceItems) {
@@ -273,6 +286,8 @@ class ActSync {
   private readonly out: Outcome;
   /** Все группы, к которым может относиться найденный документ: план и строки базы. */
   private readonly keys: GroupKey[];
+  /** Даты черновиков, которые правка удалила: журнал их месяца мог их запомнить. */
+  readonly removedDates: number[] = [];
 
   constructor(deps: SendDeps, act: ActSnapshot, out: Outcome, planned: GroupKey[]) {
     this.deps = deps;
@@ -282,6 +297,11 @@ class ActSync {
     this.out = out;
     this.keys = [...planned];
     for (const row of act.docs) if (!this.keys.some((k) => sameGroup(k, row))) this.keys.push(this.key(row));
+  }
+
+  private noteRemoved(doc: QrDocHeader) {
+    const date = invoiceDateOf(doc);
+    if (date !== null) this.removedDates.push(date);
   }
 
   private key(row: GroupKey): GroupKey {
@@ -296,7 +316,15 @@ class ActSync {
   private async loadMatches(): Promise<QrDocHeader[]> {
     if (this.matches !== null) return this.matches;
     const known = new Set(this.act.docs.map((d) => d.qrExternalId).filter((id): id is number => id !== null));
-    const found = await this.port.findByMarker(actMarker(this.act.id), this.act.occurredAt - MARKER_WINDOW_MS);
+    // Исход прежнего создания неизвестен, а акт с тех пор правили — дату могли сменить, поэтому
+    // ищем по всем датам, какие у акта могли быть.
+    const { occurredAt, createdAt, revision } = this.act;
+    const anyDate = revision > 1 && this.act.docs.some((d) => d.qrExternalId === null && !d.deleted);
+    const found = await this.port.findByMarker(
+      actMarker(this.act.id),
+      (anyDate ? Math.min(occurredAt, createdAt - MAX_BACKDATE_MS) : occurredAt) - MARKER_WINDOW_MS,
+      (anyDate ? Math.max(occurredAt, this.deps.now()) : occurredAt) + MARKER_WINDOW_MS,
+    );
     const matches: QrDocHeader[] = [];
     for (const doc of found) {
       if (known.has(doc.id) || doc.deleted === true) continue;
@@ -460,6 +488,7 @@ class ActSync {
         if (doc.processed)
           throw new Error(`Акт ${doc.documentNumber ?? target} уже проведён в Quick Resto — удалить его можно только там`);
         await this.port.remove(doc);
+        this.noteRemoved(doc);
       }
       this.out.doc({ ...key, qrExternalId: target, qrNumber: doc.documentNumber ?? row.qrNumber, deleted: true });
     } catch (error) {
@@ -492,7 +521,12 @@ class ActSync {
       this.out.fail(new Error(`Акт ${number ?? documentId} уже проведён в Quick Resto — правка в него не попадёт`), false);
       return "done" as const;
     }
-    const diff = compareDoc(doc, lines, discardComment(this.act.id, this.act.comment));
+    const diff = compareDoc(
+      doc,
+      lines,
+      discardComment(this.act.id, this.act.comment),
+      this.act.occurredAt,
+    );
     if (diff.kind === "same") {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
       return "done" as const;
@@ -519,6 +553,7 @@ class ActSync {
       return "done" as const;
     }
     this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number, deleted: true });
+    this.noteRemoved(doc);
     return "free" as const;
   }
 
@@ -572,6 +607,7 @@ async function syncAct(deps: SendDeps, actId: string): Promise<SendResult> {
 
   const revision = act.revision;
   const out = new Outcome();
+  let moved: number[] = [];
   try {
     const kind = stockActKind(act.kind);
     const lines = sendLines(act, kind);
@@ -580,10 +616,13 @@ async function syncAct(deps: SendDeps, actId: string): Promise<SendResult> {
     const sync = new ActSync(deps, act, out, groups);
     await sync.removeVanished(groups);
     for (const group of groups) await sync.syncGroup(group, linesById);
+    moved = sync.removedDates.filter((date) => Math.abs(date - act.occurredAt) >= DATE_EPS_MS);
   } catch (error) {
     out.fail(error, false);
   }
   await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision });
+  // Дату передвинули: журнал прежнего месяца иначе помнил бы удалённый черновик.
+  if (moved.length > 0 && act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, moved);
   return out.result();
 }
 
@@ -626,7 +665,7 @@ export function removeStockActDrafts(
     await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision: act.revision });
     // Приготовления в журнале «Списаний» нет.
     if (act.kind === "writeoff" && out.docs.some((d) => d.deleted && d.qrExternalId !== null))
-      await refreshJournalQuietly(deps.followUp, deps.scope);
+      await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
     return out.status === "pending"
       ? { ok: true as const }
       : { ok: false as const, error: out.error ?? "Не удалось удалить акт в Quick Resto" };

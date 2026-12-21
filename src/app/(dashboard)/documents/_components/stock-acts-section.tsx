@@ -66,7 +66,13 @@ export function AddActButton({ onClick }: { onClick: () => void }) {
 }
 
 /** Раздел того, кто только оформляет: свои акты за 30 дней, без фильтров и месяцев. */
-export function MyActsSection({ kind, venueId, setup, initial }: SectionProps & { initial: ActsResult }) {
+export function MyActsSection({
+  kind,
+  venueId,
+  timezone,
+  setup,
+  initial,
+}: SectionProps & { timezone: string; initial: ActsResult }) {
   const section = ACT_SECTION[kind];
   const [acts, setActs] = useState<StockActCard[]>(initial.ok ? initial.data : []);
   const [state, setState] = useState<ActsLoadState>(
@@ -100,6 +106,7 @@ export function MyActsSection({ kind, venueId, setup, initial }: SectionProps & 
         </h2>
         <MyActs
           kind={kind}
+          timezone={timezone}
           acts={acts}
           state={state}
           onRetryLoad={() => void reload()}

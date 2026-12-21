@@ -5371,6 +5371,7 @@ export type Database = {
           p_from_phone?: boolean
           p_kind: string
           p_lines: Json
+          p_occurred_at?: string | null
           p_photos?: Json | null
           p_reason?: number | null
           p_request_key: string

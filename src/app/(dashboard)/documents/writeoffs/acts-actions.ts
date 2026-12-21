@@ -29,7 +29,7 @@ import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
-import { COOKING_ISSUE_TEXT, isPhoneUserAgent, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
 import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
 import { localTimestamp } from "@/lib/sales/time";
@@ -96,7 +96,9 @@ async function scope(venueId?: string) {
 }
 type Scope = Awaited<ReturnType<typeof scope>>;
 
-/** Акт оформляют с телефона (не со станции): тогда фото обязательно. */
+const venueTimezone = async () => (await getHomeContext())?.timezone ?? "Europe/Moscow";
+
+/** Акт оформляют с телефона (не со станции): тогда обязательны фото и комментарий. */
 async function fromPhone() {
   const [head, jar] = await Promise.all([headers(), cookies()]);
   return !jar.has(WS_KEY_COOKIE) && isPhoneUserAgent(head.get("user-agent"));
@@ -125,7 +127,9 @@ const saveSchema = z.object({
   kind: z.enum(["writeoff", "cooking"]),
   comment: z.string().max(1000).nullable(),
   reasonExternalId: z.number().int().positive().nullable(),
-  photoFileIds: z.array(uuid).max(10),
+  photoFileIds: z.array(uuid).max(MAX_PHOTOS),
+  /** Дата и время акта по поясу заведения; null — сейчас, а у правки — прежние. */
+  when: z.object({ date: z.string(), time: z.string() }).nullable(),
   lines: z.array(lineSchema).min(1).max(50),
 });
 export type SaveStockActInput = z.input<typeof saveSchema>;
@@ -153,6 +157,10 @@ export async function saveStockAct(input: SaveStockActInput) {
         if (issue && name) throw new Error(`${COOKING_ISSUE_TEXT[issue]}: «${name}»`);
       }
     }
+    const timezone = await venueTimezone();
+    const wrong = whenIssue(value.when, timezone, Date.now());
+    if (wrong) throw new Error(wrong);
+    const occurredAt = value.when && whenToMs(value.when, timezone);
     const saved = await s.db.rpc("stock_act_save", {
       p_venue: s.venueId,
       p_act: value.actId ?? null,
@@ -164,6 +172,7 @@ export async function saveStockAct(input: SaveStockActInput) {
       p_reason: value.kind === "cooking" ? null : value.reasonExternalId,
       p_photos: value.photoFileIds,
       p_from_phone: await fromPhone(),
+      p_occurred_at: occurredAt === null ? null : new Date(occurredAt).toISOString(),
     });
     if (saved.error) throw new Error(errorText(saved.error, "Не удалось сохранить акт"));
     const act = saved.data as { id: string; revision: number; status: string; repeated: boolean };
@@ -453,7 +462,7 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
 }
 
 const ACT_COLUMNS =
-  "id,kind,status,revision,created_by,occurred_at,comment,payer_pool,payer_key,last_error,reject_reason";
+  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason";
 
 /** Акты вида за месяц и кто смотрит — чтобы экран отличал «мои». */
 export type StockActsMonth = { me: string; acts: StockActCard[] };
@@ -468,7 +477,7 @@ export async function loadStockActsMonth(venueId: string, kind: ActKind, month: 
     const [year, number] = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(month).split("-").map(Number);
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
-    const timezone = (await getHomeContext())?.timezone ?? "Europe/Moscow";
+    const timezone = await venueTimezone();
     const next = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
     const at = (m: string) => new Date(localTimestamp(`${m}-01`, 0, timezone)).toISOString();
     const acts = await fetchAllRows<RawAct>(() =>
@@ -595,7 +604,7 @@ export async function loadMyStockActs(venueId: string, kind: ActKind) {
       .eq("venue_id", s.venueId)
       .eq("created_by", s.user.id)
       .eq("kind", kind)
-      .gte("occurred_at", new Date(Date.now() - MY_ACTS_DAYS * 24 * 60 * 60_000).toISOString())
+      .gte("created_at", new Date(Date.now() - MY_ACTS_DAYS * 24 * 60 * 60_000).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(100);
     if (r.error) throw new Error("Не удалось загрузить акты");
@@ -614,8 +623,9 @@ export type ActFormOptions = {
   storeConfigured: boolean;
   /** Есть причины для формы (без них списание не оформить). */
   reasonsAvailable: boolean;
-  /** Форма открыта на телефоне: фото списания обязательно. */
+  /** Форма открыта на телефоне: фото и комментарий списания обязательны. */
   fromPhone: boolean;
+  timezone: string;
 };
 
 /**
@@ -657,6 +667,7 @@ export async function loadActFormOptions(venueId: string) {
         store.data?.default_store_external_id != null || (Array.isArray(rules) && rules.length > 0),
       reasonsAvailable: reasons.length > 0,
       fromPhone: await fromPhone(),
+      timezone: await venueTimezone(),
     };
   }, "Не удалось загрузить причины списания");
 }

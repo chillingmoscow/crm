@@ -15,6 +15,10 @@ export type StockActCard = {
   /** id null — профиль автора удалён («Удалённый сотрудник»). */
   author: { id: string | null; name: string; avatarUrl: string | null };
   occurredAt: string;
+  /** Когда акт внесли в Sheerly: дату акта можно выбрать другую. */
+  createdAt: string;
+  /** Списание оформили с телефона: фото и комментарий обязательны и при правке. */
+  fromPhone: boolean;
   comment: string | null;
   lines: Array<{
     id: string;
@@ -50,6 +54,8 @@ export type RawAct = {
   /** null — профиль автора удалён. */
   created_by: string | null;
   occurred_at: string;
+  created_at: string;
+  from_phone: boolean;
   comment: string | null;
   payer_pool: PayerPool | null;
   payer_key: string | null;
@@ -139,6 +145,8 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         avatarUrl: author?.avatarUrl ?? null,
       },
       occurredAt: act.occurred_at,
+      createdAt: act.created_at,
+      fromPhone: act.from_phone,
       comment: act.comment,
       lines: lines.map((line) => ({
         id: line.id,

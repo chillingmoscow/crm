@@ -41,6 +41,7 @@ export function ActPhotos({
       <p className="text-sm font-medium leading-none">
         Фото
         {required && <RequiredMark />}
+        {photos.length > 0 && <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">{photos.length}</span>}
       </p>
       <ul className="flex flex-wrap items-center gap-2">
         {photos.map((p, i) => (
@@ -79,10 +80,13 @@ export function ActPhotos({
               className="hidden [@media(pointer:coarse)]:flex"
               onPick={pick}
             />
-            <PhotoTile icon={<ImagePlus />} label="Выбрать" urgent={urgent} disabled={disabled} onPick={pick} />
+            <PhotoTile icon={<ImagePlus />} label={photos.length > 0 ? "Ещё" : "Выбрать"} urgent={urgent} disabled={disabled} onPick={pick} />
           </>
         )}
       </ul>
+      {photos.length === 0 && uploading === 0 && !error && (
+        <p className="text-xs text-muted-foreground">Можно добавить сразу несколько</p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}

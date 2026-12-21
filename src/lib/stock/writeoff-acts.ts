@@ -11,7 +11,7 @@ import type { WriteoffRow } from "./writeoff-view.ts";
  * запись Sheerly.
  */
 
-/** Быстрые фильтры списка. */
+/** Какие акты показать — фильтр «Акты» в условиях списка. */
 export type ActsView = "all" | "pending" | "mine";
 
 /** Строка журнала с актом Sheerly, если документ оформлен в приложении. */
@@ -80,18 +80,21 @@ export function mergeActs(
   return merged.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 }
 
+/** Варианты фильтра «Акты» по правам; число — сколько таких актов в месяце. */
+export function actsViewOptions(p: { canPost: boolean; canCreate: boolean; pending: number; mine: number }) {
+  const count = (label: string, n: number) => (n > 0 ? `${label} · ${n}` : label);
+  return [
+    { value: "", label: "Все акты" },
+    ...(p.canPost ? [{ value: "pending", label: count("Ждут проведения", p.pending) }] : []),
+    ...(p.canCreate ? [{ value: "mine", label: count("Мои акты", p.mine) }] : []),
+  ];
+}
+
 /** Отклонённый акт — не списание: его видит только автор в «Моих». */
 export function actsViewRows(rows: readonly JournalRow[], view: ActsView, me: string | null): JournalRow[] {
   if (view === "mine") return rows.filter((r) => !!r.act && r.act.author.id === me);
   const live = rows.filter((r) => r.act?.status !== "rejected");
   return view === "pending" ? live.filter((r) => !!r.act && isPendingAct(r.act.status)) : live;
-}
-
-/** «Анна Петрова · Молоко, Сироп и ещё 2» — чтобы узнать акт, не открывая. */
-export function actSummary(act: StockActCard): string {
-  const names = act.lines.map((l) => l.name);
-  const items = names.length > 2 ? `${names.slice(0, 2).join(", ")} и ещё ${names.length - 2}` : names.join(", ");
-  return [act.author.name, items].filter(Boolean).join(" · ");
 }
 
 /**

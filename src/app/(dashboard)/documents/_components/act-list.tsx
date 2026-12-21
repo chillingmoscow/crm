@@ -2,6 +2,7 @@
 
 import { DrawerAvatar } from "@/components/ui/drawer-blocks";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { ActPreview } from "./act-preview";
 import { ProductPhoto } from "@/components/shared/stock-acts/product-photo";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -50,9 +51,14 @@ export function ActList({
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
-                  <p className="break-words text-[13px] text-muted-foreground">
-                    {names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ")}
-                  </p>
+                  <ActPreview
+                    comment={card.comment}
+                    lines={card.lines.map((l) => ({ id: l.id, name: l.name, unit: l.unitName, quantity: l.quantity }))}
+                  >
+                    <p className="break-words text-[13px] text-muted-foreground">
+                      {names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ")}
+                    </p>
+                  </ActPreview>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-3 pl-11 sm:pl-0">

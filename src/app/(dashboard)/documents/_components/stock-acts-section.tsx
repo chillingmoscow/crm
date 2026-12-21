@@ -10,7 +10,7 @@ import { PageFrame } from "@/components/shared/page-frame";
 import { PeriodStepper } from "@/components/shared/period-stepper";
 import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
-import { QuickFilters, TablePageHeader } from "@/components/shared/table";
+import { TableConditions, TableControls, TableFilterChip, TablePageHeader } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,7 +20,7 @@ import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text
 import type { StockActCard } from "@/lib/stock/acts/card";
 import { ACT_SECTION, type ActFormSetup, type ActKind } from "@/lib/stock/acts/form";
 import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
-import type { ActsView } from "@/lib/stock/writeoff-acts";
+import { actsViewOptions, type ActsView } from "@/lib/stock/writeoff-acts";
 import { loadMyStockActs } from "../writeoffs/acts-actions";
 import { ActCard } from "../writeoffs/_components/act-card";
 import { ActList } from "./act-list";
@@ -119,7 +119,7 @@ export function MyActsSection({
   );
 }
 
-/** Раздел того, кто проводит: все акты месяца одним списком и быстрые фильтры над ним. */
+/** Раздел того, кто проводит: все акты месяца одним списком с фильтром. */
 export function StockActsSection({
   kind,
   venueId,
@@ -146,6 +146,7 @@ export function StockActsSection({
     return { view, month: oldest ?? currentMonth };
   });
   const [view, setView] = useState<ActsView>(start.view);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [month, setMonth] = useState(start.month);
   const { acts, me, state, pending, reload } = useMonthActs({
     venueId,
@@ -204,18 +205,35 @@ export function StockActsSection({
             />
           </PeriodStepper>
         }
-        actions={canCreate ? <AddActButton onClick={openNew} /> : undefined}
+        actions={
+          <TableControls
+            primaryActions={canCreate ? <AddActButton onClick={openNew} /> : undefined}
+            filters={{ active: view !== "all", onClick: () => setFiltersOpen((v) => !v) }}
+          />
+        }
       />
-      <QuickFilters<ActsView>
-        label="Какие акты показать"
-        value={view}
-        onChange={setView}
-        options={[
-          { value: "all", label: "Все" },
-          { value: "pending", label: "Ждут проведения", count: lists.pending.length },
-          ...(canCreate ? [{ value: "mine" as const, label: "Мои", count: lists.mine.length }] : []),
-        ]}
-      />
+      <TableConditions
+        label={`Условия списка: ${section.title}`}
+        open={filtersOpen}
+        hasFilters={view !== "all"}
+        sorting={[]}
+        onSortingChange={() => {}}
+        sortFields={[]}
+        sortLabels={{}}
+        onReset={() => setView("all")}
+      >
+        <TableFilterChip
+          label="Акты"
+          value={view === "all" ? "" : view}
+          onChange={(v) => setView((v || "all") as ActsView)}
+          options={actsViewOptions({
+            canPost: true,
+            canCreate,
+            pending: lists.pending.length,
+            mine: lists.mine.length,
+          })}
+        />
+      </TableConditions>
       {/* Самые старые уже на экране: про остальные месяцы напомним, когда проведут эти. */}
       {pending && pending.count > 0 && !(view === "pending" && lists.pending.length > 0) && (
         <div

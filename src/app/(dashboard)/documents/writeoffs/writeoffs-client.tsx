@@ -29,7 +29,6 @@ import { Money } from "@/components/shared/money";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import {
   DataTable,
-  QuickFilters,
   TableBulkBar,
   TableColumnManager,
   TableConditions,
@@ -47,8 +46,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
 import {
+  actsViewOptions,
   actsViewRows,
-  actSummary,
   mergeActs,
   type ActsView,
   type JournalRow,
@@ -97,6 +96,7 @@ import {
   type WriteoffData,
 } from "./actions";
 import { AddActButton } from "../_components/stock-acts-section";
+import { ActPreview, type ActPreviewLine } from "../_components/act-preview";
 import { useMonthActs, type InitialMonthActs } from "../_components/use-month-acts";
 import { ActCard } from "./_components/act-card";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
@@ -116,6 +116,12 @@ const definitions = [
   { id: "quantity", label: "Недостача", size: 130, min: 110, visible: false },
   { id: "total", label: "Сумма", size: 140, min: 100, visible: true },
 ] as const;
+/** Позиции акта для мини-окна: из Quick Resto, а пока журнал акта не знает — из Sheerly. */
+function previewLines(r: JournalRow): ActPreviewLine[] {
+  return r.native
+    ? r.native.payload.lines.map((l) => ({ id: String(l.id), name: l.name, unit: l.unit, quantity: l.quantity }))
+    : (r.act?.lines ?? []).map((l) => ({ id: l.id, name: l.name, unit: l.unitName, quantity: l.quantity }));
+}
 const columnsConfig = definitions.map((c) => ({
   id: c.id,
   defaultSize: c.size,
@@ -351,7 +357,9 @@ export function WriteoffsClient({
     columns: columnsConfig,
     defaultPageSize: 25,
   });
-  const hasFilters = !!kind || !!pool;
+  /** Условия по самим строкам; выборка («Ждут проведения», «Мои») — отдельно: у неё свои пустые состояния. */
+  const hasRowFilters = !!kind || !!pool;
+  const hasFilters = hasRowFilters || view !== "all";
   const searching = !!st.search.trim();
   const monthAll = useMemo(
     () => applyWriteoffConditions(allRows, month, "", "", ""),
@@ -433,29 +441,31 @@ export function WriteoffsClient({
             case "name":
               // Настоящая кнопка в первой ячейке: акт открывается и с клавиатуры.
               return (
-                <button
-                  type="button"
-                  className="block max-w-full text-left"
-                  onClick={() => openRow(r)}
-                >
-                  <span
-                    className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-                    data-tip={r.name}
-                    data-tip-overflow
+                <ActPreview lines={previewLines(r)} comment={r.act?.comment}>
+                  <button
+                    type="button"
+                    className="block w-full text-left"
+                    onClick={() => openRow(r)}
                   >
-                    {r.name}
-                  </span>
-                  {r.act && (
-                    <span className="block whitespace-normal break-words text-xs text-muted-foreground">
-                      {actSummary(r.act)}
+                    <span
+                      className="block truncate font-medium transition-colors duration-200 hover:text-brand"
+                      data-tip={r.name}
+                      data-tip-overflow
+                    >
+                      {r.name}
                     </span>
-                  )}
-                  {r.issues.length > 0 && (
-                    <span className="block truncate text-xs text-amber-700 dark:text-amber-400">
-                      Нужна сверка
-                    </span>
-                  )}
-                </button>
+                    {r.act && (
+                      <span className="block whitespace-normal break-words text-xs text-muted-foreground">
+                        {r.act.author.name}
+                      </span>
+                    )}
+                    {r.issues.length > 0 && (
+                      <span className="block truncate text-xs text-amber-700 dark:text-amber-400">
+                        Нужна сверка
+                      </span>
+                    )}
+                  </button>
+                </ActPreview>
               );
             case "status":
               return (
@@ -781,7 +791,7 @@ export function WriteoffsClient({
     <TablePageHeader
       title="Акты списаний"
       count={
-        hasFilters || searching || view !== "all"
+        hasFilters || searching
             ? `${rows.length} из ${monthRows.length}`
             : monthRows.length
       }
@@ -871,11 +881,17 @@ export function WriteoffsClient({
               <>
                 {canSync && (
                   <TableIconButton
-                    label="Обновить из Quick Resto"
+                    label={
+                      !pending
+                        ? "Обновить из Quick Resto"
+                        : job?.total
+                          ? `Обновляем из Quick Resto: ${job.cursor} из ${job.total}`
+                          : "Обновляем из Quick Resto"
+                    }
                     disabled={busy || pending}
                     onClick={() => void refresh()}
                   >
-                    <RefreshCw className={cn(busy && "animate-spin")} />
+                    <RefreshCw className={cn((busy || pending) && "animate-spin")} />
                   </TableIconButton>
                 )}
                 {canSettings && (
@@ -895,6 +911,11 @@ export function WriteoffsClient({
     />
   );
 
+  function chooseView(next: ActsView) {
+    setView(next);
+    firstPage();
+  }
+
   const conditions = (
     <TableConditions
       label="Условия списка списаний"
@@ -911,6 +932,19 @@ export function WriteoffsClient({
       }}
       onReset={resetConditions}
     >
+      {(canCreateActs || canPostActs) && (filtersOpen || view !== "all") && (
+        <TableFilterChip
+          label="Акты"
+          value={view === "all" ? "" : view}
+          onChange={(v) => chooseView((v || "all") as ActsView)}
+          options={actsViewOptions({
+            canPost: canPostActs,
+            canCreate: canCreateActs,
+            pending: pendingRows.length,
+            mine: mineRows.length,
+          })}
+        />
+      )}
       {(filtersOpen || kind) && (
         <TableFilterChip
           label="Тип"
@@ -944,23 +978,6 @@ export function WriteoffsClient({
         />
       )}
     </TableConditions>
-  );
-
-  function chooseView(next: ActsView) {
-    setView(next);
-    firstPage();
-  }
-  const quickFilters = (canCreateActs || canPostActs) && (
-    <QuickFilters<ActsView>
-      label="Какие акты показать"
-      value={view}
-      onChange={chooseView}
-      options={[
-        { value: "all", label: "Все" },
-        ...(canPostActs ? [{ value: "pending" as const, label: "Ждут проведения", count: pendingRows.length }] : []),
-        ...(canCreateActs ? [{ value: "mine" as const, label: "Мои", count: mineRows.length }] : []),
-      ]}
-    />
   );
 
   const refreshButton = (label: string) => (
@@ -1035,17 +1052,6 @@ export function WriteoffsClient({
           )}
         </div>
       )}
-      {pending && job && (
-        <p
-          role="status"
-          className="flex items-center gap-2 text-sm text-muted-foreground"
-        >
-          <Loader2 className="size-4 shrink-0 animate-spin" />
-          {job.total === null
-            ? "Получаем список актов из Quick Resto…"
-            : `Получаем акты: ${job.cursor} из ${job.total}`}
-        </p>
-      )}
       {job?.state === "error" && (
         <div
           role="alert"
@@ -1099,7 +1105,7 @@ export function WriteoffsClient({
 
   const actsLoading = monthActs.state.kind === "loading";
   const empty =
-    view !== "all" && !hasFilters && !searching ? (
+    view !== "all" && !hasRowFilters && !searching ? (
       actsLoading ? null : view === "pending" ? (
         <EmptyState
           icon={ClipboardList}
@@ -1251,7 +1257,6 @@ export function WriteoffsClient({
     >
       <Breadcrumbs items={[{ label: "Документы" }, { label: "Акты списаний" }]} />
       {header}
-      {quickFilters}
       {conditions}
       {body}
       {actSheet.sheet}

@@ -80,9 +80,9 @@ begin
   perform pg_temp.refuses(format('select public.stock_processing_settings_save(%L, %L)', v, jsonb_set(templates, '{0,rules,0,category}', '"Стан]дарт"')), 'проверьте категорию', '6');
   perform public.stock_processing_settings_save(v, templates);
   if (select processing_templates->0->>'name' from public.stock_store_rules where venue_id = v) <> 'Табак QA' then raise exception 'FAIL 7: имя не обрезано'; end if;
-  select count(*) into n from public.audit_logs where venue_id = v and action_code = 'stock.acts.settings_saved' and details->'after' ? 'processingTemplates';
+  select count(*) into n from public.audit_logs where venue_id = v and action_code = 'stock.acts.settings_saved' and created_at >= now() and details->'after' ? 'processingTemplates';
   perform public.stock_processing_settings_save(v, templates);
-  if n <> 1 or (select count(*) from public.audit_logs where venue_id = v and action_code = 'stock.acts.settings_saved' and details->'after' ? 'processingTemplates') <> 1 then
+  if n <> 1 or (select count(*) from public.audit_logs where venue_id = v and action_code = 'stock.acts.settings_saved' and created_at >= now() and details->'after' ? 'processingTemplates') <> 1 then
     raise exception 'FAIL 8: журнал настроек — одна запись на изменение';
   end if;
 
@@ -127,12 +127,21 @@ begin
   if (select string_agg(group_key || ':' || qr_external_id, ',' order by qr_external_id) from public.stock_act_qr_docs where act_id = act)
      is distinct from 'Стандарт QA:990001,Премиум QA:990002' then raise exception 'FAIL 31: документы по категориям'; end if;
 
+  -- Правка неотправленного акта: прежняя ошибка снимается, отправка начинается заново.
+  update public.stock_acts set status = 'send_failed', last_error = 'обрыв' where id = act;
+  perform pg_temp.act_as(master);
+  j := public.stock_act_save(v, act, 1, gen_random_uuid(), 'processing', 'перенос', jsonb_build_array(
+    jsonb_build_object('productId', s1, 'quantity', 0.2), jsonb_build_object('productId', bonche, 'quantity', 0.08)), p_template => tpl);
+  if (select (status, last_error) from public.stock_acts where id = act) is distinct from ('saved'::text, null::text) then
+    raise exception 'FAIL 32: правка неотправленного акта'; end if;
+  perform private.stock_act_record_send(act, '[]', 'pending', null, 2);
+
   -- (г) Проведение: автору ручная команда закрыта, серверная проводит от его имени.
-  perform pg_temp.refuses(format('select public.stock_act_mark_posting(%L, 1)', act), 'Нет права проводить акты', '40');
-  j := public.stock_act_autopost_begin(act, 1);
+  perform pg_temp.refuses(format('select public.stock_act_mark_posting(%L, 2)', act), 'Нет права проводить акты', '40');
+  j := public.stock_act_autopost_begin(act, 2);
   rev := (j->>'revision')::int;
-  if jsonb_array_length(j->'docs') <> 2 or rev <> 2 then raise exception 'FAIL 41: начало проведения %', j; end if;
-  if (public.stock_act_autopost_begin(act, 2)->>'revision')::int <> 2 then raise exception 'FAIL 42: повтор начала'; end if;
+  if jsonb_array_length(j->'docs') <> 2 or rev <> 3 then raise exception 'FAIL 41: начало проведения %', j; end if;
+  if (public.stock_act_autopost_begin(act, 3)->>'revision')::int <> 3 then raise exception 'FAIL 42: повтор начала'; end if;
   perform public.stock_act_autopost_finish(act);
   perform public.stock_act_autopost_finish(act);
   if (select (status, posted_by, auto_post_by) from public.stock_acts where id = act) is distinct from ('posted'::text, master, null::uuid) then

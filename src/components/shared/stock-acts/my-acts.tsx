@@ -63,7 +63,7 @@ export function MyActs({
     try {
       const r = unwrapAction(await retrySendStockAct(card.id));
       if (r.status === "posted") toast.success("Акт проведён");
-      else if (r.status === "pending" && kind !== "processing") toast.success("Акт отправлен и ждёт проведения");
+      else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
       else toast.warning("Quick Resto пока не принял акт", { description: "Отправим ещё раз автоматически" });
       await onChanged();
     } catch (e) {
@@ -192,7 +192,7 @@ export function MyActs({
                 {view.resend && (
                   <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    Акт сохранён. {card.processing ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, оформлять
+                    Акт сохранён. {card.autoPost ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, оформлять
                     заново не нужно
                   </p>
                 )}
@@ -262,7 +262,7 @@ function ProcessingSummary({ card }: { card: StockActCard }) {
       {p.fromStore && p.toStore && (
         <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground">
           {p.fromStore}
-          <ArrowRight className="size-3.5 shrink-0" aria-label="на склад" />
+          <ArrowRight className="size-3.5 shrink-0" role="img" aria-label="на склад" />
           {p.toStore}
         </p>
       )}

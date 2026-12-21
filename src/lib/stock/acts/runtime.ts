@@ -289,6 +289,16 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         throw new Error("Не удалось отметить проведённый документ");
     },
 
+    async markDocUnprocessed(docId) {
+      const r = await admin.from("stock_act_qr_docs").update({ processed: false }).eq("id", docId).select("id");
+      if (r.error || !Array.isArray(r.data) || r.data.length === 0) throw new Error("Не удалось начать отмену проведения");
+    },
+
+    async stopAutoPost(actId) {
+      const r = await admin.from("stock_acts").update({ auto_post_by: null }).eq("id", actId);
+      if (r.error) throw new Error("Не удалось начать отмену проведения");
+    },
+
     async setLastError(actId, status, error) {
       const r = await admin
         .from("stock_acts")

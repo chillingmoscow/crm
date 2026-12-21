@@ -329,7 +329,8 @@ export function postStockAct(
  * Отменить проведение: `unprocess` каждого документа, ожидание `UNPROCESSED` (до 5 с),
  * затем `stock_act_mark_unposted` (статус «Ждёт проведения», журнал `unposted`).
  * Частичный сбой (часть документов уже не проведена) оставляет акт со статусом и
- * `last_error`: повтор продолжает с проведённых, а фоновая сверка доводит статус до
+ * `last_error` (отметки документов снимаются до `unprocess`, а переработка перестаёт
+ * проводиться сама ещё раньше): повтор продолжает с проведённых, а фоновая сверка доводит статус до
  * того, что в Quick Resto, если повтора не будет.
  * Право «Проводить акты» вызывающий проверяет до вызова, а заведение акта — сама функция
  * (`deps.scope`): Quick Resto меняется раньше команды базы. После отмены списания
@@ -354,12 +355,20 @@ export function unpostStockAct(
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
     }
     // Приготовление после `unprocess` сразу UNPROCESSED; списание проходит через CANCELLING.
+    if (act.autoPost) {
+      try {
+        await deps.db.stopAutoPost(actId);
+      } catch (error) {
+        return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
+      }
+    }
     const settled = (d: QrDoc) => d.processed !== true && (d.processingState == null || d.processingState === "UNPROCESSED");
     for (const doc of act.docs) {
       if (doc.deleted || doc.qrExternalId === null) continue;
       const id = doc.qrExternalId;
       try {
         let current = await port.read(id);
+        if (doc.processed) await deps.db.markDocUnprocessed(doc.id);
         if (current.processed === true) await port.unprocess(id);
         if (!settled(current) || current.processed === true) {
           current = await readUntil(() => port.read(id), settled, { ...WAIT, sleep });

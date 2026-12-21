@@ -155,6 +155,14 @@ export function fakeStore(act, employees = new Map()) {
       calls.push({ op: "markDocProcessed", docId });
       act.docs.find((d) => d.id === docId).processed = true;
     },
+    async markDocUnprocessed(docId) {
+      calls.push({ op: "markDocUnprocessed", docId });
+      act.docs.find((d) => d.id === docId).processed = false;
+    },
+    async stopAutoPost() {
+      calls.push({ op: "stopAutoPost" });
+      act.autoPost = false;
+    },
     async setLastError(actId, status, error) {
       calls.push({ op: "setLastError", status, error });
       if (act.status === status) act.lastError = error;

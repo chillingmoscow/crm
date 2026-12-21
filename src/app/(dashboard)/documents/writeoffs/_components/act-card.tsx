@@ -265,7 +265,7 @@ export function ActCard({
           await onChanged();
           throw e;
         }
-        toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])));
+        toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])), isProcessing);
         onClose();
         await onChanged();
       },
@@ -278,7 +278,7 @@ export function ActCard({
       async () => {
         const r = unwrapAction(await retrySendStockAct(card.id));
         if (r.status === "posted") toast.success("Акт проведён");
-        else if (r.status === "pending" && !isProcessing) toast.success("Акт отправлен и ждёт проведения");
+        else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
         else toast.warning("Quick Resto пока не принял акт", { description: r.error ?? "Отправим ещё раз автоматически" });
         await onChanged();
         setStockAttempt((n) => n + 1);

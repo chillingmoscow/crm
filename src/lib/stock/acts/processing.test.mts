@@ -13,6 +13,7 @@ import {
   readFormDraft,
   setupBlocker,
   submitBlocker,
+  TEMPLATE_GONE_TEXT,
   toSaveLines,
 } from "./form.ts";
 import { categoryFilter, filterProducts } from "./product-search.ts";
@@ -73,6 +74,10 @@ test("форма: чего не хватает, шаблон по умолчан
   assert.equal(submitBlocker(ready, setup), null, "с телефона фото и комментарий не нужны");
   assert.deepEqual(toSaveLines(ready), [{ productId: KEY, quantity: 0.2 }]);
   assert.equal(activeTemplate({ ...ready, templateId: T2 }, setup.templates)?.id, T1, "шаблон убрали — берём первый");
+  const edit = { ...ready, actId: KEY, revision: 2, templateId: T2 };
+  assert.equal(activeTemplate(edit, setup.templates), null, "правка: молча менять склады нельзя");
+  assert.equal(submitBlocker(edit, setup), TEMPLATE_GONE_TEXT);
+  assert.equal(submitBlocker({ ...ready, lines: [line("Стандарт / A", "12,5")] }, setup), "Укажите граммы целым числом");
   assert.equal(activeTemplate(emptyForm(KEY), setup.templates), null);
   assert.equal(setupBlocker(setup, "processing"), null, "склад по умолчанию и причины переработке не нужны");
   assert.equal(setupBlocker({ ...setup, templates: [] }, "processing"), PROCESSING_NOT_CONFIGURED_TEXT);

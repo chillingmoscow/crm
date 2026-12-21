@@ -61,9 +61,10 @@ export function ProductPicker({
   >({ kind: "idle" });
   const seq = useRef(0);
   const local = catalog !== undefined;
+  const products = catalog?.products;
   const matches = useMemo(
-    () => (catalog && query.trim().length >= 2 ? filterProducts(catalog.products, query).slice(0, PRODUCT_SEARCH_LIMIT) : []),
-    [catalog, query],
+    () => (products && query.trim().length >= 2 ? filterProducts(products, query).slice(0, PRODUCT_SEARCH_LIMIT) : []),
+    [products, query],
   );
   const state: typeof found = !catalog
     ? found

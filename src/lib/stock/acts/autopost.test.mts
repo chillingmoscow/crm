@@ -141,3 +141,29 @@ test("удалённый акт: черновики обеих категори�
   assert.deepEqual(await removeStockActDrafts(deps, act.id), { ok: true });
   assert.equal(live(port).length, 0);
 });
+
+test("отмена «Проводится» сорвалась на полпути: тик акт не проводит, повтор человека доводит до конца", async () => {
+  const { act, port, deps, at } = setup();
+  await sendStockAct(deps, act.id);
+  const [first, second] = act.docs.map((d) => d.qrExternalId);
+  port.opts.failProcess = new Set([second]);
+  await autopostStockAct(deps, act.id);
+  assert.equal(act.status, "posting");
+  // Отмена: первый документ распровели, второй не прочитался.
+  const read = port.read;
+  port.read = async (id) => {
+    if (id === second) throw new Error("Quick Resto request timed out after 20s");
+    return read(id);
+  };
+  assert.equal((await unpostStockAct(deps, act.id)).ok, false);
+  assert.equal(act.autoPost, false);
+  assert.deepEqual(act.docs.map((d) => d.processed), [false, false]);
+  port.read = read;
+  port.opts.failProcess = null;
+  at(SENT_AT + 60 * MIN);
+  await reconcileStockActs(deps);
+  assert.equal(act.status, "posting", "человек отменял — сам акт не проводится");
+  assert.equal(port.docs.get(first).processed, false);
+  assert.deepEqual(await unpostStockAct(deps, act.id), { ok: true });
+  assert.equal(act.status, "pending");
+});

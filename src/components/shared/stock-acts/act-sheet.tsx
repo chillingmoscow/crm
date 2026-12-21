@@ -211,13 +211,13 @@ export function useStockActSheet({
 
   const loadReasons = useCallback(() => {
     setReasons({ kind: "loading" });
-    loadActFormOptions(venueId)
+    loadActFormOptions(venueId, kind)
       .then(unwrapAction)
       .then((r) => setReasons({ kind: "ready", setup: r }))
       .catch((e: unknown) =>
         setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
       );
-  }, [venueId]);
+  }, [venueId, kind]);
   useEffect(() => {
     if (open && reasons.kind === "idle") loadReasons();
   }, [open, reasons.kind, loadReasons]);
@@ -670,12 +670,13 @@ export function useStockActSheet({
                     )}
                   </Field>
                 </div>
-                {template && setup && setup.templates.length > 1 && (
+                {processing && setup && (setup.templates.length > 1 || !template) && (
                   <Field label="Шаблон" required>
                     {(control) => (
                       <OptionSelect
                         {...control}
-                        value={template.id}
+                        value={template?.id ?? ""}
+                        placeholder="Выберите шаблон"
                         onValueChange={(v) => setForm((f) => (f ? { ...f, templateId: v } : f))}
                         disabled={busy}
                         options={setup.templates.map((t) => ({ value: t.id, label: t.name }))}
@@ -686,7 +687,7 @@ export function useStockActSheet({
                 {template && (
                   <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                     <span className="break-words">{template.fromTitle}</span>
-                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-label="на склад" />
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" role="img" aria-label="на склад" />
                     <span className="break-words">{template.toTitle}</span>
                   </p>
                 )}
@@ -742,7 +743,7 @@ export function useStockActSheet({
                       ))}
                     </ul>
                   )}
-                  {canAddLine && (
+                  {canAddLine && (!processing || template) && (
                     <ProductPicker
                       venueId={venueId}
                       mode={kind}

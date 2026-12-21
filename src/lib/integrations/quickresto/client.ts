@@ -2295,6 +2295,10 @@ const PROCESSING_ITEMS_MODULE = "warehouse.documents.items.processing";
 const PROCESSING_COMPONENTS_MODULE = "warehouse.documents.items.processing.components";
 const PROCESSING_INVOICE_CLASS =
   "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice";
+const PROCESSING_COMPONENT_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.processing.components.ProcessingComponent";
+const PROCESSING_RESULT_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.processing.ProcessingInvoiceItem";
 
 /** Следующий номер акта переработки («АП1168»). Не резервирует. */
 export function preinitProcessingNumberBackOffice(input: {
@@ -2331,7 +2335,12 @@ export async function readProcessingInvoiceBackOffice(
     listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_COMPONENTS_MODULE, PROCESSING_INVOICE_CLASS),
     listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_ITEMS_MODULE, PROCESSING_INVOICE_CLASS),
   ]);
-  return { ...header, invoiceItems: [...components, ...results] };
+  // Роль строки — по списку, из которого она пришла: `className` ставим сами, а не верим ответу.
+  const as = (rows: QuickRestoWarehouseItem[], className: string) => rows.map((row) => ({ ...row, className }));
+  return {
+    ...header,
+    invoiceItems: [...as(components, PROCESSING_COMPONENT_CLASS), ...as(results, PROCESSING_RESULT_CLASS)],
+  };
 }
 
 /** Найти свои акты переработки по метке в `comment` (на потолке страниц бросает). */

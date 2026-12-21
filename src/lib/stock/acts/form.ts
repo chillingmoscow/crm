@@ -123,6 +123,7 @@ export function isPhoneUserAgent(ua: string | null | undefined): boolean {
 
 export const NOT_CONFIGURED_TEXT = "Списание пока не настроено — обратитесь к управляющему";
 export const COOKING_NOT_CONFIGURED_TEXT = "Приготовление пока не настроено — обратитесь к управляющему";
+export const TEMPLATE_GONE_TEXT = "Шаблон этого акта убрали из настроек — выберите другой";
 export const PROCESSING_NOT_CONFIGURED_TEXT = "Переработка пока не настроена — обратитесь к управляющему";
 
 /**
@@ -136,10 +137,13 @@ export function setupBlocker(setup: ActFormSetup, kind: ActKind = "writeoff"): s
   return !setup.storeConfigured || setup.reasons.length === 0 ? NOT_CONFIGURED_TEXT : null;
 }
 
-/** Шаблон формы: выбранный, а если его нет в настройках — первый. */
+/**
+ * Шаблон формы: выбранный, а если его нет — первый. Правка — исключение: шаблон акта убрали из
+ * настроек, и подставить другой молча значило бы сменить акту склады. Там выбирает человек.
+ */
 export function activeTemplate(form: ActForm, templates: readonly ProcessingTemplateView[]): ProcessingTemplateView | null {
   if (form.kind !== "processing") return null;
-  return templates.find((t) => t.id === form.templateId) ?? templates[0] ?? null;
+  return templates.find((t) => t.id === form.templateId) ?? (form.actId ? null : (templates[0] ?? null));
 }
 
 export function emptyLine(key: string): ActFormLine {
@@ -307,6 +311,9 @@ export function submitBlocker(
   // По порядку полей формы (дату проверяет `whenIssue`): причина, позиции, фото, комментарий.
   if (form.kind === "writeoff" && !setup.reasons.some((r) => r.externalId === form.reasonExternalId))
     return "Выберите причину";
+  const template = activeTemplate(form, setup.templates ?? []);
+  if (form.kind === "processing" && !template)
+    return form.actId && setup.templates?.length ? TEMPLATE_GONE_TEXT : PROCESSING_NOT_CONFIGURED_TEXT;
   const lines = meaningfulLines(form.lines);
   if (lines.length === 0) return "Добавьте позицию";
   if (form.comment.length > MAX_COMMENT) return "Комментарий — не длиннее 1000 символов";
@@ -316,11 +323,12 @@ export function submitBlocker(
       : `${line.product?.name ?? "Позиция"}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   for (const line of lines) {
     if (!line.product) return "Выберите позицию";
-    if (lineQuantity(form.kind, line) === null) return numbered(line, "Укажите количество");
+    if (lineQuantity(form.kind, line) === null) {
+      const small = form.kind === "processing" && line.quantity.trim() ? smallUnit(line.product.unitName) : null;
+      return numbered(line, small ? `Укажите ${small.label === "г" ? "граммы" : "миллилитры"} целым числом` : "Укажите количество");
+    }
   }
-  if (form.kind === "processing") {
-    const template = activeTemplate(form, setup.templates ?? []);
-    if (!template) return PROCESSING_NOT_CONFIGURED_TEXT;
+  if (template) {
     const alien = lines.find((line) => !ruleFor(template.results, line.product?.name ?? ""));
     return alien ? numbered(alien, `Не подходит к шаблону «${template.name}»`) : null;
   }

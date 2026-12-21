@@ -316,7 +316,9 @@ begin
           and s.external_id in (tpl->>'fromStore', tpl->>'toStore')) <> 2 then
       raise exception 'Склад из шаблона переработки недоступен — обратитесь к управляющему';
     end if;
-    update public.stock_acts set template_id = p_template, template_name = tpl->>'name', auto_post_by = u
+    -- Правка неотправленного акта начинает отправку заново: прежняя ошибка к ней не относится.
+    update public.stock_acts set template_id = p_template, template_name = tpl->>'name', auto_post_by = u, last_error = null,
+           status = case when status in ('send_failed', 'send_unknown') then 'saved' else status end
      where id = r.id returning * into r;
   elsif p_template is not null then
     raise exception 'Проверьте вид акта';
@@ -640,17 +642,20 @@ grant execute on function public.stock_processing_settings_save(uuid, jsonb) to 
 -- 3. Первый шаблон — там, где есть склады и позиции результата нынешнего ночного сценария n8n, и
 -- право оформлять переработку — кальянным должностям того же заведения.
 with place as (
-  select f.account_id, f.local_venue_id as venue_id, f.external_id::bigint as from_store, t.external_id::bigint as to_store
+  select distinct on (f.local_venue_id) f.account_id, f.local_venue_id as venue_id, f.external_id::bigint as from_store, t.external_id::bigint as to_store
     from public.stores f join public.stores t on t.account_id = f.account_id and t.local_venue_id = f.local_venue_id
    where f.title = 'Кальяны / Сейф' and t.title = 'Кальяны / Зал' and f.local_venue_id is not null
      and f.archived_at is null and t.archived_at is null
+   order by f.local_venue_id, f.external_id, t.external_id
 ), result as (
   select p.account_id, p.venue_id, p.from_store, p.to_store,
          jsonb_agg(jsonb_build_object('category', c.category, 'productId', i.id) order by c.o) as rules, count(*) as n
     from place p
    cross join (values ('Стандарт', 'Табак / Стандарт', 1), ('Премиум', 'Табак / Премиум', 2), ('Парфюм', 'Табак / Парфюм', 3),
                       ('Dogma', 'Табак / Баккара', 4)) c(category, product, o)
-    join public.ingredients i on i.account_id = p.account_id and i.name = c.product and i.kind = 'ingredient' and i.archived_at is null
+    join lateral (select x.id from public.ingredients x
+                   where x.account_id = p.account_id and x.name = c.product and x.kind = 'ingredient' and x.archived_at is null
+                   order by x.external_id limit 1) i on true
    group by 1, 2, 3, 4
 )
 insert into public.stock_store_rules (account_id, venue_id, processing_templates)

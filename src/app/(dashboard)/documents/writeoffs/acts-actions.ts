@@ -282,8 +282,12 @@ export async function retrySendStockAct(actId: string) {
     if (row.data.kind === "processing") {
       const deps = await createAutopostDeps({ accountId: s.accountId, venueId: s.venueId });
       const { sent, posted } = await sendAndPostStockAct(deps, actId);
-      if (posted?.ok) return { status: "posted" as const, error: null };
-      return { status: sent.status, error: posted?.error ?? sent.error ?? null };
+      // Акт мог тем временем провести тик или отменить ответственный — отвечаем тем, что в базе.
+      const now = await deps.db.loadAct(actId);
+      return {
+        status: now?.status ?? sent.status,
+        error: posted && !posted.ok ? posted.error : (sent.error ?? null),
+      };
     }
     const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
     const sent = await sendStockAct(deps, actId);
@@ -712,7 +716,7 @@ export type ActFormOptions = {
  * говорит об этом сразу, а не после заполнения. Читается под RLS (право оформлять или
  * проводить акты).
  */
-export async function loadActFormOptions(venueId: string) {
+export async function loadActFormOptions(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<ActFormOptions> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
@@ -746,7 +750,8 @@ export async function loadActFormOptions(venueId: string) {
       reasonsAvailable: reasons.length > 0,
       fromPhone: await fromPhone(),
       canPost: canPost(s),
-      templates: await templateViews(s.accountId, parseProcessingTemplates(store.data?.processing_templates)),
+      templates:
+        kind === "processing" ? await templateViews(s.accountId, parseProcessingTemplates(store.data?.processing_templates)) : [],
       timezone: await venueTimezone(),
     };
   }, "Не удалось загрузить причины списания");
@@ -843,24 +848,19 @@ async function productOptions(accountId: string, rows: ProductRow[]): Promise<Ac
   const admin = asLooseDb(createAdminClient());
   const groupIds = [...new Set(rows.map((p) => p.group_id).filter((x): x is string => !!x))];
   const fileIds = [...new Set(rows.map((p) => p.primary_image_file_id).filter((x): x is string => !!x))];
+  // Каталог шаблона переработки — сотни позиций: длинный список id не влез бы в адрес запроса.
+  const byIds = async <T,>(table: string, columns: string, ids: string[]): Promise<T[]> =>
+    (
+      await Promise.all(
+        chunk(ids, 100).map((part) => admin.from<T[]>(table).select(columns).eq("account_id", accountId).in("id", part)),
+      )
+    ).flatMap((r) => r.data ?? []);
   const [groups, files] = await Promise.all([
-    groupIds.length
-      ? admin
-          .from<Array<{ id: string; name: string }>>("ingredient_groups")
-          .select("id,name")
-          .eq("account_id", accountId)
-          .in("id", groupIds)
-      : Promise.resolve({ data: [], error: null }),
-    fileIds.length
-      ? admin
-          .from<Array<{ id: string; storage_path: string }>>("account_files")
-          .select("id,storage_path")
-          .eq("account_id", accountId)
-          .in("id", fileIds)
-      : Promise.resolve({ data: [], error: null }),
+    byIds<{ id: string; name: string }>("ingredient_groups", "id,name", groupIds),
+    byIds<{ id: string; storage_path: string }>("account_files", "id,storage_path", fileIds),
   ]);
-  const groupName = new Map((groups.data ?? []).map((g) => [g.id, g.name]));
-  const path = new Map((files.data ?? []).map((f) => [f.id, f.storage_path]));
+  const groupName = new Map(groups.map((g) => [g.id, g.name]));
+  const path = new Map(files.map((f) => [f.id, f.storage_path]));
   return rows.map((p) => {
     const file = p.primary_image_file_id ? path.get(p.primary_image_file_id) : undefined;
     return {

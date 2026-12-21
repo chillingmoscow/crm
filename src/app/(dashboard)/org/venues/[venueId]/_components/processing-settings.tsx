@@ -15,7 +15,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
 import { randomUuid } from "@/lib/hall/uuid";
-import type { ProcessingTemplate } from "@/lib/stock/acts/processing";
+import { ruleFor, type ProcessingTemplate } from "@/lib/stock/acts/processing";
 import {
   loadProcessingSettings,
   saveProcessingSettings,
@@ -53,6 +53,13 @@ function draftIssue(d: Draft, settings: Settings): string | null {
   if (d.rows.length === 0) return `«${name}»: добавьте хотя бы одну категорию`;
   if (d.rows.some((r) => !r.category || !settings.products.some((p) => p.id === r.productId)))
     return `«${name}»: выберите категорию и позицию в каждой строке`;
+  // Результат — сумма категории: в других единицах база такой акт не примет.
+  for (const r of d.rows) {
+    const units = new Set(settings.products.filter((p) => ruleFor([r], p.name)).map((p) => p.unitName));
+    const result = settings.products.find((p) => p.id === r.productId);
+    if (units.size > 0 && result && !units.has(result.unitName))
+      return `«${name}»: у «${r.category}» и «${result.name}» разные единицы`;
+  }
   return null;
 }
 

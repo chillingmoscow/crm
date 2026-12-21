@@ -41,7 +41,7 @@ export async function StockActsPage({ kind }: { kind: ActKind }) {
     canPost ? null : loadMyStockActs(ctx.venueId, kind),
     canPost ? loadStockActsMonth(ctx.venueId, kind, currentMonth.slice(0, 7)) : null,
     canPost ? loadPendingStockActs(ctx.venueId, kind) : null,
-    loadActFormOptions(ctx.venueId),
+    loadActFormOptions(ctx.venueId, kind),
   ]);
   const setup = options.ok
     ? options.data

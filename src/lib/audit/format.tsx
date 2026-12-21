@@ -420,10 +420,6 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildHeadline: () => <>изменил(а) правила инвентаризации и удержаний</>,
     buildDetails: e => <div className="space-y-1 text-xs text-muted-foreground"><p>Версия {Number(e.details.version??0)} · действует с {formatDate(e.details.valid_from)}</p><p>{String(e.details.reason??'')}</p></div>,
   },
-  "stock.acts.settings_saved": {
-    icon: Settings2, iconClass: "text-brand bg-brand/10",
-    buildHeadline: () => <>изменил(а) настройки актов списания: склады и причины</>,
-  },
   "finance.supply.rules_saved": {
     icon: Settings2, iconClass: "text-brand bg-brand/10",
     buildHeadline: () => <>изменил(а) настройки чтения поставок</>,

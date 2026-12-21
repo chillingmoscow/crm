@@ -159,7 +159,7 @@ export function ProcessingSettings({ venueId, canEdit }: { venueId: string; canE
                         {...control}
                         value={d.name}
                         maxLength={80}
-                        placeholder="Например: Табак: Сейф → Зал"
+                        placeholder="Табак: Сейф → Зал"
                         onChange={(e) => patch(d.id, { name: e.target.value })}
                       />
                     )}

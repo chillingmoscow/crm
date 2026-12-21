@@ -73,13 +73,16 @@ export function ActLineEditor({
   return (
     <li aria-label={name} className="motion-rise space-y-3 py-3 first:pt-0">
       <div className="flex min-w-0 items-start gap-3">
-        <PhotoButton
-          url={line.product?.photoUrl ?? null}
-          fullUrl={line.product?.photoFullUrl}
-          name={name}
-          className="size-12"
-          onOpen={onOpenPhoto}
-        />
+        {/* В переработке десятки табаков, и фото у них обычно нет: заглушки только съели бы ширину. */}
+        {(kind !== "processing" || line.product?.photoUrl) && (
+          <PhotoButton
+            url={line.product?.photoUrl ?? null}
+            fullUrl={line.product?.photoFullUrl}
+            name={name}
+            className="size-12"
+            onOpen={onOpenPhoto}
+          />
+        )}
         <div className="min-w-0 flex-1 pt-0.5">
           <p className="break-words text-sm font-medium">{name}</p>
           {kind !== "processing" ? (

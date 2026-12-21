@@ -58,7 +58,16 @@ type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
  * Что строка снимет со склада: сам товар — одной строкой; блюдо, которое Quick Resto списывает
  * по техкарте, — его продуктами. Мелкий расход продуктов — до 5 знаков, как в приготовлении.
  */
-function LineStock({ result, unitName }: { result: WithdrawResult; unitName: string | null }) {
+function LineStock({
+  result,
+  unitName,
+  small,
+}: {
+  result: WithdrawResult;
+  unitName: string | null;
+  /** Переработка: в граммах. */
+  small: boolean;
+}) {
   const muted = "text-[13px] text-muted-foreground";
   if (result.kind === "none") return <p className={muted}>Со склада не списывается: так настроено в Quick Resto</p>;
   if (result.kind === "noCard")
@@ -68,7 +77,7 @@ function LineStock({ result, unitName }: { result: WithdrawResult; unitName: str
   const tone = (m: WithdrawMove) =>
     m.after !== null && m.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground";
   const amount = (m: WithdrawMove, value: number) =>
-    m.own ? formatInventoryQuantity(value, unitName) : formatComponentQuantity(value, m.unitName);
+    m.own ? (small ? formatSmall(value, unitName) : formatInventoryQuantity(value, unitName)) : formatComponentQuantity(value, m.unitName);
   const level = (m: WithdrawMove) =>
     m.before === null || m.after === null ? null : (
       <>
@@ -505,28 +514,38 @@ export function ActCard({
             {card.lines.map((line) => {
               const level = levels.get(line.id);
               return (
-                <li key={line.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
-                  <PhotoButton
-                    url={line.catalogPhotoUrl}
-                    fullUrl={line.catalogPhotoFullUrl}
-                    name={line.name}
-                    className="size-12"
-                    onOpen={setViewer}
-                  />
+                <li key={line.id} className={cn("flex min-w-0 gap-3 first:pt-0 last:pb-0", isProcessing ? "py-2" : "py-3")}>
+                  {(!isProcessing || line.catalogPhotoUrl) && (
+                    <PhotoButton
+                      url={line.catalogPhotoUrl}
+                      fullUrl={line.catalogPhotoFullUrl}
+                      name={line.name}
+                      className="size-12"
+                      onOpen={setViewer}
+                    />
+                  )}
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="break-words text-sm font-medium">{line.name}</p>
-                    <p className="text-[13px] text-muted-foreground">
-                      {isProcessing
-                        ? formatSmall(line.quantity, line.unitName)
-                        : formatInventoryQuantity(line.quantity, line.unitName)}
-                    </p>
+                    {isProcessing ? (
+                      // Табаков в акте десятки: количество справа, чтобы список был короче.
+                      <p className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                        <span className="min-w-0 break-words">{line.name}</span>
+                        <span className="shrink-0 tabular-nums">{formatSmall(line.quantity, line.unitName)}</span>
+                      </p>
+                    ) : (
+                      <>
+                        <p className="break-words text-sm font-medium">{line.name}</p>
+                        <p className="text-[13px] text-muted-foreground">
+                          {formatInventoryQuantity(line.quantity, line.unitName)}
+                        </p>
+                      </>
+                    )}
                     {!posted &&
                       !inProgress &&
                       !isCooking &&
                       (stock.kind === "loading" ? (
                         <Skeleton className="h-4 w-40" />
                       ) : level ? (
-                        <LineStock result={level} unitName={line.unitName} />
+                        <LineStock result={level} unitName={line.unitName} small={isProcessing} />
                       ) : null)}
                   </div>
                 </li>

@@ -9,6 +9,7 @@ import type { ActFormProduct, ActKind } from "@/lib/stock/acts/form";
 import { formatSmall } from "@/lib/stock/acts/processing";
 import { filterProducts, PRODUCT_SEARCH_LIMIT } from "@/lib/stock/acts/product-search";
 import { loadActProducts } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
+import { cn } from "@/lib/utils";
 import { ProductKindLine } from "./product-kind";
 import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
@@ -156,9 +157,11 @@ export function ProductPicker({
               const stock = stockOf.get(p.id) ?? null;
               return (
                 <li key={p.id} className="flex min-w-0 items-center transition-colors hover:bg-accent">
-                  <span className="shrink-0 py-2 pl-2">
-                    <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} onOpen={onOpenPhoto} />
-                  </span>
+                  {(!catalog || p.photoUrl) && (
+                    <span className="shrink-0 py-2 pl-2">
+                      <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} onOpen={onOpenPhoto} />
+                    </span>
+                  )}
                   <button
                     type="button"
                     disabled={disabled || taken}
@@ -168,7 +171,10 @@ export function ProductPicker({
                       setQuery("");
                       setState({ kind: "idle" });
                     }}
-                    className="flex min-h-[72px] min-w-0 flex-1 items-center p-2 pl-3 text-left disabled:opacity-60 focus-visible:bg-accent focus-visible:outline-none"
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center p-2 pl-3 text-left disabled:opacity-60 focus-visible:bg-accent focus-visible:outline-none",
+                      catalog ? "min-h-14" : "min-h-[72px]",
+                    )}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block break-words text-sm font-medium">{p.name}</span>

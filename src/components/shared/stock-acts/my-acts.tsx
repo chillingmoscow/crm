@@ -182,6 +182,13 @@ export function MyActs({
                     Отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}
                   </p>
                 )}
+                {/* Проведение переработки сорвалось: повторим сами, автору делать нечего. */}
+                {card.autoPost && card.status === "posting" && card.lastError && (
+                  <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                    Quick Resto не закончил проведение. Попробуем ещё раз сами, оформлять заново не нужно
+                  </p>
+                )}
                 {view.resend && (
                   <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />

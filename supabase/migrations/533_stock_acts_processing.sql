@@ -244,7 +244,7 @@ begin
 
   -- Повтор ключа запроса (ответ потерялся при обрыве сети или выкатке).
   hash := md5(jsonb_build_object('act', p_act, 'revision', p_revision, 'kind', p_kind, 'comment', cmt, 'lines', p_lines,
-    'reason', p_reason, 'photos', p_photos, 'occurredAt', p_occurred_at, 'template', p_template)::text);
+    'reason', p_reason, 'photos', p_photos, 'occurredAt', p_occurred_at)::text || coalesce(p_template::text, ''));
   perform pg_advisory_xact_lock(hashtextextended('stock-act-request:' || p_request_key, 0));
   select * into prior from private.stock_act_requests where id = p_request_key;
   if found then

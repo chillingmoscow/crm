@@ -200,7 +200,8 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       payer: act.payer_pool ? { pool: act.payer_pool, key: act.payer_key } : null,
       qrNumbers: (docsByAct.get(act.id) ?? [])
         .filter((d) => !d.deleted && d.qr_number)
-        .map((d) => d.qr_number as string),
+        .map((d) => d.qr_number as string)
+        .sort((x, y) => x.localeCompare(y, "ru", { numeric: true })),
       lastError: act.last_error,
       rejectReason: act.reject_reason ?? null,
     };

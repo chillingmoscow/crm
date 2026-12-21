@@ -38,6 +38,7 @@ export function ProductPhoto({ url, name, className }: { url: string | null; nam
 export function ProductPicker({
   venueId,
   mode = "writeoff",
+  placeholder = "Найти позицию",
   onPick,
   disabled,
   autoFocus,
@@ -45,6 +46,7 @@ export function ProductPicker({
   venueId: string;
   /** Приготовление ищет только полуфабрикаты и порционные блюда. */
   mode?: "writeoff" | "cooking";
+  placeholder?: string;
   onPick: (product: ActFormProduct) => void;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -100,8 +102,8 @@ export function ProductPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Найти позицию"
-          aria-label="Найти позицию"
+          placeholder={placeholder}
+          aria-label={placeholder}
           aria-controls={`${id}-results`}
           autoComplete="off"
           enterKeyHint="search"
@@ -129,7 +131,12 @@ export function ProductPicker({
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => onPick(p)}
+                  onClick={() => {
+                    onPick(p);
+                    // Поиск остаётся на месте — для следующей позиции.
+                    setQuery("");
+                    setState({ kind: "idle" });
+                  }}
                   className="flex w-full min-w-0 items-center gap-3 p-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
                 >
                   <ProductPhoto url={p.photoUrl} name={p.name} />

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  addProduct,
   actStatusView,
   emptyForm,
   emptyLine,
@@ -37,7 +38,7 @@ const filled = (over: Partial<ActFormLine> = {}): ActFormLine => ({
   reasonExternalId: 2,
   ...over,
 });
-const form = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({ ...emptyForm(KEY, "x"), lines, ...over });
+const form = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({ ...emptyForm(KEY), lines, ...over });
 
 test("количество: запятая и точка, до трёх знаков, предел 10 000", () => {
   assert.equal(parseActQuantity("0,35"), 0.35);
@@ -62,6 +63,11 @@ test("подсказка единицы — только для кг и л", () 
   assert.equal(quantityHint("шт"), null);
   assert.equal(quantityHint("порция"), null);
   assert.equal(quantityHint(null), null);
+  // Начали вводить — показываем сам ввод в граммах; от килограмма и выше незачем.
+  assert.equal(quantityHint("кг", "0,04"), "= 40 г");
+  assert.equal(quantityHint("л", "0.5"), "= 500 мл");
+  assert.equal(quantityHint("кг", "1,5"), null);
+  assert.equal(quantityHint("кг", "abc"), null);
 });
 
 test("строка: позиция → количество → причина → обязательное фото", () => {
@@ -75,12 +81,12 @@ test("строка: позиция → количество → причина �
   assert.equal(lineIssue(filled(), reasons), null);
 });
 
-test("отправка: пустая форма, номер строки в тексте, брошенная пустая строка не мешает", () => {
+test("отправка: пустая форма, название позиции в тексте, брошенная пустая строка не мешает", () => {
   assert.equal(submitBlocker(form([emptyLine("a")]), reasons), "Добавьте позицию");
   assert.equal(submitBlocker(form([filled({ reasonExternalId: 1 })]), reasons), "Приложите фото");
   assert.equal(
     submitBlocker(form([filled(), filled({ key: "b", quantity: "" })]), reasons),
-    "Позиция 2: укажите количество",
+    "Бокал: укажите количество",
   );
   assert.equal(submitBlocker(form([filled(), emptyLine("b")]), reasons), null);
   assert.equal(submitBlocker(form([filled()], { comment: "x".repeat(1001) }), reasons), "Комментарий — не длиннее 1000 символов");
@@ -127,18 +133,23 @@ test("черновик: целый возвращается, испорченн�
   assert.deepEqual(readFormDraft(JSON.parse(JSON.stringify(ok))), ok);
   assert.equal(readFormDraft(null), null);
   assert.equal(readFormDraft({ ...ok, requestKey: "nope" }), null);
-  assert.equal(readFormDraft({ ...ok, lines: [] }), null);
+  assert.equal(readFormDraft({ ...ok, lines: "нет" }), null);
+  // Форма без позиций, но с комментарием — тоже ввод.
+  assert.deepEqual(readFormDraft({ ...ok, lines: [] })?.lines, []);
   // Правка без ревизии не восстанавливается: нечем проверить, что акт не меняли.
   assert.equal(readFormDraft({ ...ok, actId: P1, revision: null }), null);
   const edit = readFormDraft({ ...ok, actId: P1, revision: 3 });
   assert.equal(edit?.actId, P1);
   assert.equal(edit?.revision, 3);
-  // Мусор в строке отбрасывается, строка остаётся.
+  // Мусор в строке отбрасывается, строка остаётся; строка без позиции — нет: в форме ей нет места.
   const dirty = readFormDraft({
     ...ok,
-    lines: [{ key: "a", product: { id: "bad", name: "x" }, quantity: 5, reasonExternalId: -1, photos: [{ fileId: "bad", url: "/m" }] }],
+    lines: [
+      { key: "a", product, quantity: 5, reasonExternalId: -1, photos: [{ fileId: "bad", url: "/m" }] },
+      { key: "b", product: { id: "bad", name: "x" }, quantity: "3" },
+    ],
   });
-  assert.deepEqual(dirty?.lines[0], { key: "a", product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] });
+  assert.deepEqual(dirty?.lines, [{ key: "a", product, quantity: "", reasonExternalId: null, myFault: false, photos: [] }]);
 });
 
 test("финальное ревью п. 5: без склада или причин форма закрыта сразу", () => {
@@ -157,7 +168,7 @@ const P2 = "44444444-4444-4444-8444-444444444444";
 const syrup = { id: P2, name: "Сироп ванильный", unitName: "л", groupName: "Заготовки", photoUrl: null };
 const cooked = (over: Partial<ActFormLine> = {}): ActFormLine => ({ ...emptyLine("c"), product: syrup, quantity: "0,35", ...over });
 const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({
-  ...emptyForm(KEY, "x", "cooking"),
+  ...emptyForm(KEY, "cooking"),
   lines,
   ...over,
 });
@@ -213,7 +224,7 @@ test("приготовление: без техкарты отправить н�
       sig: sig2,
       lines: { a: { issue: null, components: [] }, b: { issue: "noTechCard", components: [] } },
     }),
-    "Позиция 2: у позиции нет техкарты в Quick Resto",
+    "Сироп ванильный: у позиции нет техкарты в Quick Resto",
   );
   // Сначала — чего не хватает в строке.
   assert.equal(submitBlocker(cookingForm([cooked({ quantity: "" })]), [], null), "Укажите количество");
@@ -287,4 +298,16 @@ test("бэклог II: подпись вида акта — из одного с
   assert.equal(actKindLabel("processing"), "Переработка");
   assert.equal(actKindLabel("toString"), "Акт");
   assert.equal(actKindLabel("other"), "Акт");
+});
+
+test("позиция из поиска: штучной сразу 1, причина — как у предыдущей", () => {
+  const first = addProduct(emptyForm(KEY), product, "a");
+  assert.deepEqual(first.lines[0], { ...emptyLine("a"), product, quantity: "1" });
+  const withReason = { ...first, lines: [{ ...first.lines[0], reasonExternalId: 2 }] };
+  const second = addProduct(withReason, { ...product, name: "Мята", unitName: "кг" }, "b");
+  assert.equal(second.lines.length, 2);
+  assert.equal(second.lines[1].quantity, "");
+  assert.equal(second.lines[1].reasonExternalId, 2);
+  // У приготовления причины нет.
+  assert.equal(addProduct({ ...withReason, kind: "cooking" }, product, "b").lines[1].reasonExternalId, null);
 });

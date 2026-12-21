@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, CookingPot, PackageMinus } from "lucide-react";
+import { ClipboardList, Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -30,7 +30,6 @@ type ActsResult = ActionResult<StockActCard[]>;
 
 /** Акты в Sheerly оформляют с декабря 2026: раньше листать нечего. */
 const MIN_MONTH = "2026-12-01";
-const KIND_ICON = { writeoff: PackageMinus, cooking: CookingPot } as const;
 const NO_TARGETS = { departments: [], employees: [] };
 
 function shiftMonth(month: string, delta: number): string {
@@ -55,14 +54,13 @@ function useCreateRequest(canCreate: boolean, openNew: () => void) {
   }, [requested, canCreate, openNew]);
 }
 
-function CreateButton({ kind, onClick }: { kind: ActKind; onClick: () => void }) {
-  const section = ACT_SECTION[kind];
-  const Icon = KIND_ICON[kind];
+/** Главная кнопка раздела: вид акта назван заголовком страницы. */
+export function AddActButton({ onClick }: { onClick: () => void }) {
   return (
     <Button size="sm" onClick={onClick}>
-      <Icon />
-      <span className="sm:hidden">{section.createShort}</span>
-      <span className="hidden sm:inline">{section.create}</span>
+      <Plus />
+      <span className="sm:hidden">Добавить</span>
+      <span className="hidden sm:inline">Добавить акт</span>
     </Button>
   );
 }
@@ -95,7 +93,7 @@ export function MyActsSection({ kind, venueId, setup, initial }: SectionProps & 
   return (
     <PageFrame className="space-y-4">
       <Breadcrumbs items={[{ label: "Документы" }, { label: section.title }]} />
-      <TablePageHeader title={section.title} actions={<CreateButton kind={kind} onClick={openNew} />} />
+      <TablePageHeader title={section.title} actions={<AddActButton onClick={openNew} />} />
       <section aria-labelledby="my-acts-title" className="space-y-4">
         <h2 id="my-acts-title" className="text-base font-semibold">
           Мои акты за 30 дней
@@ -198,7 +196,7 @@ export function StockActsSection({
             />
           </PeriodStepper>
         }
-        actions={canCreate ? <CreateButton kind={kind} onClick={openNew} /> : undefined}
+        actions={canCreate ? <AddActButton onClick={openNew} /> : undefined}
       />
       <QuickFilters<ActsView>
         label="Какие акты показать"

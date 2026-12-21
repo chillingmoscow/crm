@@ -31,17 +31,15 @@ export type ActFormLine = {
 };
 /** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
 export type ActKind = "writeoff" | "cooking";
-export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
 /** Раздел «Документы» каждого вида: названия и подписи. */
 export const ACT_SECTION: Record<
   ActKind,
-  { title: string; href: string; create: string; createShort: string; noAccess: string; queueEmpty: string; mineEmpty: string }
+  { title: string; href: string; noAccess: string; queueEmpty: string; mineEmpty: string }
 > = {
   writeoff: {
     title: "Акты списаний",
     href: "/documents/writeoffs",
-    create: "Оформить списание",
-    createShort: "Списать",
     noAccess: "Нет доступа к актам списаний",
     queueEmpty: "Новые списания сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши списания за последние 30 дней",
@@ -49,8 +47,6 @@ export const ACT_SECTION: Record<
   cooking: {
     title: "Акты приготовлений",
     href: "/documents/cooking",
-    create: "Оформить приготовление",
-    createShort: "Приготовить",
     noAccess: "Нет доступа к актам приготовлений",
     queueEmpty: "Новые приготовления сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши приготовления за последние 30 дней",
@@ -95,8 +91,26 @@ export function emptyLine(key: string): ActFormLine {
   return { key, product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] };
 }
 
-export function emptyForm(requestKey: string, lineKey: string, kind: ActKind = "writeoff"): ActForm {
-  return { requestKey, kind, actId: null, revision: null, lines: [emptyLine(lineKey)], comment: "" };
+/** Новая форма: позиций нет, открыт поиск. */
+export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActForm {
+  return { requestKey, kind, actId: null, revision: null, lines: [], comment: "" };
+}
+
+const PIECE_UNITS = new Set(["шт", "штука", "штук"]);
+
+/**
+ * Позиция из поиска становится строкой формы. Штучной сразу ставим 1 — чаще всего так и есть,
+ * а поле под курсором; причину берём у предыдущей: в одном акте она обычно одна.
+ */
+export function addProduct(form: ActForm, product: ActFormProduct, key: string): ActForm {
+  const unit = (product.unitName ?? "").trim().toLowerCase().replace(/\.$/, "");
+  const line: ActFormLine = {
+    ...emptyLine(key),
+    product,
+    quantity: PIECE_UNITS.has(unit) ? "1" : "",
+    reasonExternalId: form.kind === "writeoff" ? (form.lines.at(-1)?.reasonExternalId ?? null) : null,
+  };
+  return { ...form, lines: [...form.lines, line] };
 }
 
 /**
@@ -116,12 +130,17 @@ export function quantityText(value: number): string {
   return String(Math.round(value * 1000) / 1000).replace(".", ",");
 }
 
-/** Подсказка для весовых и объёмных единиц: «0,35 = 350 г». */
-export function quantityHint(unitName: string | null): string | null {
+/**
+ * Подсказка для весовых и объёмных единиц под полем: пока пусто — пример «0,35 = 350 г»,
+ * дальше — сам ввод в граммах («= 40 г»), чтобы не ошибиться нулём.
+ */
+export function quantityHint(unitName: string | null, raw = ""): string | null {
   const unit = (unitName ?? "").trim().toLowerCase().replace(/\.$/, "");
-  if (unit === "кг" || unit === "килограмм") return "0,35 = 350 г";
-  if (unit === "л" || unit === "литр") return "0,35 = 350 мл";
-  return null;
+  const small = unit === "кг" || unit === "килограмм" ? "г" : unit === "л" || unit === "литр" ? "мл" : null;
+  if (!small) return null;
+  if (!raw.trim()) return `0,35 = 350 ${small}`;
+  const value = parseActQuantity(raw);
+  return value !== null && value < 1 ? `= ${Math.round(value * 1000)} ${small}` : null;
 }
 
 export type LineIssue = "product" | "quantity" | "reason" | "photo";
@@ -172,7 +191,7 @@ export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
 };
 
 /**
- * Почему нельзя отправить: текст под кнопкой («Позиция 2: приложите фото») или null.
+ * Почему нельзя отправить: текст у кнопки («Лимонад: приложите фото») или null.
  * Пустая строка без позиции в конце списка не мешает, если есть хотя бы одна заполненная.
  * Приготовление ждёт состава по текущему вводу (`preview`): строку с отказом (нет техкарты,
  * не связана с Quick Resto, нельзя приготовить) отправить нельзя, отказ расчёта целиком
@@ -189,7 +208,7 @@ export function submitBlocker(
   const numbered = (line: ActFormLine, text: string) =>
     lines.length === 1
       ? text
-      : `Позиция ${form.lines.indexOf(line) + 1}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+      : `${line.product?.name ?? "Позиция"}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   for (const line of lines) {
     const issue = lineIssue(line, reasons, form.kind);
     if (issue) return numbered(line, ISSUE_TEXT[issue]);
@@ -396,10 +415,12 @@ export function readFormDraft(raw: unknown): ActForm | null {
   if (actId && revision === null) return null;
   if (d.kind !== undefined && d.kind !== "writeoff" && d.kind !== "cooking") return null;
   const kind: ActKind = d.kind === "cooking" ? "cooking" : "writeoff";
-  const lines = Array.isArray(d.lines)
-    ? d.lines.slice(0, MAX_LINES).map((l, i) => readLine(l, `l${i}`, kind)).filter((l): l is ActFormLine => l !== null)
-    : [];
-  if (lines.length === 0) return null;
+  if (!Array.isArray(d.lines)) return null;
+  // Строка без позиции — из прежней формы: в новой строка появляется вместе с позицией.
+  const lines = d.lines
+    .slice(0, MAX_LINES)
+    .map((l, i) => readLine(l, `l${i}`, kind))
+    .filter((l): l is ActFormLine => l !== null && l.product !== null);
   return {
     requestKey: d.requestKey,
     kind,

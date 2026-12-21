@@ -14,7 +14,6 @@ import { arrayMove } from "@dnd-kit/sortable";
 import {
   ClipboardList,
   Loader2,
-  PackageMinus,
   RefreshCw,
   SearchX,
   Settings,
@@ -97,6 +96,7 @@ import {
   assignWriteoffPoolBulk,
   type WriteoffData,
 } from "./actions";
+import { AddActButton } from "../_components/stock-acts-section";
 import { useMonthActs, type InitialMonthActs } from "../_components/use-month-acts";
 import { ActCard } from "./_components/act-card";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
@@ -273,11 +273,8 @@ export function WriteoffsClient({
       month: string;
       visible: boolean;
       posted: PostedWriteoffDeduction | null;
-      failed: boolean;
     } | null>(() =>
-      initialDeduction?.month === start.month
-        ? { ...initialDeduction, failed: false }
-        : null,
+      initialDeduction?.month === start.month ? initialDeduction : null,
     ),
     [deductionAttempt, setDeductionAttempt] = useState(0);
   // Панель держим смонтированной, пока она уезжает (docs/motion.md).
@@ -386,13 +383,10 @@ export function WriteoffsClient({
       .then(
         (r) =>
           active &&
-          setDeduction({ month, visible: r.visible, posted: r.posted, failed: false }),
+          setDeduction({ month, visible: r.visible, posted: r.posted }),
       )
-      .catch(
-        () =>
-          active &&
-          setDeduction({ month, visible: true, posted: null, failed: true }),
-      );
+      // Не проверили — молчим: плашка только предупреждает, а расчёт виден в «Зарплате».
+      .catch(() => active && setDeduction(null));
     return () => {
       active = false;
     };
@@ -409,7 +403,7 @@ export function WriteoffsClient({
       : null;
   const deductionStatus = useMemo(
     () =>
-      deductionLoaded && !deductionLoaded.failed
+      deductionLoaded
         ? deductionStatusOf(data, month, deductionLoaded.posted)
         : null,
     [deductionLoaded, data, month],
@@ -782,13 +776,7 @@ export function WriteoffsClient({
   const sum = writeoffTotal(rows),
     types = [...new Set(allRows.flatMap((r) => (r.kind ? [r.kind] : [])))].sort();
 
-  const createActButton = canCreateActs ? (
-    <Button size="sm" onClick={openNewAct}>
-      <PackageMinus />
-      <span className="sm:hidden">Списать</span>
-      <span className="hidden sm:inline">Оформить списание</span>
-    </Button>
-  ) : null;
+  const createActButton = canCreateActs ? <AddActButton onClick={openNewAct} /> : null;
   const header = (
     <TablePageHeader
       title="Акты списаний"
@@ -984,14 +972,14 @@ export function WriteoffsClient({
     </Button>
   );
 
-  const deductionLine = deductionLoaded && (
+  // Напоминаем об удержании, только когда посчитанное устарело: «не посчитано» — обычное дело
+  // посреди месяца, а итог виден в «Зарплате».
+  const deductionLine = deductionStatus?.state === "stale" && (
     <WriteoffDeductionLine
       month={month}
       status={deductionStatus}
-      failed={deductionLoaded.failed}
       timezone={data.timezone}
       canOpenPayroll={canOpenPayroll}
-      onRetry={reloadDeduction}
     />
   );
   const pendingDetail = pendingActs
@@ -1021,7 +1009,7 @@ export function WriteoffsClient({
           </Button>
         </div>
       )}
-      {view === "all" && deductionStatus?.state === "stale" && deductionLine}
+      {view === "all" && deductionLine}
       {view === "all" && unassigned > 0 && (
         <div
           role="status"
@@ -1181,7 +1169,6 @@ export function WriteoffsClient({
         <>
           {/* Итоги — про все списания месяца: при выборке они только путали бы. */}
           {view === "all" && <div className="motion-rise">{metrics}</div>}
-          {view === "all" && deductionStatus?.state !== "stale" && deductionLine}
           <DataTable
             table={table}
             label="Журнал списаний"

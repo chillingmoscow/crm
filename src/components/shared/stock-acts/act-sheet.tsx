@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Eraser, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/components/shared/confirm-dialog";
@@ -16,12 +15,11 @@ import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
-  ACT_KIND_LABEL,
+  addProduct,
   cookingLineIssue,
   cookingPreviewRequest,
   currentCookingPreview,
   emptyForm,
-  emptyLine,
   formHasInput,
   MAX_COMMENT,
   MAX_LINES,
@@ -36,6 +34,7 @@ import {
   type ActForm,
   type ActFormLine,
   type ActFormPhoto,
+  type ActFormProduct,
   type ActFormSetup,
   type ActKind,
   type CookingLineIssue,
@@ -49,6 +48,7 @@ import {
   uploadStockActPhoto as uploadStockActPhotoRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
+import { ProductPicker } from "./product-picker";
 import { compressActPhoto } from "./compress-photo";
 
 // Пишущие действия — через `deploySafe`: «старая страница» перезагружает экран, форма
@@ -123,6 +123,8 @@ export function useStockActSheet({
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<Record<string, number>>({});
   const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  /** Строка, которую только что добавили: в ней сразу вводят количество. */
+  const [freshKey, setFreshKey] = useState<string | null>(null);
   const [reasons, setReasons] = useState<
     { kind: "ready"; setup: ActFormSetup } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "idle" }
   >(initialSetup ? { kind: "ready", setup: initialSetup } : { kind: "idle" });
@@ -237,6 +239,7 @@ export function useStockActSheet({
     setError(null);
     setRestoredNote(false);
     setPhotoErrors({});
+    setFreshKey(null);
     setPreview(null);
     setOpenedAt(new Date().toISOString());
   };
@@ -247,7 +250,7 @@ export function useStockActSheet({
     setBase(null);
     setForm((current) => {
       if (current && !current.actId) return current;
-      return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), randomUuid(), kind);
+      return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), kind);
     });
     setOpen(true);
   }, [kind]);
@@ -273,6 +276,11 @@ export function useStockActSheet({
     });
   };
 
+  const pickProduct = (product: ActFormProduct) => {
+    const key = randomUuid();
+    setFreshKey(key);
+    setForm((f) => (f ? addProduct(f, product, key) : f));
+  };
   const updateLine = (key: string, next: ActFormLine) =>
     setForm((f) => (f ? { ...f, lines: f.lines.map((l) => (l.key === key ? next : l)) } : f));
 
@@ -395,12 +403,18 @@ export function useStockActSheet({
     )
       return;
     reset();
-    setForm(emptyForm(randomUuid(), randomUuid(), form.kind));
+    setForm(emptyForm(randomUuid(), form.kind));
   }
 
   const shownLines = form?.lines ?? [];
   const canAddLine = shownLines.length < MAX_LINES;
-  const title = editing ? (cooking ? "Изменение приготовления" : "Изменение списания") : ACT_KIND_LABEL[kind];
+  const title = editing
+    ? cooking
+      ? "Изменение приготовления"
+      : "Изменение списания"
+    : cooking
+      ? "Новое приготовление"
+      : "Новое списание";
   const description = formatDayMonthTime(openedAt) ?? undefined;
 
   const sheet = (
@@ -412,22 +426,6 @@ export function useStockActSheet({
         }}
         title={title}
         description={description}
-        headerActions={
-          !editing && !notConfigured && form && formHasInput(form) ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="touch-target size-8 text-muted-foreground"
-              aria-label="Очистить форму"
-              data-tip="Очистить форму"
-              disabled={busy}
-              onClick={() => void clearForm()}
-            >
-              <Eraser />
-            </Button>
-          ) : null
-        }
         footer={
           <div className="flex w-full flex-col gap-3">
             {error ? (
@@ -444,6 +442,17 @@ export function useStockActSheet({
               </p>
             ) : null}
             <div className="flex justify-end gap-2">
+              {!editing && !notConfigured && form && formHasInput(form) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="mr-auto text-muted-foreground"
+                  disabled={busy}
+                  onClick={() => void clearForm()}
+                >
+                  Очистить
+                </Button>
+              )}
               <Button type="button" variant="outline" disabled={busy} onClick={close}>
                 {editing ? "Отмена" : "Закрыть"}
               </Button>
@@ -482,65 +491,73 @@ export function useStockActSheet({
             )}
             {!notConfigured && (
               <>
-                <div className="divide-y divide-border">
-                  {shownLines.map((line, i) => (
-                    <ActLineEditor
-                      key={line.key}
-                      index={i}
-                      kind={kind}
-                      line={line}
+                <div>
+                  {shownLines.length > 0 && (
+                    <ul className="divide-y divide-border" aria-label="Позиции акта">
+                      {shownLines.map((line) => (
+                        <ActLineEditor
+                          key={line.key}
+                          kind={kind}
+                          line={line}
+                          composition={
+                            cooking
+                              ? shownPreview?.kind === "ready"
+                                ? (shownPreview.lines[line.key] ?? null)
+                                : shownPreview && cookingLineIssue(shownPreview, line.key)
+                                  ? { issue: cookingLineIssue(shownPreview, line.key), components: [] }
+                                  : request?.keys.includes(line.key) && !shownPreview
+                                    ? "pending"
+                                    : null
+                              : null
+                          }
+                          onRecompute={recompute}
+                          reasons={reasonList}
+                          reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
+                          uploading={uploading[line.key] ?? 0}
+                          photoError={photoErrors[line.key] || null}
+                          disabled={busy}
+                          focusQuantity={line.key === freshKey}
+                          onChange={(next) => updateLine(line.key, next)}
+                          onRemove={() =>
+                            setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
+                          }
+                          onAddPhotos={(files) => void addPhotos(line.key, files)}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                  {canAddLine && (
+                    <ProductPicker
                       venueId={venueId}
-                      composition={
-                        cooking
-                          ? shownPreview?.kind === "ready"
-                            ? (shownPreview.lines[line.key] ?? null)
-                            : shownPreview && cookingLineIssue(shownPreview, line.key)
-                              ? { issue: cookingLineIssue(shownPreview, line.key), components: [] }
-                              : request?.keys.includes(line.key) && !shownPreview
-                                ? "pending"
-                                : null
-                          : null
+                      mode={kind}
+                      placeholder={
+                        shownLines.length > 0
+                          ? "Добавить ещё позицию"
+                          : cooking
+                            ? "Что приготовили?"
+                            : "Что списать?"
                       }
-                      onRecompute={recompute}
-                      reasons={reasonList}
-                      reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
-                      uploading={uploading[line.key] ?? 0}
-                      photoError={photoErrors[line.key] || null}
                       disabled={busy}
-                      canRemove={shownLines.length > 1}
-                      onChange={(next) => updateLine(line.key, next)}
-                      onRemove={() =>
-                        setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
-                      }
-                      onAddPhotos={(files) => void addPhotos(line.key, files)}
-                    />
-                  ))}
-                </div>
-                {canAddLine && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    disabled={busy}
-                    onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, emptyLine(randomUuid())] } : f))}
-                  >
-                    <Plus />
-                    Ещё позиция
-                  </Button>
-                )}
-                <Field label="Комментарий">
-                  {(control) => (
-                    <Textarea
-                      {...control}
-                      rows={2}
-                      maxLength={MAX_COMMENT}
-                      value={form.comment}
-                      disabled={busy}
-                      placeholder="Необязательно"
-                      onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
+                      autoFocus={shownLines.length === 0}
+                      onPick={pickProduct}
                     />
                   )}
-                </Field>
+                </div>
+                {(shownLines.length > 0 || !!form.comment) && (
+                  <Field label="Комментарий">
+                    {(control) => (
+                      <Textarea
+                        {...control}
+                        rows={2}
+                        maxLength={MAX_COMMENT}
+                        value={form.comment}
+                        disabled={busy}
+                        placeholder="Необязательно"
+                        onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
+                      />
+                    )}
+                  </Field>
+                )}
               </>
             )}
           </>

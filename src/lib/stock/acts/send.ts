@@ -89,6 +89,7 @@ const PRODUCT_CLASS_BY_KIND: Record<string, string> = {
   ingredient: "ru.edgex.quickresto.modules.warehouse.nomenclature.singleproduct.SingleProduct",
   semi_finished: "ru.edgex.quickresto.modules.warehouse.nomenclature.semiproduct.SemiProduct",
   dish: "ru.edgex.quickresto.modules.warehouse.nomenclature.dish.Dish",
+  modifier: "ru.edgex.quickresto.modules.warehouse.nomenclature.mods.Modifier",
 };
 
 /** Окно поиска по метке: дата документа = дата акта. */

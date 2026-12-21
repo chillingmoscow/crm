@@ -35,7 +35,7 @@ const reasons = [
   { externalId: 1, title: "Бой посуды", photoRequired: true },
   { externalId: 2, title: "Расходные материалы", photoRequired: false },
 ];
-const product = { id: P1, name: "Бокал", unitName: "шт", groupName: "Посуда", photoUrl: null, photoFullUrl: null };
+const product = { id: P1, name: "Бокал", kind: "ingredient", unitName: "шт", groupName: "Посуда", photoUrl: null, photoFullUrl: null };
 const filled = (over: Partial<ActFormLine> = {}): ActFormLine => ({
   ...emptyLine("a"),
   product,
@@ -242,7 +242,7 @@ test("финальное ревью п. 5: без склада или причи
 // ---------------------------------------------------------------------------
 
 const P2 = "44444444-4444-4444-8444-444444444444";
-const syrup = { id: P2, name: "Сироп ванильный", unitName: "л", groupName: "Заготовки", photoUrl: null, photoFullUrl: null };
+const syrup = { id: P2, name: "Сироп ванильный", kind: "semi_finished", unitName: "л", groupName: "Заготовки", photoUrl: null, photoFullUrl: null };
 const cooked = (over: Partial<ActFormLine> = {}): ActFormLine => ({ ...emptyLine("c"), product: syrup, quantity: "0,35", ...over });
 const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({
   ...emptyForm(KEY, "cooking"),

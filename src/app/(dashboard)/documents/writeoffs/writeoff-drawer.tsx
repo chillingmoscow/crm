@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import {
   ExternalLink,
   FileText,
-  Tag,
   UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -171,9 +170,11 @@ export function WriteoffDrawer({
             {row.act.author.name}
           </DrawerSummaryItem>
         )}
-        <DrawerSummaryItem icon={d?.operatorName ? <UserRound /> : <Tag />} label="Кому относится">
-          {row.correspondent}
-        </DrawerSummaryItem>
+        {row.operator && (
+          <DrawerSummaryItem icon={<UserRound />} label="Сотрудник">
+            {row.operator}
+          </DrawerSummaryItem>
+        )}
         {row.reason && row.reason !== "—" && (
           <DrawerSummaryItem icon={<FileText />} label="Причина">
             {row.reason}

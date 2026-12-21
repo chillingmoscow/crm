@@ -50,22 +50,21 @@ export function writeoffStamp(value: string, timeZone: string): string {
 }
 
 /**
- * Условия списка поверх общего `filterWriteoffs`: «» у типа и разнесения —
+ * Условия списка поверх общего `filterWriteoffs`: «» у плательщика —
  * «не выбрано». Поиск дополнительно находит акт по его номеру в Quick Resto
  * (`external_id`), который в общий поиск не входит.
  */
 export function applyWriteoffConditions(
   rows: JournalRow[],
   month: string,
-  kind: string,
   pool: WriteoffPoolFilter | "",
   search: string,
 ): JournalRow[] {
-  const base: JournalRow[] = filterWriteoffs(rows, month, kind || "all", "", pool || "all");
+  const base: JournalRow[] = filterWriteoffs(rows, month, "", pool || "all");
   const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   if (!needle) return base;
   const hits = new Set(
-    filterWriteoffs(base, month, "all", search, "all").map((r) => r.id),
+    filterWriteoffs(base, month, search, "all").map((r) => r.id),
   );
   return base.filter(
     (r) =>

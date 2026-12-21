@@ -237,27 +237,22 @@ try {
     [{ id: "QA", business_date: d.date, payload: d }],
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-10", "all", "Item 2").length,
+    filterWriteoffs(searchable, "2026-10", "Item 2").length,
     1,
     "Product search includes line items, shared with export",
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-10", "all", "Category").length,
+    filterWriteoffs(searchable, "2026-10", "Category").length,
     1,
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-09", "all", "Item 2").length,
-    0,
-  );
-  assert.equal(
-    filterWriteoffs(searchable, "2026-10", "Вся команда", "Item 2").length,
+    filterWriteoffs(searchable, "2026-09", "Item 2").length,
     0,
   );
   // Битая пометка (подразделение без ключа) видна только как «не разнесён».
   const broken = [
     {
       date: "2026-10-05",
-      kind: "x",
       name: "N",
       poolState: "unassigned",
       assignment: { pool: "department", key: null },
@@ -265,11 +260,11 @@ try {
     },
   ];
   assert.equal(
-    filterWriteoffs(broken, "2026-10", "all", "", "unassigned").length,
+    filterWriteoffs(broken, "2026-10", "", "unassigned").length,
     1,
   );
   assert.equal(
-    filterWriteoffs(broken, "2026-10", "all", "", "department").length,
+    filterWriteoffs(broken, "2026-10", "", "department").length,
     0,
     "A broken mark must not also match the pool filter",
   );

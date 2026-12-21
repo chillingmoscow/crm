@@ -6,14 +6,17 @@ import { Loader2, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { unwrapAction } from "@/lib/actions/result";
 import type { ActFormProduct } from "@/lib/stock/acts/form";
+import { PRODUCT_SEARCH_LIMIT } from "@/lib/stock/acts/product-search";
 import { loadActProducts } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
+import { ProductKindLine } from "./product-kind";
 import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 const SEARCH_DELAY_MS = 250;
 
 /**
  * Поиск позиции по каталогу заведения: название без учёта регистра и «ё», в выдаче — фото
- * крупно, категория и единица. У приготовления — только то, что можно приготовить. Список —
+ * крупно, что это (ингредиент, полуфабрикат, блюдо), категория и единица. У приготовления — только
+ * то, что можно приготовить. Список —
  * под полем, не всплывающим окном: на телефоне так удобнее листать.
  */
 export function ProductPicker({
@@ -26,7 +29,7 @@ export function ProductPicker({
   autoFocus,
 }: {
   venueId: string;
-  /** Приготовление ищет только полуфабрикаты и порционные блюда. */
+  /** Приготовление ищет только полуфабрикаты и блюда. */
   mode?: "writeoff" | "cooking";
   placeholder?: string;
   onPick: (product: ActFormProduct) => void;
@@ -63,6 +66,7 @@ export function ProductPicker({
               items: items.map((p) => ({
                 id: p.id,
                 name: p.name,
+                kind: p.kind,
                 unitName: p.unitName,
                 groupName: p.groupName,
                 photoUrl: p.photoUrl,
@@ -105,7 +109,7 @@ export function ProductPicker({
         {state.kind === "ready" && state.items.length === 0 && (
           <p className="text-[13px] text-muted-foreground">
             {mode === "cooking"
-              ? "Ничего не нашлось. Приготовить можно полуфабрикат или порционное блюдо"
+              ? "Ничего не нашлось. Приготовить можно полуфабрикат или блюдо"
               : "Ничего не нашлось. Попробуйте часть названия"}
           </p>
         )}
@@ -129,14 +133,17 @@ export function ProductPicker({
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-sm font-medium">{p.name}</span>
-                    <span className="block text-[13px] text-muted-foreground">
-                      {[p.groupName, p.unitName].filter(Boolean).join(" · ") || "Без категории"}
-                    </span>
+                    <ProductKindLine kind={p.kind} rest={[p.groupName, p.unitName]} className="text-[13px]" />
                   </span>
                 </button>
               </li>
             ))}
           </ul>
+        )}
+        {state.kind === "ready" && state.items.length >= PRODUCT_SEARCH_LIMIT && (
+          <p className="pt-2 text-[13px] text-muted-foreground">
+            Показаны первые {PRODUCT_SEARCH_LIMIT}. Если нужной позиции нет, уточните название
+          </p>
         )}
       </div>
     </div>

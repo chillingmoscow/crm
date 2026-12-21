@@ -1,11 +1,6 @@
 "use client";
 
-import { ClipboardCheck } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
 import { DrawerAvatar } from "@/components/ui/drawer-blocks";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
 import { formatDayMonthTime } from "@/lib/format/date";
@@ -13,76 +8,11 @@ import { countRu } from "@/lib/format/plural";
 import { actStatusView } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 
-export type QueueState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
-
 /**
- * «Ждут проведения»: акты из Sheerly, которые ответственный проводит, — старые сверху.
- * Ниже — проведённые за последние дни (там же «Отменить проведение»). Нажатие — карточка акта.
+ * Карточки актов Sheerly: автор, когда, что и статус. Нажатие — карточка акта. Загрузку и
+ * ошибку показывает экран.
  */
-export function ActsQueue({
-  acts,
-  posted,
-  state,
-  timezone,
-  label = "Ждут проведения",
-  emptyTitle = "Все акты проведены",
-  emptyDescription = "Новые списания сотрудников появятся здесь",
-  onRetryLoad,
-  onOpen,
-}: {
-  acts: StockActCard[];
-  posted: StockActCard[];
-  state: QueueState;
-  timezone: string;
-  /** Подпись списка для читалок и тексты пустого списка. */
-  label?: string;
-  emptyTitle?: string;
-  emptyDescription?: string;
-  onRetryLoad: () => void;
-  onOpen: (card: StockActCard) => void;
-}) {
-  if (state.kind === "loading" && acts.length === 0 && posted.length === 0)
-    return (
-      <div className="space-y-3" aria-busy aria-label="Загружаем акты">
-        <Skeleton className="h-24 rounded-lg" />
-        <Skeleton className="h-24 rounded-lg" />
-      </div>
-    );
-
-  return (
-    <div className="space-y-6">
-      {state.kind === "error" && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
-        >
-          <p>{state.message}</p>
-          <Button variant="outline" size="sm" className="shrink-0" onClick={onRetryLoad}>
-            Повторить
-          </Button>
-        </div>
-      )}
-      {acts.length === 0 && state.kind !== "error" ? (
-        <EmptyState
-          icon={ClipboardCheck}
-          illustration="empty"
-          title={emptyTitle}
-          description={emptyDescription}
-        />
-      ) : (
-        <ActList acts={acts} timezone={timezone} onOpen={onOpen} label={label} />
-      )}
-      {posted.length > 0 && (
-        <section className="space-y-3" aria-label="Проведены за последние дни">
-          <h2 className="text-sm font-medium text-muted-foreground">Проведены за последние дни</h2>
-          <ActList acts={posted} timezone={timezone} onOpen={onOpen} label="Проведены за последние дни" />
-        </section>
-      )}
-    </div>
-  );
-}
-
-function ActList({
+export function ActList({
   acts,
   timezone,
   label,

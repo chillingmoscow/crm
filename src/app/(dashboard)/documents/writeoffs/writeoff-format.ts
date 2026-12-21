@@ -3,8 +3,8 @@ import { formatDayMonthTime } from "@/lib/format/date";
 import {
   filterWriteoffs,
   type WriteoffPoolFilter,
-  type WriteoffRow,
 } from "@/lib/stock/writeoff-view";
+import type { JournalRow } from "@/lib/stock/writeoff-acts";
 
 /** Тон статуса акта или записи: один для таблицы, карточек и панели. */
 export function writeoffStatusTone(status: string): StatusTone {
@@ -55,13 +55,13 @@ export function writeoffStamp(value: string, timeZone: string): string {
  * (`external_id`), который в общий поиск не входит.
  */
 export function applyWriteoffConditions(
-  rows: WriteoffRow[],
+  rows: JournalRow[],
   month: string,
   kind: string,
   pool: WriteoffPoolFilter | "",
   search: string,
-): WriteoffRow[] {
-  const base = filterWriteoffs(rows, month, kind || "all", "", pool || "all");
+): JournalRow[] {
+  const base: JournalRow[] = filterWriteoffs(rows, month, kind || "all", "", pool || "all");
   const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   if (!needle) return base;
   const hits = new Set(
@@ -70,7 +70,9 @@ export function applyWriteoffConditions(
   return base.filter(
     (r) =>
       hits.has(r.id) ||
-      (!!r.native && String(r.native.external_id).includes(needle)),
+      (!!r.native && String(r.native.external_id).includes(needle)) ||
+      (!!r.act &&
+        [r.act.author.name, ...r.act.lines.map((l) => l.name)].join(" ").toLocaleLowerCase("ru-RU").includes(needle)),
   );
 }
 

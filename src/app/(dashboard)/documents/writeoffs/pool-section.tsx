@@ -2,9 +2,8 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
-import { Field } from "@/components/ui/field";
+import { Field, type FieldControlProps } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { formatRub } from "@/components/shared/money";
 import type { WriteoffRow } from "@/lib/stock/writeoff-view";
 import {
@@ -12,7 +11,7 @@ import {
   writeoffCounts,
   type WriteoffPoolAssignment,
 } from "@/lib/stock/writeoff-pools";
-import type { WriteoffPoolSuggestion } from "@/lib/stock/writeoff-pool-suggestion";
+import type { WriteoffKind } from "@/lib/stock/writeoffs";
 import type { WriteoffData, WriteoffPoolTargets } from "./actions";
 
 type Pool = WriteoffPoolAssignment["pool"];
@@ -24,22 +23,17 @@ export const poolNames: Record<Pool, string> = {
 };
 
 /**
- * Состояние формы «Кто платит». Живёт в панели, а не в разделе: кнопки
- * «Сохранить» и «Снять разнесение» стоят в подвале панели (DS § «Боковая
- * панель», тип Б: все действия — в подвале).
- *
- * `suggestion` — подсказка по типу акта в Quick Resto: подставляется в форму,
- * только если у акта ещё нет пометки, и сохраняется лишь по «Сохранить».
+ * Состояние формы «Кто платит». Живёт в панели, а не в разделе: кнопки «Сохранить» и
+ * «Вернуть автоматический» стоят в подвале (DS § «Боковая панель», тип Б: все действия —
+ * в подвале).
  */
 export function useWriteoffPoolForm(
   row: WriteoffRow,
-  onAssign: (pool: Pool | null, key: string | null) => Promise<void>,
-  suggestion: WriteoffPoolSuggestion | null = null,
+  onAssign: (pool: Pool | null, key: string | null) => Promise<WriteoffPoolAssignment | null>,
 ) {
   const mark = row.assignment;
-  const start = mark ? null : suggestion;
-  const [pool, setPool] = useState<Pool | "">(mark?.pool ?? start?.pool ?? "");
-  const [key, setKey] = useState(mark?.key ?? start?.key ?? "");
+  const [pool, setPool] = useState<Pool | "">(mark?.pool ?? "");
+  const [key, setKey] = useState(mark?.key ?? "");
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
   // Ошибка сохранения остаётся в панели (DS § «Боковая панель»), а не в тосте.
   const [error, setError] = useState<string | null>(null);
@@ -54,20 +48,18 @@ export function useWriteoffPoolForm(
     setError(null);
     try {
       if (kind === "clear") {
-        await onAssign(null, null);
-        setPool("");
-        setKey("");
+        // Снятый выбор база заменяет плательщиком по типу акта — если тип понятен.
+        const next = await onAssign(null, null);
+        setPool(next?.pool ?? "");
+        setKey(next?.key ?? "");
+        toast.success(next ? "Плательщик снова выбран автоматически" : "Плательщик снят");
       } else {
         await onAssign(pool as Pool, noKey ? null : key);
+        toast.success("Плательщик сохранён");
       }
-      toast.success(kind === "clear" ? "Разнесение снято" : "Акт разнесён");
     } catch (e) {
       setError(
-        e instanceof Error && e.message
-          ? e.message
-          : kind === "clear"
-            ? "Не удалось снять разнесение"
-            : "Не удалось сохранить разнесение",
+        e instanceof Error && e.message ? e.message : "Не удалось сохранить, кто платит",
       );
     } finally {
       setBusy(null);
@@ -80,12 +72,7 @@ export function useWriteoffPoolForm(
     key,
     busy,
     error,
-    // Подпись «подставлено» видна, пока в форме именно подсказка и она не сохранена.
-    suggested:
-      !mark &&
-      !!start &&
-      pool === start.pool &&
-      (key || null) === (start.key ?? null),
+    changed,
     canSave: complete && changed && busy === null,
     choosePool: (next: Pool | "") => {
       setPool(next);
@@ -99,7 +86,7 @@ export function useWriteoffPoolForm(
 
 export type WriteoffPoolForm = ReturnType<typeof useWriteoffPoolForm>;
 
-/** Раздел «Кто платит» в карточке акта: видно, разнесён ли акт, и можно выбрать плательщика. */
+/** Раздел «Кто платит» в карточке акта: кто выбран, почему и сколько удержим. */
 export function PoolSection({
   row,
   data,
@@ -117,61 +104,34 @@ export function PoolSection({
 
   const counts = writeoffCounts(doc);
   const rubles = writeoffChargeRubles(doc.payload.kind, doc.payload.lines);
-  const zero = counts && rubles === 0;
+  // Одна строка под выбором: почему плательщик такой или чего не хватает.
+  const problem =
+    row.poolState !== "unassigned"
+      ? null
+      : row.pool === "Сумма не определена"
+        ? "У части позиций в Quick Resto нет суммы, поэтому удержание за месяц не посчитать. Исправьте акт в Quick Resto или выберите «Не удерживать»"
+        : mark
+          ? "Подразделение в архиве. Выберите плательщика заново"
+          : "По акту не понять, кто платит. Выберите сами: без этого удержание за месяц не посчитать";
+  const reason = form.changed || problem
+    ? null
+    : !doc.payload.processed
+      ? "Акт не проведён: в расчёт пойдёт после проведения"
+      : doc.missing_at
+        ? "Акта больше нет в Quick Resto, в расчёт он не идёт"
+        : mark?.auto
+          ? `Выбрано автоматически: ${autoReason(doc.payload.kind)}`
+          : mark
+            ? "Выбрано вручную"
+            : null;
+  const charged = counts && !!pool && pool !== "excluded" && !!rubles;
 
   return (
-    <DrawerSection
-      title="Кто платит"
-      actions={
-        row.poolState === "unassigned" && (
-          <StatusBadge tone="warning">{row.pool}</StatusBadge>
-        )
-      }
-    >
-      <div className="space-y-1">
-        <p className="break-words text-sm">
-          {mark ? (
-            row.pool
-          ) : zero ? (
-            <span className="text-muted-foreground">
-              Сумма акта 0 ₽: разносить его не нужно, месяц он не блокирует.
-            </span>
-          ) : counts ? (
-            <span className="text-muted-foreground">
-              Пока не выбрано. Пока акт не разнесён, месяц не посчитан.
-            </span>
-          ) : (
-            <span className="text-muted-foreground">
-              {doc.payload.processed
-                ? "Акт пропал из источника и в расчёт не идёт."
-                : "Черновик в расчёт не идёт, пока его не проведут."}
-            </span>
-          )}
-        </p>
-        {mark && !counts && (
-          <p className="text-xs text-muted-foreground">
-            {doc.payload.processed
-              ? "Акт пропал из источника и в расчёт не идёт. Разнесение сохранилось: если акт вернётся, оно применится."
-              : "Черновик в расчёт не идёт, пока его не проведут. Выбор сохранится."}
-          </p>
-        )}
-        {counts && row.poolState === "unassigned" && mark ? (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            {row.pool === "Сумма не определена"
-              ? "У части позиций в Quick Resto нет суммы, поэтому акт не попадает в расчёт месяца. Исправьте акт в Quick Resto или выберите «Не удерживать»."
-              : "Подразделение в архиве, расчёт месяца его не учитывает. Выберите плательщика заново."}
-          </p>
-        ) : null}
-        {rubles !== null && counts && mark?.pool !== "excluded" && (
-          <p className="text-xs text-muted-foreground">
-            К разнесению: {formatRub(rubles, { fraction: "auto" })}. Каждая
-            позиция округлена отдельно.
-          </p>
-        )}
-      </div>
+    <DrawerSection title="Кто платит">
       {canAssign ? (
         <PayerFields
           idPrefix="writeoff"
+          label={null}
           targets={data.targets}
           pool={pool}
           payerKey={key}
@@ -179,32 +139,49 @@ export function PoolSection({
           disabled={busy !== null}
           onPoolChange={form.choosePool}
           onKeyChange={form.setKey}
-          hint={
-            form.suggested
-              ? doc.payload.kind === "personal"
-                ? "Подставлено по типу акта в Quick Resto: личное потребление сотрудник оплачивает сам. Проверьте и сохраните."
-                : "Подставлено по типу акта в Quick Resto. Проверьте и сохраните."
-              : doc.payload.kind === "personal" && !mark
-                ? "Личное потребление сотрудник оплачивает сам, это не удержание. Обычно выбирают «Не удерживать»."
-                : undefined
-          }
         />
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Разносить акты может сотрудник с отдельным правом. Если нужно,
-          обратитесь к владельцу аккаунта.
-        </p>
+        <p className="break-words text-sm">{mark ? row.pool : "Не выбрано"}</p>
+      )}
+      {(problem || reason || charged) && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          {problem && <p className="text-amber-700 dark:text-amber-400">{problem}</p>}
+          {reason && <p>{reason}</p>}
+          {charged && (
+            <p>
+              Удержим {formatRub(rubles)}
+              {row.total !== null && Math.abs(row.total - rubles) >= 0.005
+                ? ": каждая позиция округляется вверх до рубля"
+                : ""}
+            </p>
+          )}
+        </div>
       )}
       {form.error && (
         <p role="alert" className="text-sm text-destructive">
           {form.error}
         </p>
       )}
-      <p className="text-xs text-muted-foreground">
-        Акт разносится целиком: разделить его по позициям нельзя.
-      </p>
     </DrawerSection>
   );
+}
+
+/** Почему плательщик выбран сам — словами типа акта (правило — миграция 531). */
+function autoReason(kind: WriteoffKind): string {
+  switch (kind) {
+    case "business":
+      return "акт за счёт заведения";
+    case "personal":
+      return "личное потребление сотрудник оплачивает сам";
+    case "team":
+      return "акт на всю команду";
+    case "employee":
+      return "акт на этого сотрудника";
+    case "masters":
+      return "акт на кальянных мастеров";
+    default:
+      return "по типу акта";
+  }
 }
 
 /**
@@ -220,10 +197,13 @@ export function PayerFields({
   keepKey,
   disabled,
   hint,
+  label = "Плательщик",
   onPoolChange,
   onKeyChange,
 }: {
   idPrefix: string;
+  /** null — подпись уже сказана заголовком раздела, поле остаётся без неё. */
+  label?: string | null;
   targets: WriteoffPoolTargets;
   pool: Pool | "";
   payerKey: string;
@@ -235,23 +215,28 @@ export function PayerFields({
 }) {
   const departments = targets.departments.filter((d) => !d.archived || d.id === keepKey);
   const employees = targets.employees.filter((e) => e.active || e.id === keepKey);
+  const payer = (control: FieldControlProps & { "aria-label"?: string }) => (
+    <OptionSelect
+      {...control}
+      value={pool}
+      disabled={disabled}
+      placeholder="Выберите, кто платит"
+      onValueChange={(v) => onPoolChange(v as Pool | "")}
+      options={(Object.keys(poolNames) as Pool[]).map((p) => ({
+        value: p,
+        label: poolNames[p],
+      }))}
+    />
+  );
   return (
     <div className="grid gap-4">
-      <Field id={`${idPrefix}-pool`} label="Плательщик" hint={hint}>
-        {(control) => (
-          <OptionSelect
-            {...control}
-            value={pool}
-            disabled={disabled}
-            placeholder="Выберите, кто платит"
-            onValueChange={(v) => onPoolChange(v as Pool | "")}
-            options={(Object.keys(poolNames) as Pool[]).map((p) => ({
-              value: p,
-              label: poolNames[p],
-            }))}
-          />
-        )}
-      </Field>
+      {label === null ? (
+        payer({ "aria-label": "Кто платит" })
+      ) : (
+        <Field id={`${idPrefix}-pool`} label={label} hint={hint}>
+          {payer}
+        </Field>
+      )}
       {pool === "department" && (
         <Field id={`${idPrefix}-department`} label="Подразделение">
           {(control) => (

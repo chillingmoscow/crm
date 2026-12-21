@@ -30,3 +30,9 @@ export async function readPendingActs(db: LooseDb, venueId: string, kind: ActKin
   if (r.error) throw new Error(r.error.message);
   return { count: r.count ?? 0, oldestAt: r.data?.[0]?.occurred_at ?? null };
 }
+
+/** Первое число месяца, на который момент приходится по поясу заведения: `2026-11-01`. */
+export function zonedMonth(at: string, timezone: string): string {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+  return `${day.slice(0, 7)}-01`;
+}

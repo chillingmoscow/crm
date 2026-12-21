@@ -218,7 +218,10 @@ export function normalizeWriteoff(
     if (Object.keys(parent).length)
       throw new Error("Неполная цепочка категорий товара");
     const quantity = stockNumber(item.actualAmount),
-      amount = stockNumber(item.fixedTotalSum);
+      // Себестоимость строки: из неё Quick Resto складывает сумму акта. `fixedTotalSum` —
+      // старая «зафиксированная» сумма, она с итогом акта расходится (АС2419: 81,07 против
+      // 64,23 ₽); берём её, только если себестоимости в ответе нет.
+      amount = stockNumber(item.costPriceSum) ?? stockNumber(item.fixedTotalSum);
     if (quantity === null || amount === null)
       issues.push("В акте есть позиции без количества или суммы");
     if ((quantity !== null && quantity < 0) || (amount !== null && amount < 0))

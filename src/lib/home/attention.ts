@@ -100,7 +100,7 @@ async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<Attenti
     tone: "warning",
     title: stockActsTitle(count, kind),
     detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone),
-    href: `${ACT_SECTION[kind].href}?tab=pending`,
+    href: `${ACT_SECTION[kind].href}?view=pending`,
     action: "Провести",
   };
 }
@@ -341,7 +341,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       title: unassignedWriteoffsTitle(count),
       detail: unassignedWriteoffsDetail(months),
       href: `/documents/writeoffs?month=${months[0].month}&pool=unassigned`,
-      action: "Разнести",
+      action: "Выбрать",
     };
   },
 

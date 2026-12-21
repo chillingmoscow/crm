@@ -70,10 +70,10 @@ export function WriteoffDeductionLine({
       <div role="status" className={warningClass}>
         <p>
           Удержание за {name} посчитано{" "}
-          {writeoffStamp(status.capturedAt, timezone)}, но разнесение списаний
-          с тех пор изменилось.{" "}
+          {writeoffStamp(status.capturedAt, timezone)}, но списания с тех пор
+          изменились.{" "}
           {status.unresolved > 0
-            ? "Разнесите оставшиеся акты и пересчитайте месяц в «Зарплате»."
+            ? "Выберите, кто платит за оставшиеся акты, и пересчитайте месяц в «Зарплате»."
             : "Пересчитайте месяц в «Зарплате»."}
         </p>
         {canOpenPayroll && (

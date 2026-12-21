@@ -11,12 +11,13 @@ import { dateInZone } from "@/lib/schedule/utils";
 import { readPendingActs } from "@/lib/stock/acts/pending";
 import { unwrapAction } from "@/lib/actions/result";
 import { loadWriteoffDeduction, loadWriteoffs } from "./actions";
+import { loadStockActsMonth } from "./acts-actions";
 import { StockActsPage } from "../_components/stock-acts-page";
 import { WriteoffsClient } from "./writeoffs-client";
 
 export const metadata: Metadata = { title: "Акты списаний" };
 
-/** Сколько актов из Sheerly ждут проведения — для плашки и вкладки; сбой — клиент дочитает сам. */
+/** Сколько актов из Sheerly ждут проведения — для плашки; сбой — клиент дочитает сам. */
 async function loadPendingActs(venueId: string | null) {
   if (!venueId) return null;
   return { venueId, ...(await readPendingActs(asLooseDb(await createClient()), venueId, "writeoff")) };
@@ -33,7 +34,7 @@ export default async function WriteoffsPage() {
   // если у заведения он другой, клиент сверит и запросит сам. Права
   // проверяет само действие; сбой — клиент тоже запросит сам.
   const month = `${dateInZone(new Date(), "Europe/Moscow").slice(0, 7)}-01`;
-  const [initialResult, deduction, pending] = await Promise.all([
+  const [initialResult, deduction, pending, acts] = await Promise.all([
     loadWriteoffs(),
     getCachedActiveVenueId().then((venueId) =>
       venueId
@@ -44,6 +45,13 @@ export default async function WriteoffsPage() {
         : undefined,
     ),
     can("stock.post_acts") ? getCachedActiveVenueId().then(loadPendingActs).catch(() => null) : null,
+    can("stock.post_acts") || can("stock.create_acts")
+      ? getCachedActiveVenueId().then((venueId) =>
+          venueId
+            ? loadStockActsMonth(venueId, "writeoff", month.slice(0, 7)).then((result) => ({ venueId, month, result }))
+            : null,
+        )
+      : null,
   ]);
   const initial = unwrapAction(initialResult);
   const initialDeduction =
@@ -58,6 +66,7 @@ export default async function WriteoffsPage() {
       initial={initial}
       initialDeduction={initialDeduction}
       initialPending={initialPending}
+      initialActs={acts && acts.venueId === initial.venueId ? { month: acts.month, result: acts.result } : null}
     />
   );
 }

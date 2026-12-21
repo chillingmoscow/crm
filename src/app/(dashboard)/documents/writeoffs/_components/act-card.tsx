@@ -29,6 +29,7 @@ import type { PayerPool } from "@/lib/stock/acts/ports";
 import { cn } from "@/lib/utils";
 import {
   loadStockActStock,
+  deleteStockAct as deleteStockActRaw,
   postStockActAction as postStockActActionRaw,
   rejectStockAct as rejectStockActRaw,
   retrySendStockAct as retrySendStockActRaw,
@@ -38,6 +39,7 @@ import {
 import type { WriteoffPoolTargets } from "../actions";
 import { PayerFields, poolNames } from "../pool-section";
 
+const deleteStockAct = deploySafe(deleteStockActRaw);
 const postStockAct = deploySafe(postStockActActionRaw);
 const rejectStockAct = deploySafe(rejectStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
@@ -48,7 +50,7 @@ const MAX_REJECT_REASON = 500;
 const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm";
 
 type StockState = { kind: "loading" } | { kind: "error"; message: string } | StockActStock;
-type Busy = "post" | "reject" | "unpost" | "resend" | null;
+type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
 
 /** Подпись плательщика: «Один сотрудник: Анна Петрова», «Вся команда». */
 function payerLabel(payer: { pool: PayerPool; key: string | null }, targets: WriteoffPoolTargets): string {
@@ -72,6 +74,8 @@ export function ActCard({
   card,
   targets,
   canAssign,
+  canPost = true,
+  own = false,
   timezone,
   onClose,
   onEdit,
@@ -81,6 +85,10 @@ export function ActCard({
   card: StockActCard;
   targets: WriteoffPoolTargets;
   canAssign: boolean;
+  /** Проводит ли смотрящий акты. Автор без этого права может изменить или удалить свой акт. */
+  canPost?: boolean;
+  /** Акт оформил сам смотрящий: вместо «Отклонить» — «Удалить». */
+  own?: boolean;
   timezone: string;
   onClose: () => void;
   onEdit: (card: StockActCard) => void;
@@ -92,12 +100,13 @@ export function ActCard({
   const unsent = UNSENT.has(card.status);
   const posted = card.status === "posted";
   const posting = card.status === "posting";
+  const rejected = card.status === "rejected";
 
   // Остатки — только у непроведённого акта, уже отправленного в Quick Resto.
   const [stock, setStock] = useState<StockState>({ kind: "loading" });
   const [stockAttempt, setStockAttempt] = useState(0);
   useEffect(() => {
-    if (posted) return;
+    if (posted || rejected || !canPost) return;
     let active = true;
     setStock({ kind: "loading" });
     loadStockActStock(card.id)
@@ -109,7 +118,7 @@ export function ActCard({
     return () => {
       active = false;
     };
-  }, [card.id, card.revision, posted, stockAttempt]);
+  }, [card.id, card.revision, posted, rejected, canPost, stockAttempt]);
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
   const components = stock.kind === "ready" ? (stock.components ?? []) : [];
   const shortages = isCooking
@@ -129,13 +138,15 @@ export function ActCard({
       ? "Сотрудник отметил: по моей вине"
       : "Подставлено по причине"
     : undefined;
-  const choosePayer = isWriteoff && canAssign && !posted;
+  const choosePayer = isWriteoff && canAssign && canPost && !posted && !rejected;
 
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [unpostOpen, setUnpostOpen] = useState(false);
   const [unpostError, setUnpostError] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
@@ -234,6 +245,19 @@ export function ActCard({
       (m) => setRejectError(m || null),
     );
 
+  const remove = () =>
+    run(
+      "delete",
+      async () => {
+        unwrapAction(await deleteStockAct(card.id, card.revision));
+        setDeleteOpen(false);
+        toast.success("Акт удалён");
+        onClose();
+        await onChanged();
+      },
+      (m) => setDeleteError(m || null),
+    );
+
   const unpost = () =>
     run(
       "unpost",
@@ -254,7 +278,9 @@ export function ActCard({
     );
 
   const author = card.author.name;
-  const footer = (
+  // Проводимый акт меняет только тот, кто проводит; отклонённый — только смотрят.
+  const idle = rejected || (!canPost && (posted || posting));
+  const footer = idle ? undefined : (
     <div className="flex w-full flex-col gap-3">
       {error ? (
         <p role="alert" className="text-xs text-destructive">
@@ -283,11 +309,16 @@ export function ActCard({
               className="mr-auto text-destructive hover:text-destructive"
               disabled={busy !== null}
               onClick={() => {
-                setRejectError(null);
-                setRejectOpen(true);
+                if (own) {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                } else {
+                  setRejectError(null);
+                  setRejectOpen(true);
+                }
               }}
             >
-              Отклонить
+              {own ? "Удалить" : "Отклонить"}
             </Button>
             {(isWriteoff || isCooking) && (
               <Button
@@ -313,7 +344,7 @@ export function ActCard({
             Отправить ещё раз
           </Button>
         )}
-        {!posted && !unsent && (
+        {canPost && !posted && !unsent && (
           <Button
             className="min-w-32"
             status={busy === "post" ? "pending" : "idle"}
@@ -353,6 +384,11 @@ export function ActCard({
           )}
         </DrawerSummary>
 
+        {rejected && (
+          <p role="note" className={warningClass}>
+            Акт отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}. Если нужно, оформите новый
+          </p>
+        )}
         {unsent && (
           <p role="note" className={warningClass}>
             Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически. Провести акт
@@ -505,7 +541,7 @@ export function ActCard({
           </DrawerSection>
         )}
 
-        {isWriteoff && (
+        {isWriteoff && (choosePayer || card.payer) && (
           <DrawerSection title="Кто платит">
             {choosePayer ? (
               <PayerFields
@@ -524,12 +560,12 @@ export function ActCard({
               />
             ) : (
               <p className="break-words text-sm">
-                {card.payer ? payerLabel(card.payer, targets) : "Без разнесения"}
+                {card.payer ? payerLabel(card.payer, targets) : null}
               </p>
             )}
             {choosePayer && !pool && (
               <p className="text-xs text-muted-foreground">
-                Можно провести без разнесения — выбрать плательщика можно и потом, в журнале
+                Можно не выбирать: плательщик поставится сам по типу акта
               </p>
             )}
           </DrawerSection>
@@ -568,6 +604,22 @@ export function ActCard({
           )}
         </Field>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={(v) => {
+          if (!v && busy === null) setDeleteOpen(false);
+        }}
+        tone="destructive"
+        title="Удалить акт?"
+        description={card.qrNumbers.length > 0 ? "Акт пропадёт из списка и из Quick Resto" : "Акт пропадёт из списка"}
+        consequences={[{ text: "Удаление нельзя отменить", kind: "irreversible" }]}
+        confirmLabel="Удалить акт"
+        pendingLabel="Удаляем…"
+        busy={busy === "delete"}
+        error={deleteError}
+        onConfirm={() => void remove()}
+      />
 
       <ConfirmDialog
         open={unpostOpen}

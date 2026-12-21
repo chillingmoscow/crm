@@ -15,7 +15,7 @@ const acts = (n: number) => countRu(n, "акт", "акта", "актов");
 /**
  * «Кто платит» для выбранных актов. Подтверждение массовой операции (DS «Modal»):
  * называет число актов и условия; ошибка остаётся в диалоге. Выбор тот же, что
- * в карточке акта, но без снятия разнесения: снимают по одному акту.
+ * в карточке акта, но без возврата к автоматическому выбору: он — по одному акту.
  */
 export function BulkPoolDialog({
   open,
@@ -72,7 +72,7 @@ export function BulkPoolDialog({
       setError(
         e instanceof Error && e.message
           ? e.message
-          : "Не удалось разнести акты",
+          : "Не удалось сохранить, кто платит",
       );
     } finally {
       setBusy(false);
@@ -93,8 +93,8 @@ export function BulkPoolDialog({
           Черновики и акты, которых нет в Quick Resto, пропускаются.
         </>
       }
-      confirmLabel={`Разнести ${acts(count)}`}
-      pendingLabel="Разносим…"
+      confirmLabel="Сохранить"
+      pendingLabel="Сохраняем…"
       busy={busy}
       confirmDisabled={!complete}
       error={error}

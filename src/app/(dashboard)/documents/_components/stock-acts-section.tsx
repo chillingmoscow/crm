@@ -1,31 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CookingPot, PackageMinus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ClipboardList, CookingPot, PackageMinus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { MonthPicker } from "@/components/shared/month-picker";
-import { TabsRow } from "@/components/shared/overview-toggle";
 import { PageFrame } from "@/components/shared/page-frame";
 import { PeriodStepper } from "@/components/shared/period-stepper";
 import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
-import { TablePageHeader } from "@/components/shared/table";
-import tabStyle from "@/components/shared/workspace-tabs.module.css";
+import { QuickFilters, TablePageHeader } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import type { StockActCard } from "@/lib/stock/acts/card";
-import { ACT_SECTION, actStatusView, type ActFormSetup, type ActKind } from "@/lib/stock/acts/form";
-import { isPendingAct } from "@/lib/stock/acts/pending";
-import { loadMyStockActs, loadPostedStockActsMonth, loadStockActsQueue } from "../writeoffs/acts-actions";
+import { ACT_SECTION, type ActFormSetup, type ActKind } from "@/lib/stock/acts/form";
+import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
+import type { ActsView } from "@/lib/stock/writeoff-acts";
+import { loadMyStockActs } from "../writeoffs/acts-actions";
 import { ActCard } from "../writeoffs/_components/act-card";
-import { ActsQueue } from "../writeoffs/_components/acts-queue";
+import { ActList } from "./act-list";
+import { useMonthActs, type ActsLoadState, type InitialMonthActs } from "./use-month-acts";
 
-type Tab = "pending" | "posted" | "mine";
-type ListState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 type ActsResult = ActionResult<StockActCard[]>;
 
 /** Акты в Sheerly оформляют с декабря 2026: раньше листать нечего. */
@@ -39,21 +39,48 @@ function shiftMonth(month: string, delta: number): string {
   return `${d.toISOString().slice(0, 7)}-01`;
 }
 
-/**
- * Список актов: первый ответ — с сервера, дальше его перечитывает серверное действие
- * (CLAUDE.md, «Запись адреса…»). Ответ, который обогнал более новый запрос, отбрасывается.
- */
-function useActList(load: () => Promise<ActsResult>, initial: ActsResult | null) {
-  const [acts, setActs] = useState<StockActCard[]>(initial?.ok ? initial.data : []);
-  const [state, setState] = useState<ListState>(
-    initial === null ? { kind: "loading" } : initial.ok ? { kind: "ready" } : { kind: "error", message: initial.error },
+type SectionProps = {
+  kind: ActKind;
+  venueId: string;
+  setup?: ActFormSetup;
+};
+
+/** `?create=1` (быстрое действие в поиске) открывает форму один раз и убирается из адреса. */
+function useCreateRequest(canCreate: boolean, openNew: () => void) {
+  const requested = useSearchParams().get("create") === "1";
+  useEffect(() => {
+    if (!requested) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (canCreate) openNew();
+  }, [requested, canCreate, openNew]);
+}
+
+function CreateButton({ kind, onClick }: { kind: ActKind; onClick: () => void }) {
+  const section = ACT_SECTION[kind];
+  const Icon = KIND_ICON[kind];
+  return (
+    <Button size="sm" onClick={onClick}>
+      <Icon />
+      <span className="sm:hidden">{section.createShort}</span>
+      <span className="hidden sm:inline">{section.create}</span>
+    </Button>
   );
+}
+
+/** Раздел того, кто только оформляет: свои акты за 30 дней, без фильтров и месяцев. */
+export function MyActsSection({ kind, venueId, setup, initial }: SectionProps & { initial: ActsResult }) {
+  const section = ACT_SECTION[kind];
+  const [acts, setActs] = useState<StockActCard[]>(initial.ok ? initial.data : []);
+  const [state, setState] = useState<ActsLoadState>(
+    initial.ok ? { kind: "ready" } : { kind: "error", message: initial.error },
+  );
+  // Ответ, который обогнал более новый запрос, отбрасывается.
   const request = useRef(0);
   const reload = useCallback(async () => {
     const own = ++request.current;
     setState((s) => (s.kind === "error" ? { kind: "loading" } : s));
     try {
-      const next = unwrapAction(await load());
+      const next = unwrapAction(await loadMyStockActs(venueId, kind));
       if (own !== request.current) return;
       setActs(next);
       setState({ kind: "ready" });
@@ -61,99 +88,90 @@ function useActList(load: () => Promise<ActsResult>, initial: ActsResult | null)
       if (own !== request.current) return;
       setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить акты" });
     }
-  }, [load]);
-  const clear = useCallback(() => {
-    setActs([]);
-    setState({ kind: "loading" });
-  }, []);
-  return { acts, state, reload, clear };
+  }, [venueId, kind]);
+  const { openNew, openEdit, sheet } = useStockActSheet({ venueId, kind, initialSetup: setup, onSaved: reload });
+  useCreateRequest(true, openNew);
+
+  return (
+    <PageFrame className="space-y-4">
+      <Breadcrumbs items={[{ label: "Документы" }, { label: section.title }]} />
+      <TablePageHeader title={section.title} actions={<CreateButton kind={kind} onClick={openNew} />} />
+      <section aria-labelledby="my-acts-title" className="space-y-4">
+        <h2 id="my-acts-title" className="text-base font-semibold">
+          Мои акты за 30 дней
+        </h2>
+        <MyActs
+          kind={kind}
+          acts={acts}
+          state={state}
+          onRetryLoad={() => void reload()}
+          onEdit={openEdit}
+          onChanged={reload}
+        />
+      </section>
+      {sheet}
+    </PageFrame>
+  );
 }
 
+/** Раздел того, кто проводит: все акты месяца одним списком и быстрые фильтры над ним. */
 export function StockActsSection({
   kind,
   venueId,
   timezone,
   currentMonth,
   canCreate,
-  canPost,
-  initialMine,
-  initialQueue,
+  initialActs,
+  initialPending,
   setup,
-}: {
-  kind: ActKind;
-  venueId: string;
+}: SectionProps & {
   timezone: string;
   /** Первое число текущего месяца заведения. */
   currentMonth: string;
   canCreate: boolean;
-  canPost: boolean;
-  initialMine: ActsResult | null;
-  initialQueue: ActsResult | null;
-  setup?: ActFormSetup;
+  initialActs: InitialMonthActs;
+  initialPending: PendingActs | null;
 }) {
   const section = ACT_SECTION[kind];
-  const Icon = KIND_ICON[kind];
   const params = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => {
-    if (!canPost) return "mine";
-    const wanted = params.get("tab");
-    if (wanted === "mine" && canCreate) return "mine";
-    return wanted === "posted" ? "posted" : "pending";
+  // `?view=pending` — кнопка «Провести» на главной: открываем месяц самого старого акта.
+  const [start] = useState(() => {
+    const view: ActsView = params.get("view") === "pending" ? "pending" : "all";
+    const oldest = view === "pending" && initialPending?.oldestAt ? zonedMonth(initialPending.oldestAt, timezone) : null;
+    return { view, month: oldest ?? currentMonth };
   });
-  const [month, setMonth] = useState(currentMonth);
+  const [view, setView] = useState<ActsView>(start.view);
+  const [month, setMonth] = useState(start.month);
+  const { acts, me, state, pending, reload } = useMonthActs({
+    venueId,
+    kind,
+    month,
+    enabled: true,
+    canPost: true,
+    initial: initialActs,
+    initialPending,
+  });
+  const { openNew, openEdit, sheet } = useStockActSheet({ venueId, kind, initialSetup: setup, onSaved: reload });
+  useCreateRequest(canCreate, openNew);
 
-  const mine = useActList(useCallback(() => loadMyStockActs(venueId, kind), [venueId, kind]), initialMine);
-  const queue = useActList(useCallback(() => loadStockActsQueue(venueId, kind), [venueId, kind]), initialQueue);
-  const posted = useActList(
-    useCallback(() => loadPostedStockActsMonth(venueId, kind, month.slice(0, 7)), [venueId, kind, month]),
-    null,
+  const lists = useMemo(
+    () => ({
+      // Отклонённый акт — не документ: его видит только автор в «Моих».
+      all: acts.filter((a) => a.status !== "rejected"),
+      pending: acts.filter((a) => isPendingAct(a.status)),
+      mine: acts.filter((a) => a.author.id !== null && a.author.id === me),
+    }),
+    [acts, me],
   );
-  const reloadPosted = posted.reload;
-  // Проведённые читаются при открытии вкладки и при смене месяца.
-  useEffect(() => {
-    if (tab === "posted") void reloadPosted();
-  }, [tab, reloadPosted]);
-
-  const reloadAll = useCallback(
-    () =>
-      Promise.all([
-        canCreate ? mine.reload() : null,
-        canPost ? queue.reload() : null,
-        canPost && tab === "posted" ? reloadPosted() : null,
-      ]),
-    [canCreate, canPost, mine.reload, queue.reload, reloadPosted, tab], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  const { openNew, openEdit, sheet } = useStockActSheet({ venueId, kind, initialSetup: setup, onSaved: reloadAll });
-
-  // `?create=1` (быстрое действие в поиске) открывает форму один раз и убирается из адреса.
-  const createRequested = params.get("create") === "1";
-  useEffect(() => {
-    if (!createRequested) return;
-    window.history.replaceState(null, "", window.location.pathname);
-    if (canCreate) openNew();
-  }, [createRequested, canCreate, openNew]);
-
+  const shown = lists[view];
   const [openId, setOpenId] = useState<string | null>(null);
-  const openAct = [...queue.acts, ...posted.acts].find((a) => a.id === openId) ?? null;
+  const openAct = acts.find((a) => a.id === openId) ?? null;
   const shownAct = useExitValue(openAct);
-
-  const pendingCount = queue.acts.filter((a) => isPendingAct(a.status)).length;
-  const mineCount = mine.acts.filter((a) => actStatusView(a.status) !== null).length;
   const changeMonth = (next: string) => {
-    posted.clear();
+    setOpenId(null);
     setMonth(next);
   };
-
-  const myActs = (
-    <MyActs
-      kind={kind}
-      acts={mine.acts}
-      state={mine.state}
-      onRetryLoad={() => void mine.reload()}
-      onEdit={openEdit}
-      onChanged={reloadAll}
-    />
-  );
+  const detail = pending ? stockActsOldestDetail(pending.oldestAt, new Date(), timezone) : null;
 
   return (
     <PageFrame className="space-y-4">
@@ -161,85 +179,84 @@ export function StockActsSection({
       <TablePageHeader
         title={section.title}
         period={
-          tab === "posted" ? (
-            <PeriodStepper
-              previous="Предыдущий месяц"
-              next="Следующий месяц"
-              previousDisabled={month <= MIN_MONTH}
-              nextDisabled={month >= currentMonth}
-              onPrevious={() => changeMonth(shiftMonth(month, -1))}
-              onNext={() => changeMonth(shiftMonth(month, 1))}
-            >
-              <MonthPicker
-                variant="period"
-                prefix=""
-                ariaLabel="Месяц проведённых актов"
-                value={month}
-                min={MIN_MONTH}
-                max={currentMonth}
-                onChange={changeMonth}
-              />
-            </PeriodStepper>
-          ) : undefined
+          <PeriodStepper
+            previous="Предыдущий месяц"
+            next="Следующий месяц"
+            previousDisabled={month <= MIN_MONTH}
+            nextDisabled={month >= currentMonth}
+            onPrevious={() => changeMonth(shiftMonth(month, -1))}
+            onNext={() => changeMonth(shiftMonth(month, 1))}
+          >
+            <MonthPicker
+              variant="period"
+              prefix=""
+              ariaLabel="Месяц актов"
+              value={month}
+              min={MIN_MONTH}
+              max={currentMonth}
+              onChange={changeMonth}
+            />
+          </PeriodStepper>
         }
-        actions={
-          canCreate ? (
-            <Button size="sm" onClick={openNew}>
-              <Icon />
-              <span className="sm:hidden">{section.createShort}</span>
-              <span className="hidden sm:inline">{section.create}</span>
-            </Button>
-          ) : undefined
-        }
+        actions={canCreate ? <CreateButton kind={kind} onClick={openNew} /> : undefined}
       />
-      {canPost ? (
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className={tabStyle.tabs}>
-          <TabsRow
-            tabs={
-              <TabsList aria-label={section.title}>
-                <TabsTrigger value="pending">Ждут проведения{pendingCount ? ` (${pendingCount})` : ""}</TabsTrigger>
-                <TabsTrigger value="posted">Проведённые</TabsTrigger>
-                {canCreate && <TabsTrigger value="mine">Мои акты{mineCount ? ` (${mineCount})` : ""}</TabsTrigger>}
-              </TabsList>
-            }
-          />
-          <TabsContent value="pending" className="!mt-0">
-            <ActsQueue
-              acts={queue.acts}
-              posted={[]}
-              state={queue.state}
-              timezone={timezone}
-              emptyDescription={section.queueEmpty}
-              onRetryLoad={() => void queue.reload()}
-              onOpen={(card) => setOpenId(card.id)}
-            />
-          </TabsContent>
-          <TabsContent value="posted" className="!mt-0">
-            <ActsQueue
-              acts={posted.acts}
-              posted={[]}
-              state={posted.state}
-              timezone={timezone}
-              label="Проведённые акты"
-              emptyTitle="За этот месяц проведённых актов нет"
-              emptyDescription="Здесь только акты, оформленные в Sheerly"
-              onRetryLoad={() => void posted.reload()}
-              onOpen={(card) => setOpenId(card.id)}
-            />
-          </TabsContent>
-          {canCreate && (
-            <TabsContent value="mine" className="!mt-0">
-              {myActs}
-            </TabsContent>
-          )}
-        </Tabs>
-      ) : (
-        <section aria-labelledby="my-acts-title" className="space-y-4">
-          <h2 id="my-acts-title" className="text-base font-semibold">
-            Мои акты за 30 дней
-          </h2>
-          {myActs}
-        </section>
+      <QuickFilters<ActsView>
+        label="Какие акты показать"
+        value={view}
+        onChange={setView}
+        options={[
+          { value: "all", label: "Все" },
+          { value: "pending", label: "Ждут проведения", count: lists.pending.length },
+          ...(canCreate ? [{ value: "mine" as const, label: "Мои", count: lists.mine.length }] : []),
+        ]}
+      />
+      {/* Самые старые уже на экране: про остальные месяцы напомним, когда проведут эти. */}
+      {pending && pending.count > 0 && !(view === "pending" && lists.pending.length > 0) && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>
+            {stockActsTitle(pending.count, kind)}.{detail ? ` ${detail}.` : ""}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              if (pending.oldestAt) changeMonth(zonedMonth(pending.oldestAt, timezone));
+              setView("pending");
+            }}
+          >
+            Показать
+          </Button>
+        </div>
+      )}
+      {state.kind === "error" && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+        >
+          <p>{state.message}</p>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void reload()}>
+            Повторить
+          </Button>
+        </div>
+      )}
+      {state.kind === "loading" && acts.length === 0 ? (
+        <div className="space-y-3" aria-busy aria-label="Загружаем акты">
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-24 rounded-lg" />
+        </div>
+      ) : shown.length > 0 ? (
+        <ActList acts={shown} timezone={timezone} label={section.title} onOpen={(card) => setOpenId(card.id)} />
+      ) : state.kind === "error" ? null : (
+        <EmptyState
+          icon={ClipboardList}
+          illustration="empty"
+          title={view === "pending" ? "За этот месяц всё проведено" : view === "mine" ? "За этот месяц ваших актов нет" : "За этот месяц актов нет"}
+          description={view === "mine" ? "Здесь акты, которые вы оформили в Sheerly" : section.queueEmpty}
+        />
       )}
       {sheet}
       {shownAct && (
@@ -247,6 +264,7 @@ export function StockActsSection({
           key={shownAct.id}
           open={!!openAct}
           card={openAct ?? shownAct}
+          own={shownAct.author.id !== null && shownAct.author.id === me}
           // Плательщика выбирают в журнале «Актов списаний»: здесь журнал не открыт, а у
           // приготовления плательщика нет.
           targets={NO_TARGETS}
@@ -254,7 +272,7 @@ export function StockActsSection({
           timezone={timezone}
           onClose={() => setOpenId(null)}
           onEdit={openEdit}
-          onChanged={reloadAll}
+          onChanged={reload}
         />
       )}
     </PageFrame>

@@ -14,3 +14,4 @@ export { TableMobileCards } from "./table-mobile-cards";
 export { TableConditions, TableSortPin, TableSearchPin } from "./table-conditions";
 export { TableFilterChip } from "./table-filter-chip";
 export { TableSortPicker, TableSortSettings } from "./table-sort-settings";
+export { QuickFilters, type QuickFilterOption } from "./quick-filters";

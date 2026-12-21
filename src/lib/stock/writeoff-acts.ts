@@ -1,0 +1,102 @@
+import type { StatusTone } from "@/components/ui/status-badge";
+import type { StockActCard } from "./acts/card.ts";
+import { actStatusView } from "./acts/form.ts";
+import { isPendingAct } from "./acts/pending.ts";
+import type { WriteoffRow } from "./writeoff-view.ts";
+
+/**
+ * Журнал списаний — один список: акты Quick Resto и акты, оформленные в Sheerly. Акт из
+ * Sheerly уходит в Quick Resto черновиком и находится в журнале по номеру документа; пока
+ * журнал его не получил (обновляется раз в день) или акт не отправлен, показываем саму
+ * запись Sheerly.
+ */
+
+/** Быстрые фильтры списка. */
+export type ActsView = "all" | "pending" | "mine";
+
+/** Строка журнала с актом Sheerly, если документ оформлен в приложении. */
+export type JournalRow = WriteoffRow & { act?: StockActCard; statusTone?: StatusTone };
+
+/** Дата акта по календарю заведения. */
+function dayIn(value: string, timezone: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(value));
+}
+
+function statusOf(act: StockActCard): { status: string; statusTone: StatusTone } {
+  const view = actStatusView(act.status);
+  return { status: view?.label ?? "Черновик", statusTone: view?.tone ?? "neutral" };
+}
+
+export function mergeActs(
+  rows: WriteoffRow[],
+  acts: readonly StockActCard[],
+  /** Подпись плательщика, выбранного у акта Sheerly. */
+  payerLabel: (payer: NonNullable<StockActCard["payer"]>) => string,
+  timezone: string,
+): JournalRow[] {
+  const byNumber = new Map(acts.flatMap((a) => a.qrNumbers.map((n) => [n, a] as const)));
+  const found = new Set<string>();
+  const merged: JournalRow[] = rows.map((row) => {
+    const act = byNumber.get(row.name);
+    if (!act) return row;
+    found.add(act.id);
+    // Quick Resto в журнале мог отстать: у непроведённого и только что проведённого акта
+    // верен статус Sheerly. «Нет в источнике» не прячем.
+    return row.native?.missing_at ? { ...row, act } : { ...row, act, ...statusOf(act) };
+  });
+  for (const act of acts) {
+    if (found.has(act.id)) continue;
+    const reasons = [...new Set(act.lines.flatMap((l) => (l.reason ? [l.reason] : [])))];
+    merged.push({
+      id: `act:${act.id}`,
+      date: dayIn(act.occurredAt, timezone),
+      name: act.qrNumbers.join(", ") || "Без номера",
+      correspondent: "—",
+      kind: "",
+      reason: reasons.join(", ") || "—",
+      store: "—",
+      quantity: null,
+      total: null,
+      issues: [],
+      native: null,
+      pool: act.payer ? payerLabel(act.payer) : "—",
+      poolState: "none",
+      act,
+      ...statusOf(act),
+    });
+  }
+  return merged.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+}
+
+/** Отклонённый акт — не списание: его видит только автор в «Моих». */
+export function actsViewRows(rows: readonly JournalRow[], view: ActsView, me: string | null): JournalRow[] {
+  if (view === "mine") return rows.filter((r) => !!r.act && r.act.author.id === me);
+  const live = rows.filter((r) => r.act?.status !== "rejected");
+  return view === "pending" ? live.filter((r) => !!r.act && isPendingAct(r.act.status)) : live;
+}
+
+/** «Анна Петрова · Молоко, Сироп и ещё 2» — чтобы узнать акт, не открывая. */
+export function actSummary(act: StockActCard): string {
+  const names = act.lines.map((l) => l.name);
+  const items = names.length > 2 ? `${names.slice(0, 2).join(", ")} и ещё ${names.length - 2}` : names.join(", ");
+  return [act.author.name, items].filter(Boolean).join(" · ");
+}
+
+/**
+ * Суммы позиций, которые сходятся с суммой акта. Quick Resto считает итог по неокруглённой
+ * себестоимости, и с позициями он расходится на доли копейки: «64,23» сверху и «64,22» в
+ * единственной строке. Такую разницу относим к самой крупной позиции; большую — не прячем.
+ * Только для показа: удержание считается по суммам из акта.
+ */
+export function lineAmounts<T extends { amount: number | null }>(total: number | null, lines: T[]): T[] {
+  if (total === null || !lines.length || lines.some((l) => l.amount === null)) return lines;
+  const diff = total - lines.reduce((s, l) => s + l.amount!, 0);
+  if (diff === 0 || Math.abs(diff) > 0.05 * lines.length) return lines;
+  const top = lines.reduce((best, l, i) => (l.amount! > lines[best].amount! ? i : best), 0);
+  return lines.map((l, i) => (i === top ? { ...l, amount: l.amount! + diff } : l));
+}

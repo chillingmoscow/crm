@@ -142,7 +142,7 @@ export async function listAccountStaff(): Promise<AuditStaffOption[]> {
   // Шаг 1: все user_id с UVR в любом venue этого аккаунта.
   const { data: uvrRows, error: uvrError } = await supabase
     .from("user_venue_roles")
-    .select("user_id, status")
+    .select("user_id, status, fired_at")
     .in("venue_id", venueIds);
   if (uvrError || !uvrRows || uvrRows.length === 0) return [];
 
@@ -150,7 +150,7 @@ export async function listAccountStaff(): Promise<AuditStaffOption[]> {
     new Set(uvrRows.map((r) => r.user_id as string)),
   );
   const activeIds = new Set(
-    uvrRows.filter((r) => r.status === "active").map((r) => r.user_id as string),
+    uvrRows.filter((r) => r.status === "active" && !r.fired_at).map((r) => r.user_id as string),
   );
 
   // Шаг 2: подтянуть профили этих user_id одним батчем.

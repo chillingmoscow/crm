@@ -25,7 +25,8 @@ export type WriteoffRow = WriteoffPoolView & {
   quantity: string | null;
   total: number | null;
   issues: string[];
-  native: StoredWriteoff;
+  /** Документ Quick Resto; null — акт из Sheerly, которого в журнале ещё нет. */
+  native: StoredWriteoff | null;
 };
 export function writeoffRows(
   documents: StoredWriteoff[],
@@ -55,7 +56,7 @@ export function writeoffRows(
     .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 }
 export function writeoffTotal(rows: WriteoffRow[]) {
-  const counted = rows.filter((r) => writeoffCounts(r.native));
+  const counted = rows.filter((r) => !!r.native && writeoffCounts(r.native));
   const known = counted.flatMap((r) => (r.total === null ? [] : [r.total]));
   return {
     value: known.length
@@ -66,8 +67,8 @@ export function writeoffTotal(rows: WriteoffRow[]) {
   };
 }
 /** Shared by the on-screen table and a fresh CSV read. */
-export function filterWriteoffs(
-  rows: WriteoffRow[],
+export function filterWriteoffs<T extends WriteoffRow>(
+  rows: T[],
   month: string,
   kind: string,
   search: string,

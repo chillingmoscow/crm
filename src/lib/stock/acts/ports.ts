@@ -54,10 +54,10 @@ export type QrPort = {
   /** Шапка (с достоверным `deleted`) и строки. */
   read(documentId: number): Promise<QrDoc>;
   /**
-   * Все неудалённые акты с меткой `Sheerly:<id>` в комментарии, не старше `since` (мс).
-   * Если поиск не смог пройти окно целиком — бросает, а не отвечает «нет».
+   * Все неудалённые акты с меткой `Sheerly:<id>` в комментарии и датой от `since` до `till`
+   * (мс). Если поиск не смог пройти окно целиком — бросает, а не отвечает «нет».
    */
-  findByMarker(marker: string, since: number): Promise<QrDocHeader[]>;
+  findByMarker(marker: string, since: number, till: number): Promise<QrDocHeader[]>;
   updateCustomer(
     document: QrDocHeader,
     employee: { externalId: number; shortName: string },
@@ -98,6 +98,8 @@ export type PostedInfo = {
   venueId: string;
   actId: string;
   qrExternalIds: number[];
+  /** Дата акта (мс): акт прошлого месяца обновляет журнал того месяца. */
+  occurredAt: number;
   payerPool: PayerPool | null;
   /** manager — провёл ответственный в Sheerly; quickresto — провели прямо в Quick Resto. */
   source: "manager" | "quickresto";
@@ -110,16 +112,21 @@ export type ActFollowUp = {
   /**
    * Акт в Quick Resto изменился без проведения (отмена проведения, удаление черновиков —
    * нами или прямо в Quick Resto): журнал «Списаний» и расчёт удержания иначе считали бы
-   * его по старому состоянию до следующей синхронизации.
+   * его по старому состоянию до следующей синхронизации. `dates` — даты акта (мс): прошлые
+   * месяцы сами не обновляются, их ставим в очередь отдельно.
    */
-  refreshJournal(scope: ActScope): Promise<void>;
+  refreshJournal(scope: ActScope, dates: number[]): Promise<void>;
 };
 
 /** Обновление журнала — подсказка, не часть действия: сбой не роняет то, что уже сделано. */
-export async function refreshJournalQuietly(followUp: ActFollowUp | undefined, scope: ActScope): Promise<void> {
+export async function refreshJournalQuietly(
+  followUp: ActFollowUp | undefined,
+  scope: ActScope,
+  dates: number[],
+): Promise<void> {
   if (!followUp) return;
   try {
-    await followUp.refreshJournal(scope);
+    await followUp.refreshJournal(scope, dates);
   } catch (error) {
     console.error("[stock-acts] обновление журнала списаний:", error instanceof Error ? error.message : error);
   }

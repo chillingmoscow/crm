@@ -7,13 +7,18 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { getHomeContext } from "@/lib/home/context";
 import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
 import { getCachedPermissionChecker, getCachedUser } from "@/lib/supabase/server";
-import { loadActFormOptions, loadMyStockActs, loadStockActsQueue } from "../writeoffs/acts-actions";
-import { StockActsSection } from "./stock-acts-section";
+import {
+  loadActFormOptions,
+  loadMyStockActs,
+  loadPendingStockActs,
+  loadStockActsMonth,
+} from "../writeoffs/acts-actions";
+import { MyActsSection, StockActsSection } from "./stock-acts-section";
 
 /**
  * Раздел актов одного вида: «Акты приготовлений» целиком и «Акты списаний» у того, кому журнал
- * Quick Resto не открыт (сотрудник на телефоне и на станции). Своё видит тот, кто оформляет,
- * очередь и проведённые — тот, кто проводит.
+ * Quick Resto не открыт (сотрудник на телефоне и на станции). Кто оформляет, видит свои акты;
+ * кто проводит — все акты месяца и быстрые фильтры.
  */
 export async function StockActsPage({ kind }: { kind: ActKind }) {
   if (!(await getCachedUser())) redirect("/login");
@@ -29,25 +34,31 @@ export async function StockActsPage({ kind }: { kind: ActKind }) {
         <EmptyState icon={Lock} title={section.noAccess} description="Обратитесь к управляющему." />
       </PageFrame>
     );
-  // Списки, причины и склад — сервером, одной волной: страница открывается готовой. Сбой —
+  // Список, причины и склад — сервером, одной волной: страница открывается готовой. Сбой —
   // клиент покажет ошибку с повтором (список) или загрузит настройки при открытии формы.
-  const [mine, queue, options] = await Promise.all([
-    canCreate ? loadMyStockActs(ctx.venueId, kind) : null,
-    canPost ? loadStockActsQueue(ctx.venueId, kind) : null,
+  const currentMonth = `${ctx.calendarDay.slice(0, 7)}-01`;
+  const [mine, month, pending, options] = await Promise.all([
+    canPost ? null : loadMyStockActs(ctx.venueId, kind),
+    canPost ? loadStockActsMonth(ctx.venueId, kind, currentMonth.slice(0, 7)) : null,
+    canPost ? loadPendingStockActs(ctx.venueId, kind) : null,
     loadActFormOptions(ctx.venueId),
   ]);
+  const setup = options.ok
+    ? options.data
+    : undefined;
+  const key = `${ctx.venueId}:${kind}`;
+  if (mine) return <MyActsSection key={key} kind={kind} venueId={ctx.venueId} timezone={ctx.timezone} initial={mine} setup={setup} />;
   return (
     <StockActsSection
-      key={`${ctx.venueId}:${kind}`}
+      key={key}
       kind={kind}
       venueId={ctx.venueId}
       timezone={ctx.timezone}
-      currentMonth={`${ctx.calendarDay.slice(0, 7)}-01`}
+      currentMonth={currentMonth}
       canCreate={canCreate}
-      canPost={canPost}
-      initialMine={mine}
-      initialQueue={queue}
-      setup={options.ok ? { reasons: options.data.reasons, storeConfigured: options.data.storeConfigured } : undefined}
+      initialActs={month ? { month: currentMonth, result: month } : null}
+      initialPending={pending?.ok ? pending.data : null}
+      setup={setup}
     />
   );
 }

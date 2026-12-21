@@ -1,6 +1,6 @@
 "use client";
 import { useExitValue } from "@/hooks/use-exit-value";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getCoreRowModel,
@@ -14,7 +14,6 @@ import { arrayMove } from "@dnd-kit/sortable";
 import {
   ClipboardList,
   Loader2,
-  PackageMinus,
   RefreshCw,
   SearchX,
   Settings,
@@ -30,6 +29,7 @@ import { Money } from "@/components/shared/money";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import {
   DataTable,
+  QuickFilters,
   TableBulkBar,
   TableColumnManager,
   TableConditions,
@@ -45,13 +45,14 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { TabsRow } from "@/components/shared/overview-toggle";
-import tabStyle from "@/components/shared/workspace-tabs.module.css";
-import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
-import { actStatusView } from "@/lib/stock/acts/form";
-import type { StockActCard } from "@/lib/stock/acts/card";
+import {
+  actsViewRows,
+  actSummary,
+  mergeActs,
+  type ActsView,
+  type JournalRow,
+} from "@/lib/stock/writeoff-acts";
 import { csvCell } from "@/lib/sales/csv";
 import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -61,7 +62,6 @@ import {
   writeoffTotal,
   type WriteoffPoolFilter,
   type WriteoffPoolView,
-  type WriteoffRow,
 } from "@/lib/stock/writeoff-view";
 import {
   writeoffCounts,
@@ -96,22 +96,20 @@ import {
   assignWriteoffPoolBulk,
   type WriteoffData,
 } from "./actions";
-import { loadMyStockActs, loadPostedStockActs, loadStockActsQueue } from "./acts-actions";
-import { ActsQueue, type QueueState } from "./_components/acts-queue";
+import { AddActButton } from "../_components/stock-acts-section";
+import { useMonthActs, type InitialMonthActs } from "../_components/use-month-acts";
 import { ActCard } from "./_components/act-card";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { isPendingAct, type PendingActs } from "@/lib/stock/acts/pending";
-
-type WriteoffsTab = "journal" | "pending" | "mine";
-type MyActsState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
+import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 
 const definitions = [
   { id: "date", label: "Дата", size: 120, min: 100, visible: true },
-  { id: "name", label: "Акт / наименование", size: 200, min: 160, visible: true },
-  { id: "correspondent", label: "Кому относится", size: 170, min: 140, visible: true },
+  { id: "name", label: "Акт", size: 220, min: 160, visible: true },
+  // Плательщик ставится по нему сам (531): рядом с «Кто платит» столбец повторялся бы.
+  { id: "correspondent", label: "Кому относится", size: 170, min: 140, visible: false },
   { id: "kind", label: "Тип", size: 160, min: 80, visible: false },
-  { id: "reason", label: "Основание / категория", size: 200, min: 180, visible: true },
+  { id: "reason", label: "Причина", size: 200, min: 180, visible: true },
   { id: "pool", label: "Кто платит", size: 180, min: 110, visible: true },
   { id: "store", label: "Склад", size: 160, min: 90, visible: false },
   { id: "status", label: "Статус", size: 130, min: 100, visible: true },
@@ -168,7 +166,7 @@ function poolView(data: WriteoffData) {
             : state === "unassigned"
               ? assignment?.pool === "department"
                 ? "Подразделение в архиве"
-                : "Не разнесён"
+                : "Нужно выбрать"
               : state === "not_needed"
                 ? "Не требуется"
                 : "—",
@@ -201,9 +199,9 @@ function deductionStatusOf(
 }
 
 /** Значение для CSV: даты как в таблице, дроби через запятую (русский Excel). */
-function csvValue(id: string, r: WriteoffRow): unknown {
+function csvValue(id: string, r: JournalRow): unknown {
   if (id === "date") return formatDateCell(r.date) ?? r.date;
-  const v = r[id as keyof WriteoffRow];
+  const v = r[id as keyof JournalRow];
   if (typeof v === "number") return String(v).replace(".", ",");
   if (id === "quantity" && typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()))
     return v.trim().replace(".", ",");
@@ -220,8 +218,11 @@ export function WriteoffsClient({
   initial,
   initialDeduction,
   initialPending = null,
+  initialActs = null,
 }: {
   initial: WriteoffData;
+  /** Акты Sheerly за текущий месяц с сервера; null — дочитает сам. */
+  initialActs?: InitialMonthActs;
   /** Сколько актов из Sheerly ждут проведения (у того, кто проводит); null — дочитает сам. */
   initialPending?: PendingActs | null;
   /**
@@ -233,8 +234,10 @@ export function WriteoffsClient({
   const router = useRouter();
   const params = useSearchParams();
   const maxMonth = `${initial.currentMonth}-01`;
-  // Начальное состояние из адреса: ?month=YYYY-MM и ?act=<номер акта в Quick Resto>.
+  // Начальное состояние из адреса: ?month=YYYY-MM, ?act=<номер акта в Quick Resto> и
+  // ?view=pending — непроведённые акты Sheerly, с самого старого месяца.
   const [start] = useState(() => {
+    const view: ActsView = params.get("view") === "pending" ? "pending" : "all";
     const act = Number(params.get("act"));
     const doc =
       Number.isSafeInteger(act) && act > 0
@@ -245,20 +248,22 @@ export function WriteoffsClient({
       monthParam && MONTH_PARAM.test(monthParam) && `${monthParam}-01` <= maxMonth
         ? `${monthParam}-01`
         : null;
+    const oldest =
+      view === "pending" && initialPending?.oldestAt ? zonedMonth(initialPending.oldestAt, initial.timezone) : null;
     const month = doc
       ? `${doc.business_date.slice(0, 7)}-01`
-      : (fromUrl ?? maxMonth);
-    const detail = doc
+      : (fromUrl ?? oldest ?? maxMonth);
+    const detail: JournalRow | null = doc
       ? (writeoffRows([doc], poolView(initial))[0] ?? null)
       : null;
-    return { month, detail };
+    return { month, detail, view };
   });
   const [data, setData] = useState(initial),
     [month, setMonth] = useState(start.month),
     [kind, setKind] = useState(""),
-    // `?pool=unassigned` — кнопка «Разнести» на главной.
+    // `?pool=unassigned` — кнопка «Выбрать» на главной.
     [pool, setPool] = useState<WriteoffPoolFilter | "">(params.get("pool") === "unassigned" ? "unassigned" : ""),
-    [detail, setDetail] = useState<WriteoffRow | null>(start.detail),
+    [detail, setDetail] = useState<JournalRow | null>(start.detail),
     [busy, setBusy] = useState(false),
     [exporting, setExporting] = useState(false),
     [filtersOpen, setFiltersOpen] = useState(false),
@@ -268,11 +273,8 @@ export function WriteoffsClient({
       month: string;
       visible: boolean;
       posted: PostedWriteoffDeduction | null;
-      failed: boolean;
     } | null>(() =>
-      initialDeduction?.month === start.month
-        ? { ...initialDeduction, failed: false }
-        : null,
+      initialDeduction?.month === start.month ? initialDeduction : null,
     ),
     [deductionAttempt, setDeductionAttempt] = useState(0);
   // Панель держим смонтированной, пока она уезжает (docs/motion.md).
@@ -286,90 +288,29 @@ export function WriteoffsClient({
   const canSync =
     data.connected && data.permissions.includes("inventory.sync_quickresto");
   const canSettings = data.permissions.includes("org.manage_venues");
-  // Акты, оформленные в Sheerly: кнопка «Оформить списание» и вкладка «Мои акты».
+  // Акты, оформленные в Sheerly, стоят в том же списке: свои видит автор, все — кто проводит.
   const canCreateActs = data.permissions.includes("stock.create_acts");
-  // Очередь «Ждут проведения» и плашка «Не проведено списаний» — у того, кто проводит.
   const canPostActs = data.permissions.includes("stock.post_acts");
-  const [tab, setTab] = useState<WriteoffsTab>(() => {
-    const wanted = params.get("tab");
-    if (wanted === "mine" && canCreateActs) return "mine";
-    if (wanted === "pending" && canPostActs) return "pending";
-    return "journal";
+  const [view, setView] = useState<ActsView>(start.view);
+  const monthActs = useMonthActs({
+    venueId: initial.venueId,
+    kind: "writeoff",
+    month,
+    enabled: canCreateActs || canPostActs,
+    canPost: canPostActs,
+    initial: initialActs,
+    initialPending,
   });
-  const [myActs, setMyActs] = useState<StockActCard[] | null>(null);
-  const [myActsState, setMyActsState] = useState<MyActsState>({ kind: "loading" });
-  // После действия «Мои акты» перечитываются серверным действием (CLAUDE.md, «Запись адреса…»).
-  const reloadMyActs = useCallback(async () => {
-    setMyActsState((s) => (s.kind === "error" ? { kind: "loading" } : s));
-    try {
-      setMyActs(unwrapAction(await loadMyStockActs(initial.venueId, "writeoff")));
-      setMyActsState({ kind: "ready" });
-    } catch (e) {
-      setMyActsState({
-        kind: "error",
-        message: e instanceof Error ? e.message : "Не удалось загрузить акты",
-      });
-    }
-  }, [initial.venueId]);
-  useEffect(() => {
-    if (tab === "mine" && myActs === null) void reloadMyActs();
-  }, [tab, myActs, reloadMyActs]);
-  const [queue, setQueue] = useState<StockActCard[] | null>(null);
-  const [postedActs, setPostedActs] = useState<StockActCard[]>([]);
-  const [queueState, setQueueState] = useState<QueueState>({ kind: "loading" });
-  const [pendingActs, setPendingActs] = useState<PendingActs | null>(initialPending);
+  const { acts, me, pending: pendingActs, reload: reloadActs } = monthActs;
   const [openActId, setOpenActId] = useState<string | null>(null);
-  // После действия очередь перечитывается серверным действием (CLAUDE.md, «Запись адреса…»).
-  const reloadQueue = useCallback(async () => {
-    setQueueState((s) => (s.kind === "error" ? { kind: "loading" } : s));
-    try {
-      const [waiting, posted] = await Promise.all([
-        loadStockActsQueue(initial.venueId, "writeoff").then(unwrapAction),
-        loadPostedStockActs(initial.venueId, "writeoff").then(unwrapAction),
-      ]);
-      setQueue(waiting);
-      setPostedActs(posted);
-      const counted = waiting.filter((a) => isPendingAct(a.status));
-      setPendingActs({
-        count: counted.length,
-        oldestAt: counted.map((a) => a.occurredAt).sort()[0] ?? null,
-      });
-      setQueueState({ kind: "ready" });
-    } catch (e) {
-      setQueueState({
-        kind: "error",
-        message: e instanceof Error ? e.message : "Не удалось загрузить акты",
-      });
-    }
-  }, [initial.venueId]);
-  useEffect(() => {
-    // Число для плашки и вкладки дочитываем, если сервер его не отдал.
-    if (canPostActs && (tab === "pending" || pendingActs === null) && queue === null) void reloadQueue();
-  }, [tab, queue, canPostActs, pendingActs, reloadQueue]);
-  const actList = useMemo(() => [...(queue ?? []), ...postedActs], [queue, postedActs]);
-  const openAct = actList.find((a) => a.id === openActId) ?? null;
+  const openAct = acts.find((a) => a.id === openActId) ?? null;
   const shownAct = useExitValue(openAct);
-  // «Изменить» из очереди открывает ту же форму, что «Мои акты»; после сохранения — в очередь.
-  const editFromQueue = useRef(false);
   const actSheet = useStockActSheet({
     venueId: initial.venueId,
     kind: "writeoff",
-    onSaved: async () => {
-      if (editFromQueue.current) {
-        editFromQueue.current = false;
-        await reloadQueue();
-        return;
-      }
-      setTab("mine");
-      await reloadMyActs();
-      if (canPostActs) await reloadQueue();
-    },
+    onSaved: reloadActs,
   });
-  const openSheet = actSheet.openNew;
-  const openNewAct = useCallback(() => {
-    editFromQueue.current = false;
-    openSheet();
-  }, [openSheet]);
+  const openNewAct = actSheet.openNew;
   // `?create=1` (быстрое действие в поиске) открывает форму один раз и убирается из адреса.
   const createRequested = params.get("create") === "1";
   useEffect(() => {
@@ -377,22 +318,33 @@ export function WriteoffsClient({
     window.history.replaceState(null, "", window.location.pathname);
     if (canCreateActs) openNewAct();
   }, [createRequested, canCreateActs, openNewAct]);
-  /** После действия в карточке: очередь, «Мои акты» (если открывались) и журнал месяца. */
+  /** После действия в карточке акта: акты месяца и сам журнал. */
   const afterActChange = async () => {
     await Promise.all([
-      reloadQueue(),
-      myActs !== null ? reloadMyActs() : null,
+      reloadActs(),
       loadWriteoffs(initial.venueId)
         .then(unwrapAction)
         .then(setData)
         .catch(() => {}),
     ]);
   };
-  const myActsCount = myActs?.filter((a) => actStatusView(a.status) !== null).length;
   const poolOf = useMemo(() => poolView(data), [data]);
   const allRows = useMemo(
-    () => writeoffRows(data.documents, poolOf),
-    [data, poolOf],
+    () =>
+      mergeActs(
+        writeoffRows(data.documents, poolOf),
+        acts,
+        (payer) =>
+          writeoffPoolLabel(
+            { venue_id: data.venueId, external_id: 0, ...payer },
+            {
+              departments: new Map(data.targets.departments.map((d) => [d.id, d.name])),
+              employees: new Map(data.targets.employees.map((e) => [e.id, e.name])),
+            },
+          ),
+        data.timezone,
+      ),
+    [data, poolOf, acts],
   );
   const st = useTableState({
     tableId: `stock-writeoffs.${data.venueId}`,
@@ -401,20 +353,23 @@ export function WriteoffsClient({
   });
   const hasFilters = !!kind || !!pool;
   const searching = !!st.search.trim();
-  const monthRows = useMemo(
+  const monthAll = useMemo(
     () => applyWriteoffConditions(allRows, month, "", "", ""),
     [allRows, month],
   );
+  const monthRows = useMemo(() => actsViewRows(monthAll, "all", me), [monthAll, me]);
+  const pendingRows = useMemo(() => actsViewRows(monthAll, "pending", me), [monthAll, me]);
+  const mineRows = useMemo(() => actsViewRows(monthAll, "mine", me), [monthAll, me]);
   const rows = useMemo(
-    () => applyWriteoffConditions(allRows, month, kind, pool, st.search),
-    [allRows, month, kind, pool, st.search],
+    () => applyWriteoffConditions(actsViewRows(allRows, view, me), month, kind, pool, st.search),
+    [allRows, view, me, month, kind, pool, st.search],
   );
   // Массовое разнесение: только у того, кто разносит.
   const selectable = canAssign;
   const { setRowSelection } = st;
   useEffect(() => {
     setRowSelection({});
-  }, [month, kind, pool, st.search, setRowSelection]);
+  }, [month, view, kind, pool, st.search, setRowSelection]);
   useEffect(() => {
     if (!canSeeDeduction) return;
     // Месяц, присланный сервером, уже на экране — повторный запрос не нужен,
@@ -428,13 +383,10 @@ export function WriteoffsClient({
       .then(
         (r) =>
           active &&
-          setDeduction({ month, visible: r.visible, posted: r.posted, failed: false }),
+          setDeduction({ month, visible: r.visible, posted: r.posted }),
       )
-      .catch(
-        () =>
-          active &&
-          setDeduction({ month, visible: true, posted: null, failed: true }),
-      );
+      // Не проверили — молчим: плашка только предупреждает, а расчёт виден в «Зарплате».
+      .catch(() => active && setDeduction(null));
     return () => {
       active = false;
     };
@@ -451,7 +403,7 @@ export function WriteoffsClient({
       : null;
   const deductionStatus = useMemo(
     () =>
-      deductionLoaded && !deductionLoaded.failed
+      deductionLoaded
         ? deductionStatusOf(data, month, deductionLoaded.posted)
         : null,
     [deductionLoaded, data, month],
@@ -460,15 +412,20 @@ export function WriteoffsClient({
     () => applyWriteoffConditions(allRows, month, "", "unassigned", "").length,
     [allRows, month],
   );
-  const columns = useMemo<ColumnDef<WriteoffRow>[]>(() => {
-    const fields: ColumnDef<WriteoffRow>[] = definitions.map(
+  // Непроведённый акт Sheerly открывает свою карточку (провести, изменить), остальные — акт журнала.
+  const openRow = useCallback((r: JournalRow) => {
+    if (r.act && (!r.native || isPendingAct(r.act.status) || r.act.status === "rejected")) setOpenActId(r.act.id);
+    else setDetail(r);
+  }, []);
+  const columns = useMemo<ColumnDef<JournalRow>[]>(() => {
+    const fields: ColumnDef<JournalRow>[] = definitions.map(
       ({ id, size, min, label }) => ({
         id,
         header: label,
         size,
         minSize: min,
         enableHiding: id !== "name",
-        accessorFn: (r) => r[id as keyof WriteoffRow] ?? undefined,
+        accessorFn: (r) => r[id as keyof JournalRow] ?? undefined,
         sortUndefined: "last",
         cell: ({ row }) => {
           const r = row.original;
@@ -479,7 +436,7 @@ export function WriteoffsClient({
                 <button
                   type="button"
                   className="block max-w-full text-left"
-                  onClick={() => setDetail(r)}
+                  onClick={() => openRow(r)}
                 >
                   <span
                     className="block truncate font-medium transition-colors duration-200 hover:text-brand"
@@ -488,6 +445,11 @@ export function WriteoffsClient({
                   >
                     {r.name}
                   </span>
+                  {r.act && (
+                    <span className="block whitespace-normal break-words text-xs text-muted-foreground">
+                      {actSummary(r.act)}
+                    </span>
+                  )}
                   {r.issues.length > 0 && (
                     <span className="block truncate text-xs text-amber-700 dark:text-amber-400">
                       Нужна сверка
@@ -497,7 +459,7 @@ export function WriteoffsClient({
               );
             case "status":
               return (
-                <StatusBadge tone={writeoffStatusTone(r.status)}>
+                <StatusBadge tone={r.statusTone ?? writeoffStatusTone(r.status)}>
                   {r.status}
                 </StatusBadge>
               );
@@ -521,7 +483,7 @@ export function WriteoffsClient({
             case "total":
               return <Money value={r.total} />;
             default: {
-              const value = r[id as keyof WriteoffRow];
+              const value = r[id as keyof JournalRow];
               const text = value == null || value === "" ? "—" : String(value);
               return (
                 <span
@@ -562,7 +524,7 @@ export function WriteoffsClient({
       },
       ...fields,
     ];
-  }, [selectable]);
+  }, [selectable, openRow]);
   const table = useReactTable({
     data: rows,
     columns,
@@ -603,6 +565,7 @@ export function WriteoffsClient({
     firstPage();
   };
   const resetConditions = () => {
+    setView("all");
     setKind("");
     setPool("");
     st.setSearch("");
@@ -635,6 +598,7 @@ export function WriteoffsClient({
   function changeMonth(next: string) {
     setMonth(next);
     setDetail(null);
+    setOpenActId(null);
     firstPage();
   }
   async function refresh() {
@@ -653,11 +617,11 @@ export function WriteoffsClient({
     }
   }
   async function assign(
-    row: WriteoffRow,
+    row: JournalRow,
     to: WriteoffPoolAssignment["pool"] | null,
     key: string | null,
-  ) {
-    if (!row.native) return;
+  ): Promise<WriteoffPoolAssignment | null> {
+    if (!row.native) return null;
     const { mark, notice } = unwrapAction(
       await assignWriteoffPool(data.venueId, row.native.external_id, to, key),
     );
@@ -672,6 +636,7 @@ export function WriteoffsClient({
       [`${row.native.business_date.slice(0, 7)}-01`],
       notice,
     );
+    return mark;
   }
   /**
    * После смены плательщика: результат автопересчёта (если включён) не теряем,
@@ -737,11 +702,15 @@ export function WriteoffsClient({
     setExporting(true);
     try {
       const fresh = unwrapAction(await loadWriteoffs(data.venueId)),
-        byId = new Map(
-          writeoffRows(fresh.documents, poolView(fresh)).map((r) => [r.id, r]),
-        );
+        // Акты Sheerly — с экрана: журнал перечитан, а они обновляются своим запросом.
+        byId = new Map<string, JournalRow>([
+          ...allRows.filter((r) => !r.native).map((r) => [r.id, r] as const),
+          ...mergeActs(writeoffRows(fresh.documents, poolView(fresh)), acts, () => "", fresh.timezone)
+            .filter((r) => r.native)
+            .map((r) => [r.id, r] as const),
+        ]);
       const freshRows = applyWriteoffConditions(
-        [...byId.values()],
+        actsViewRows([...byId.values()], view, me),
         month,
         kind,
         pool,
@@ -754,8 +723,8 @@ export function WriteoffsClient({
           return (
             old &&
             r.pool === old.pool &&
-            r.native.source_hash === old.native.source_hash &&
-            r.native.missing_at === old.native.missing_at
+            r.native?.source_hash === old.native?.source_hash &&
+            r.native?.missing_at === old.native?.missing_at
           );
         });
       if (!unchanged) {
@@ -801,32 +770,22 @@ export function WriteoffsClient({
   const deductionWarning =
     deductionStatus && deductionStatus.state !== "not_posted"
       ? data.autopost
-        ? `Удержание за ${writeoffMonthName(month)} уже посчитано: после разнесения оно пересчитается само.`
-        : `Удержание за ${writeoffMonthName(month)} уже посчитано: после разнесения пересчитайте месяц в «Зарплате».`
+        ? `Удержание за ${writeoffMonthName(month)} уже посчитано: после сохранения оно пересчитается само.`
+        : `Удержание за ${writeoffMonthName(month)} уже посчитано: после сохранения пересчитайте месяц в «Зарплате».`
       : null;
   const sum = writeoffTotal(rows),
-    types = [...new Set(allRows.map((r) => r.kind))].sort();
+    types = [...new Set(allRows.flatMap((r) => (r.kind ? [r.kind] : [])))].sort();
 
-  const createActButton = canCreateActs ? (
-    <Button size="sm" onClick={openNewAct}>
-      <PackageMinus />
-      <span className="sm:hidden">Списать</span>
-      <span className="hidden sm:inline">Оформить списание</span>
-    </Button>
-  ) : null;
-  const journal = tab === "journal";
+  const createActButton = canCreateActs ? <AddActButton onClick={openNewAct} /> : null;
   const header = (
     <TablePageHeader
       title="Акты списаний"
       count={
-        !journal
-          ? undefined
-          : hasFilters || searching
+        hasFilters || searching || view !== "all"
             ? `${rows.length} из ${monthRows.length}`
             : monthRows.length
       }
       period={
-        journal ? (
           <PeriodStepper
             previous="Предыдущий месяц"
             next="Следующий месяц"
@@ -845,10 +804,8 @@ export function WriteoffsClient({
               onChange={changeMonth}
             />
           </PeriodStepper>
-        ) : undefined
       }
       actions={
-        journal ? (
           <TableControls
             primaryActions={createActButton}
             search={{
@@ -934,9 +891,6 @@ export function WriteoffsClient({
               </>
             }
           />
-        ) : (
-          createActButton
-        )
       }
     />
   );
@@ -973,15 +927,15 @@ export function WriteoffsClient({
       )}
       {(filtersOpen || pool) && (
         <TableFilterChip
-          label="Разнесение"
+          label="Кто платит"
           value={pool}
           onChange={(v) => {
             setPool(v as WriteoffPoolFilter | "");
             firstPage();
           }}
           options={[
-            { value: "", label: "Любое разнесение" },
-            { value: "unassigned", label: "Не разнесены" },
+            { value: "", label: "Любой плательщик" },
+            { value: "unassigned", label: "Нужно выбрать" },
             { value: "shared", label: "Вся команда" },
             { value: "department", label: "Подразделение" },
             { value: "personal", label: "Один сотрудник" },
@@ -990,6 +944,23 @@ export function WriteoffsClient({
         />
       )}
     </TableConditions>
+  );
+
+  function chooseView(next: ActsView) {
+    setView(next);
+    firstPage();
+  }
+  const quickFilters = (canCreateActs || canPostActs) && (
+    <QuickFilters<ActsView>
+      label="Какие акты показать"
+      value={view}
+      onChange={chooseView}
+      options={[
+        { value: "all", label: "Все" },
+        ...(canPostActs ? [{ value: "pending" as const, label: "Ждут проведения", count: pendingRows.length }] : []),
+        ...(canCreateActs ? [{ value: "mine" as const, label: "Мои", count: mineRows.length }] : []),
+      ]}
+    />
   );
 
   const refreshButton = (label: string) => (
@@ -1001,14 +972,14 @@ export function WriteoffsClient({
     </Button>
   );
 
-  const deductionLine = deductionLoaded && (
+  // Напоминаем об удержании, только когда посчитанное устарело: «не посчитано» — обычное дело
+  // посреди месяца, а итог виден в «Зарплате».
+  const deductionLine = deductionStatus?.state === "stale" && (
     <WriteoffDeductionLine
       month={month}
       status={deductionStatus}
-      failed={deductionLoaded.failed}
       timezone={data.timezone}
       canOpenPayroll={canOpenPayroll}
-      onRetry={reloadDeduction}
     />
   );
   const pendingDetail = pendingActs
@@ -1016,7 +987,8 @@ export function WriteoffsClient({
     : null;
   const notices = (
     <>
-      {canPostActs && pendingActs && pendingActs.count > 0 && (
+      {/* Самые старые уже на экране: про остальные месяцы напомним, когда проведут эти. */}
+      {pendingActs && pendingActs.count > 0 && !(view === "pending" && pendingRows.length > 0) && (
         <div
           role="status"
           className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
@@ -1029,23 +1001,23 @@ export function WriteoffsClient({
             size="sm"
             className="shrink-0"
             onClick={() => {
-              setTab("pending");
-              setRowSelection({});
+              if (pendingActs.oldestAt) changeMonth(zonedMonth(pendingActs.oldestAt, data.timezone));
+              chooseView("pending");
             }}
           >
             Показать
           </Button>
         </div>
       )}
-      {deductionStatus?.state === "stale" && deductionLine}
-      {unassigned > 0 && (
+      {view === "all" && deductionLine}
+      {view === "all" && unassigned > 0 && (
         <div
           role="status"
           className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
         >
           <p>
-            Не разнесено актов: {unassigned}. Пока они не разнесены, месяц не
-            посчитан.
+            Не выбрано, кто платит: {countRu(unassigned, "акт", "акта", "актов")}. Без
+            этого удержание за месяц не посчитать.
           </p>
           {pool !== "unassigned" && (
             <Button
@@ -1118,15 +1090,30 @@ export function WriteoffsClient({
         value={<AnimatedNumber value={rows.filter((r) => r.status === "Проведён").length} />}
       />
       <Metric
-        label="Не разнесено"
+        label="Без плательщика"
         value={<AnimatedNumber value={unassigned} />}
-        hint={unassigned > 0 ? "Месяц не посчитан" : undefined}
+        hint={unassigned > 0 ? "Удержание не посчитать" : undefined}
       />
     </MetricStrip>
   );
 
+  const actsLoading = monthActs.state.kind === "loading";
   const empty =
-    monthRows.length > 0 ? (
+    view !== "all" && !hasFilters && !searching ? (
+      actsLoading ? null : view === "pending" ? (
+        <EmptyState
+          icon={ClipboardList}
+          title="За этот месяц всё проведено"
+          description="Новые списания сотрудников появятся здесь"
+        />
+      ) : (
+        <EmptyState
+          icon={ClipboardList}
+          title="За этот месяц ваших актов нет"
+          description="Здесь списания, которые вы оформили в Sheerly"
+        />
+      )
+    ) : monthRows.length > 0 ? (
       <EmptyState
         icon={SearchX}
         title="Ничего не найдено"
@@ -1167,12 +1154,21 @@ export function WriteoffsClient({
   const body = (
     <div className="space-y-4">
       {notices}
+      {monthActs.state.kind === "error" && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>{monthActs.state.message}</p>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={() => void reloadActs()}>
+            Повторить
+          </Button>
+        </div>
+      )}
       {rows.length ? (
         <>
-          <div className="motion-rise">
-            {metrics}
-          </div>
-          {deductionStatus?.state !== "stale" && deductionLine}
+          {/* Итоги — про все списания месяца: при выборке они только путали бы. */}
+          {view === "all" && <div className="motion-rise">{metrics}</div>}
           <DataTable
             table={table}
             label="Журнал списаний"
@@ -1182,7 +1178,7 @@ export function WriteoffsClient({
             onSortingChange={changeSorting}
             sortable={sortable}
             numeric={["total", "quantity"]}
-            onRowClick={(row) => setDetail(row.original)}
+            onRowClick={(row) => openRow(row.original)}
             empty={null}
             controlColumns={["select"]}
             renderControlHeader={() => (
@@ -1255,73 +1251,9 @@ export function WriteoffsClient({
     >
       <Breadcrumbs items={[{ label: "Документы" }, { label: "Акты списаний" }]} />
       {header}
-      {canCreateActs || canPostActs ? (
-        <Tabs
-          value={tab}
-          onValueChange={(v) => {
-            setTab(v as WriteoffsTab);
-            setRowSelection({});
-          }}
-          className={tabStyle.tabs}
-        >
-          <TabsRow
-            tabs={
-              <TabsList aria-label="Акты списаний">
-                <TabsTrigger value="journal">Журнал</TabsTrigger>
-                {canPostActs && (
-                  <TabsTrigger value="pending">
-                    Ждут проведения{pendingActs?.count ? ` (${pendingActs.count})` : ""}
-                  </TabsTrigger>
-                )}
-                {canCreateActs && (
-                  <TabsTrigger value="mine">
-                    Мои акты{myActsCount ? ` (${myActsCount})` : ""}
-                  </TabsTrigger>
-                )}
-              </TabsList>
-            }
-          />
-          <TabsContent value="journal" className="!mt-0 space-y-4">
-            {conditions}
-            {body}
-          </TabsContent>
-          {canPostActs && (
-            <TabsContent value="pending" className="!mt-0">
-              <ActsQueue
-                acts={queue ?? []}
-                posted={postedActs}
-                state={queue === null && queueState.kind === "ready" ? { kind: "loading" } : queueState}
-                timezone={data.timezone}
-                onRetryLoad={() => void reloadQueue()}
-                onOpen={(card) => setOpenActId(card.id)}
-              />
-            </TabsContent>
-          )}
-          {canCreateActs && (
-            <TabsContent value="mine" className="!mt-0">
-              <MyActs
-                kind="writeoff"
-                acts={myActs ?? []}
-                state={myActs === null && myActsState.kind === "ready" ? { kind: "loading" } : myActsState}
-                onRetryLoad={() => void reloadMyActs()}
-                onEdit={(card) => {
-                  editFromQueue.current = false;
-                  actSheet.openEdit(card);
-                }}
-                onChanged={async () => {
-                  // Свой акт ответственного стоит и в очереди: её число тоже меняется.
-                  await Promise.all([reloadMyActs(), canPostActs ? reloadQueue() : null]);
-                }}
-              />
-            </TabsContent>
-          )}
-        </Tabs>
-      ) : (
-        <>
-          {conditions}
-          {body}
-        </>
-      )}
+      {quickFilters}
+      {conditions}
+      {body}
       {actSheet.sheet}
       {shownAct && (
         <ActCard
@@ -1330,12 +1262,11 @@ export function WriteoffsClient({
           card={openAct ?? shownAct}
           targets={data.targets}
           canAssign={canAssign}
+          canPost={canPostActs}
+          own={shownAct.author.id === me}
           timezone={data.timezone}
           onClose={() => setOpenActId(null)}
-          onEdit={(card) => {
-            editFromQueue.current = true;
-            actSheet.openEdit(card);
-          }}
+          onEdit={actSheet.openEdit}
           onChanged={afterActChange}
         />
       )}
@@ -1347,6 +1278,11 @@ export function WriteoffsClient({
           data={data}
           canAssign={canAssign}
           onAssign={assign}
+          onOpenAct={() => {
+            const id = shownDetail.act?.id;
+            setDetail(null);
+            if (id) setOpenActId(id);
+          }}
           onClose={() => setDetail(null)}
         />
       )}

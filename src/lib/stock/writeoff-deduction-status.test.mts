@@ -124,16 +124,16 @@ const plain = (r: { title: string; description: string | null }) => ({
 
 test("итог массового разнесения", () => {
   assert.deepEqual(plain(writeoffBulkSummary({ applied: 5, unchanged: 0, notCounted: 0, notFound: 0 })), {
-    title: "Разнесено: 5 актов",
+    title: "Плательщик сохранён: 5 актов",
     description: null,
   });
   assert.deepEqual(plain(writeoffBulkSummary({ applied: 1, unchanged: 2, notCounted: 1, notFound: 0 })), {
-    title: "Разнесено: 1 акт, пропущено: 3 акта",
+    title: "Плательщик сохранён: 1 акт, пропущено: 3 акта",
     description: "Уже с этим плательщиком: 2; черновики и акты, которых нет в Quick Resto: 1",
   });
   assert.equal(
     plain(writeoffBulkSummary({ applied: 0, unchanged: 0, notCounted: 0, notFound: 2 })).title,
-    "Разнесено: 0 актов, пропущено: 2 акта",
+    "Плательщик сохранён: 0 актов, пропущено: 2 акта",
   );
 });
 

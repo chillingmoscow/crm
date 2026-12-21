@@ -259,7 +259,7 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
             <div>
               <Label>Причины списания</Label>
               <p className="mt-1 text-xs text-muted-foreground">
-                Какие причины Quick Resto видны в форме акта и для каких нужно фото
+                Какие причины Quick Resto видны в форме акта и для каких нужно фото, если списывают с телефона
               </p>
             </div>
             {data.reasons.length === 0 ? (
@@ -284,9 +284,9 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
                           <Switch
                             checked={state.photoRequired}
                             onCheckedChange={(v) => setReason(r.externalId, { photoRequired: v })}
-                            aria-label={`Фото обязательно: ${r.title}`}
+                            aria-label={`Фото с телефона обязательно: ${r.title}`}
                           />
-                          Фото обязательно
+                          Фото с телефона
                         </label>
                       </div>
                     </div>

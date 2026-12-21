@@ -15,6 +15,10 @@ export type StockActCard = {
   /** id null — профиль автора удалён («Удалённый сотрудник»). */
   author: { id: string | null; name: string; avatarUrl: string | null };
   occurredAt: string;
+  /** Когда акт внесли в Sheerly: дату акта можно выбрать другую. */
+  createdAt: string;
+  /** Списание оформили с телефона: фото и комментарий обязательны и при правке. */
+  fromPhone: boolean;
   comment: string | null;
   lines: Array<{
     id: string;
@@ -22,22 +26,18 @@ export type StockActCard = {
     name: string;
     unitName: string | null;
     quantity: number;
-    reason: string | null;
-    /** Внешний id причины Quick Resto (для правки акта). */
-    reasonExternalId: number | null;
-    myFault: boolean;
-    /** Фото позиции по порядку: id файла и адрес (для правки акта). */
-    lineFiles: Array<{ fileId: string; url: string }>;
-    /** Первое фото позиции (все фото акта — в `photos`). */
-    photoUrl: string | null;
     catalogPhotoUrl: string | null;
     /** Фото из каталога крупно (просмотр по нажатию); null — как `catalogPhotoUrl`. */
     catalogPhotoFullUrl: string | null;
     /** Остаток до списания. Сейчас нигде не хранится — всегда null (экран читает остаток сам). */
     storeBefore: number | null;
   }>;
-  /** Все фото акта по порядку позиций. */
-  photos: string[];
+  /** Причина списания — одна на акт; у старого акта с разными причинами — через запятую. */
+  reason: string | null;
+  /** Внешний id причины Quick Resto для правки; null — причины нет или их несколько. */
+  reasonExternalId: number | null;
+  /** Фото акта по порядку: id файла и адрес. */
+  photos: Array<{ fileId: string; url: string }>;
   payerHint: { pool: PayerPool | null; key: string | null };
   payer: { pool: PayerPool; key: string | null } | null;
   qrNumbers: string[];
@@ -54,6 +54,8 @@ export type RawAct = {
   /** null — профиль автора удалён. */
   created_by: string | null;
   occurred_at: string;
+  created_at: string;
+  from_phone: boolean;
   comment: string | null;
   payer_pool: PayerPool | null;
   payer_key: string | null;
@@ -69,7 +71,6 @@ export type RawLine = {
   unit_name: string | null;
   quantity: number | string;
   reason_external_id: number | string | null;
-  my_fault: boolean;
 };
 export type RawPhoto = { act_id: string; line_id: string | null; file_id: string; position: number };
 export type RawDoc = { act_id: string; qr_number: string | null; deleted: boolean };
@@ -92,8 +93,6 @@ export type CardSources = {
   hint: null | {
     rules: { teamReasons: string[]; masterReasons: string[] };
     mastersDepartmentId: string | null;
-    /** Автор акта → его сотрудник в зарплате (`payroll_employees.id`). */
-    employeeByAuthor: Map<string, string>;
   };
 };
 
@@ -116,7 +115,6 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
   return src.acts.map((act) => {
     const lines = [...(linesByAct.get(act.id) ?? [])].sort((a, b) => a.position - b.position);
     const photos = [...(photosByAct.get(act.id) ?? [])].sort((a, b) => a.position - b.position);
-    const photoOf = (p: RawPhoto) => src.fileUrls.get(p.file_id) ?? null;
     const lineOrder = new Map(lines.map((l, i) => [l.id, i]));
     const orderedPhotos = [...photos].sort(
       (a, b) =>
@@ -124,23 +122,16 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
           (lineOrder.get(b.line_id ?? "") ?? Number.MAX_SAFE_INTEGER) || a.position - b.position,
     );
     const author = act.created_by === null ? undefined : src.authors.get(act.created_by);
-    const reasonTitle = (line: RawLine) =>
-      line.reason_external_id === null ? null : (src.reasons.get(Number(line.reason_external_id)) ?? null);
+    const reasonIds = [...new Set(lines.map((l) => (l.reason_external_id === null ? null : Number(l.reason_external_id))))];
+    const reasons = reasonIds.map((id) => (id === null ? null : (src.reasons.get(id) ?? null)));
 
     let hint: { pool: PayerPool | null; key: string | null } = EMPTY_HINT;
     if (src.hint && act.kind === "writeoff" && lines.length > 0) {
-      const perLine = lines.map((line) =>
-        payerHint({
-          myFault: line.my_fault,
-          authorEmployeeId: act.created_by === null ? null : (src.hint!.employeeByAuthor.get(act.created_by) ?? null),
-          reasonTitle: reasonTitle(line),
-          rules: src.hint!.rules,
-          mastersDepartmentId: src.hint!.mastersDepartmentId,
-        }),
-      );
-      const first = perLine[0];
-      // Позиции с разными плательщиками — подсказки нет: выбирает ответственный.
-      hint = perLine.every((h) => h.pool === first.pool && h.key === first.key) ? first : EMPTY_HINT;
+      const { rules, mastersDepartmentId } = src.hint;
+      const perReason = reasons.map((reasonTitle) => payerHint({ reasonTitle, rules, mastersDepartmentId }));
+      const first = perReason[0];
+      // Старый акт с причинами на разных плательщиков — подсказки нет: выбирает ответственный.
+      hint = perReason.every((h) => h.pool === first.pool && h.key === first.key) ? first : EMPTY_HINT;
     }
 
     return {
@@ -154,30 +145,25 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         avatarUrl: author?.avatarUrl ?? null,
       },
       occurredAt: act.occurred_at,
+      createdAt: act.created_at,
+      fromPhone: act.from_phone,
       comment: act.comment,
-      lines: lines.map((line) => {
-        const ownPhotos = photos.filter((p) => p.line_id === line.id).sort((a, b) => a.position - b.position);
-        const own = ownPhotos[0];
-        return {
-          id: line.id,
-          productId: line.product_id,
-          name: line.product_name,
-          unitName: line.unit_name,
-          quantity: Number(line.quantity),
-          reason: reasonTitle(line),
-          reasonExternalId: line.reason_external_id === null ? null : Number(line.reason_external_id),
-          myFault: line.my_fault,
-          lineFiles: ownPhotos.flatMap((p) => {
-            const url = photoOf(p);
-            return url ? [{ fileId: p.file_id, url }] : [];
-          }),
-          photoUrl: own ? photoOf(own) : null,
-          catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
-          catalogPhotoFullUrl: src.catalogPhotosFull?.get(line.product_id) ?? null,
-          storeBefore: null,
-        };
+      lines: lines.map((line) => ({
+        id: line.id,
+        productId: line.product_id,
+        name: line.product_name,
+        unitName: line.unit_name,
+        quantity: Number(line.quantity),
+        catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
+        catalogPhotoFullUrl: src.catalogPhotosFull?.get(line.product_id) ?? null,
+        storeBefore: null,
+      })),
+      reason: reasons.filter(Boolean).join(", ") || null,
+      reasonExternalId: reasonIds.length === 1 ? reasonIds[0] : null,
+      photos: orderedPhotos.flatMap((p) => {
+        const url = src.fileUrls.get(p.file_id);
+        return url ? [{ fileId: p.file_id, url }] : [];
       }),
-      photos: orderedPhotos.map(photoOf).filter((url): url is string => url !== null),
       payerHint: hint,
       payer: act.payer_pool ? { pool: act.payer_pool, key: act.payer_key } : null,
       qrNumbers: (docsByAct.get(act.id) ?? [])

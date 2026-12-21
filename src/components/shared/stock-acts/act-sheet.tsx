@@ -1,30 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Eraser, Plus } from "lucide-react";
+import { addDays } from "date-fns";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
-import { Field } from "@/components/ui/field";
+import { DatePicker } from "@/components/ui/date-picker";
+import { Field, RequiredMark } from "@/components/ui/field";
+import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
+import { TimePicker } from "@/components/ui/time-picker";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
-import { formatDayMonthTime } from "@/lib/format/date";
 import { randomUuid } from "@/lib/hall/uuid";
+import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import {
-  ACT_KIND_LABEL,
+  actWhen,
+  addProduct,
+  commentRequired,
   cookingLineIssue,
   cookingPreviewRequest,
   currentCookingPreview,
   emptyForm,
-  emptyLine,
   formHasInput,
+  MAX_BACKDATE_DAYS,
   MAX_COMMENT,
   MAX_LINES,
+  photoRequired,
   PREVIEW_TIMEOUT_MS,
   PREVIEW_TIMEOUT_TEXT,
   PREVIEW_UNAVAILABLE_TEXT,
@@ -35,8 +41,10 @@ import {
   toSaveLines,
   type ActForm,
   type ActFormLine,
-  type ActFormPhoto,
+  type ActFormProduct,
   type ActFormSetup,
+  type ActWhen,
+  whenIssue,
   type ActKind,
   type CookingLineIssue,
   type CookingPreviewState,
@@ -44,17 +52,25 @@ import {
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
   loadActFormOptions,
+  postStockActAction as postStockActActionRaw,
   previewCooking,
   saveStockAct as saveStockActRaw,
   uploadStockActPhoto as uploadStockActPhotoRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
+import { ActPhotos } from "./act-photos";
+import { toastPosted } from "./posted-toast";
+import { PhotoViewer, type ViewedPhoto } from "./product-photo";
+import { ProductPicker } from "./product-picker";
 import { compressActPhoto } from "./compress-photo";
 
 // Пишущие действия — через `deploySafe`: «старая страница» перезагружает экран, форма
 // возвращается из черновика с тем же ключом запроса (повтор не создаст второй акт).
 const saveStockAct = deploySafe(saveStockActRaw);
 const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
+const postStockAct = deploySafe(postStockActActionRaw);
+/** Ответ не дошёл: провёлся акт или нет, покажет список. */
+const postFailed = () => ({ ok: false as const, error: "Нет ответа от сервера" });
 
 /** Черновик открытой формы на время выкатки (`useDeployDraft`); у каждого вида свой. */
 const DEPLOY_FORM: Record<ActKind, string> = { writeoff: "stock.act", cooking: "stock.act.cooking" };
@@ -78,19 +94,28 @@ function formFromCard(card: StockActCard): ActForm {
     actId: card.id,
     revision: card.revision,
     comment: card.comment ?? "",
+    reasonExternalId: card.reasonExternalId,
+    photos: card.photos,
+    when: null,
+    occurredAt: card.occurredAt,
+    fromPhone: card.fromPhone,
     lines: card.lines.map((l) => ({
       key: l.id,
-      product: { id: l.productId, name: l.name, unitName: l.unitName, groupName: null, photoUrl: l.catalogPhotoUrl },
+      product: {
+        id: l.productId,
+        name: l.name,
+        unitName: l.unitName,
+        groupName: null,
+        photoUrl: l.catalogPhotoUrl,
+        photoFullUrl: l.catalogPhotoFullUrl,
+      },
       quantity: quantityText(l.quantity),
-      reasonExternalId: l.reasonExternalId,
-      myFault: l.myFault,
-      photos: l.lineFiles,
     })),
   };
 }
 
-const sameForm = (a: ActForm | null, b: ActForm | null) =>
-  JSON.stringify(a && { lines: a.lines, comment: a.comment }) === JSON.stringify(b && { lines: b.lines, comment: b.comment });
+const editable = (f: ActForm | null) => f && [f.lines, f.reasonExternalId, f.when, f.photos, f.comment];
+const sameForm = (a: ActForm | null, b: ActForm | null) => JSON.stringify(editable(a)) === JSON.stringify(editable(b));
 
 /**
  * Форма акта одного вида (`kind`): списания или приготовления. Это разные документы, у каждого
@@ -119,10 +144,15 @@ export function useStockActSheet({
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [restoredNote, setRestoredNote] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Идёт «Сохранить и провести» — крутится её кнопка. */
+  const [posting, setPosting] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState<Record<string, number>>({});
-  const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(0);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
+  /** Строка, которую только что добавили: в ней сразу вводят количество. */
+  const [freshKey, setFreshKey] = useState<string | null>(null);
   const [reasons, setReasons] = useState<
     { kind: "ready"; setup: ActFormSetup } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "idle" }
   >(initialSetup ? { kind: "ready", setup: initialSetup } : { kind: "idle" });
@@ -141,7 +171,7 @@ export function useStockActSheet({
     setReasons({ kind: "loading" });
     loadActFormOptions(venueId)
       .then(unwrapAction)
-      .then((r) => setReasons({ kind: "ready", setup: { reasons: r.reasons, storeConfigured: r.storeConfigured } }))
+      .then((r) => setReasons({ kind: "ready", setup: r }))
       .catch((e: unknown) =>
         setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
       );
@@ -236,7 +266,8 @@ export function useStockActSheet({
   const reset = () => {
     setError(null);
     setRestoredNote(false);
-    setPhotoErrors({});
+    setPhotoError(null);
+    setFreshKey(null);
     setPreview(null);
     setOpenedAt(new Date().toISOString());
   };
@@ -247,7 +278,7 @@ export function useStockActSheet({
     setBase(null);
     setForm((current) => {
       if (current && !current.actId) return current;
-      return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), randomUuid(), kind);
+      return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), kind);
     });
     setOpen(true);
   }, [kind]);
@@ -273,34 +304,37 @@ export function useStockActSheet({
     });
   };
 
+  const setWhen = (change: Partial<ActWhen>) =>
+    setForm((f) => (f && shownWhen ? { ...f, when: { ...shownWhen, ...f.when, ...change } } : f));
+  const pickProduct = (product: ActFormProduct) => {
+    const key = randomUuid();
+    setFreshKey(key);
+    setForm((f) => (f ? addProduct(f, product, key) : f));
+  };
   const updateLine = (key: string, next: ActFormLine) =>
     setForm((f) => (f ? { ...f, lines: f.lines.map((l) => (l.key === key ? next : l)) } : f));
 
-  async function addPhotos(key: string, files: File[]) {
-    setPhotoErrors((e) => ({ ...e, [key]: "" }));
-    for (const file of files) {
-      setUploading((u) => ({ ...u, [key]: (u[key] ?? 0) + 1 }));
+  async function addPhotos(files: File[]) {
+    if (!form) return;
+    // Форму могли очистить или открыть другую, пока фото грузилось: чужим оно не станет.
+    const { requestKey } = form;
+    setPhotoError(null);
+    setUploading((n) => n + files.length);
+    // Пачкой по три: по одному — долго, все сразу — тяжело для телефона.
+    await runWithConcurrency(files, 3, async (file) => {
       try {
-        const compressed = await compressActPhoto(file);
         const data = new FormData();
-        data.append("file", compressed);
-        const photo: ActFormPhoto = unwrapAction(await uploadStockActPhoto(data));
+        data.append("file", await compressActPhoto(file));
+        const photo = unwrapAction(await uploadStockActPhoto(data));
         setForm((f) =>
-          f
-            ? {
-                ...f,
-                lines: f.lines.map((l) =>
-                  l.key === key ? { ...l, photos: [...l.photos, { fileId: photo.fileId, url: photo.url }] } : l,
-                ),
-              }
-            : f,
+          f?.requestKey === requestKey ? { ...f, photos: [...f.photos, { fileId: photo.fileId, url: photo.url }] } : f,
         );
       } catch (e) {
-        setPhotoErrors((x) => ({ ...x, [key]: e instanceof Error ? e.message : "Не удалось загрузить фотографию" }));
+        setPhotoError(e instanceof Error ? e.message : "Не удалось загрузить фотографию");
       } finally {
-        setUploading((u) => ({ ...u, [key]: Math.max(0, (u[key] ?? 1) - 1) }));
+        setUploading((n) => Math.max(0, n - 1));
       }
-    }
+    });
   }
 
   const cooking = kind === "cooking";
@@ -308,13 +342,12 @@ export function useStockActSheet({
   // Вид не настроен (нет склада, у списания — ещё и причин): позиции не показываем вовсе —
   // заполненное всё равно не сохранится.
   const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup, kind) : null;
-  const uploadingTotal = Object.values(uploading).reduce((a, b) => a + b, 0);
   const shownPreview = form && cooking ? currentCookingPreview(form, preview) : null;
   const blocker = !form
     ? null
     : notConfigured
       ? notConfigured
-      : uploadingTotal > 0
+      : uploading > 0
         ? "Дождитесь загрузки фото"
         : reasons.kind !== "ready"
           ? reasons.kind === "error"
@@ -324,7 +357,7 @@ export function useStockActSheet({
             : cooking
               ? "Загружаем настройки приготовления"
               : "Загружаем причины списания"
-          : submitBlocker(form, reasonList, preview);
+          : (whenIssue(form.when, reasons.setup.timezone, Date.now()) ?? submitBlocker(form, reasons.setup, preview));
   // Состав не загрузился: отправить можно, Quick Resto посчитает его сам.
   const previewNote =
     shownPreview?.kind === "unavailable" && !blocker && !notConfigured ? PREVIEW_UNAVAILABLE_TEXT : null;
@@ -338,10 +371,16 @@ export function useStockActSheet({
       </button>
     ) : null;
 
-  async function submit() {
+  /**
+   * Сохранить; `andPost` — ещё и провести (у того, кто проводит акты). Акт уже сохранён, если
+   * провести не вышло: форма закрывается, а он ждёт проведения в списке. Плательщик — сам, по
+   * причине; другого выбирают в карточке.
+   */
+  async function submit(andPost = false) {
     if (!form || busyRef.current || blocker) return;
     busyRef.current = true;
     setBusy(true);
+    setPosting(andPost);
     setError(null);
     try {
       const saved = unwrapAction(
@@ -352,15 +391,23 @@ export function useStockActSheet({
           requestKey: form.requestKey,
           kind: form.kind,
           comment: form.comment.trim() || null,
+          reasonExternalId: form.reasonExternalId,
+          photoFileIds: form.photos.map((p) => p.fileId),
+          when: form.when,
           lines: toSaveLines(form),
         }),
       );
       if (!form.actId) keepDraft(KEPT_FORM[kind], null);
+      // Не дошёл до Quick Resto — проводить нечего, об этом скажет обычное сообщение.
+      const posted =
+        andPost && saved.status === "pending" ? await postStockAct(saved.id, saved.revision, null).catch(postFailed) : null;
       setOpen(false);
       setForm(null);
       setBase(null);
       setRestoredNote(false);
-      if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
+      if (posted?.ok) toastPosted(posted.data, new Map(form.lines.map((l) => [l.product?.name ?? "", l.product?.unitName ?? null])));
+      else if (posted) toast.error("Акт сохранён, но не проведён", { description: `${posted.error}. Откройте акт в списке и проведите ещё раз` });
+      else if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
         toast.success(
           saved.repeated
             ? "Этот акт уже был отправлен"
@@ -372,7 +419,9 @@ export function useStockActSheet({
         );
       else
         toast.warning("Акт сохранён, но не отправлен в Quick Resto", {
-          description: "Отправим ещё раз автоматически. Можно не оформлять заново",
+          description: andPost
+            ? "Отправим ещё раз автоматически. Провести можно будет после отправки"
+            : "Отправим ещё раз автоматически. Можно не оформлять заново",
         });
       await onSaved?.(saved);
     } catch (e) {
@@ -380,6 +429,7 @@ export function useStockActSheet({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      setPosting(false);
     }
   }
 
@@ -395,13 +445,25 @@ export function useStockActSheet({
     )
       return;
     reset();
-    setForm(emptyForm(randomUuid(), randomUuid(), form.kind));
+    setForm(emptyForm(randomUuid(), form.kind));
   }
 
   const shownLines = form?.lines ?? [];
+  const reasonsLoading = reasons.kind === "loading" || reasons.kind === "idle";
   const canAddLine = shownLines.length < MAX_LINES;
-  const title = editing ? (cooking ? "Изменение приготовления" : "Изменение списания") : ACT_KIND_LABEL[kind];
-  const description = formatDayMonthTime(openedAt) ?? undefined;
+  const title = editing
+    ? cooking
+      ? "Изменение приготовления"
+      : "Изменение списания"
+    : cooking
+      ? "Новое приготовление"
+      : "Новое списание";
+  const setup = reasons.kind === "ready" ? reasons.setup : null;
+  // Не выбирали — показываем «сейчас», а у правки — дату акта.
+  const shownWhen =
+    form?.when ?? (setup ? actWhen(form?.occurredAt ?? openedAt ?? new Date(), setup.timezone) : null);
+  const now = new Date();
+  const mustComment = !!form && !!setup && commentRequired(form, setup);
 
   const sheet = (
     <>
@@ -411,23 +473,6 @@ export function useStockActSheet({
           if (!next) close();
         }}
         title={title}
-        description={description}
-        headerActions={
-          !editing && !notConfigured && form && formHasInput(form) ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="touch-target size-8 text-muted-foreground"
-              aria-label="Очистить форму"
-              data-tip="Очистить форму"
-              disabled={busy}
-              onClick={() => void clearForm()}
-            >
-              <Eraser />
-            </Button>
-          ) : null
-        }
         footer={
           <div className="flex w-full flex-col gap-3">
             {error ? (
@@ -444,18 +489,58 @@ export function useStockActSheet({
               </p>
             ) : null}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>
-                {editing ? "Отмена" : "Закрыть"}
-              </Button>
-              <Button
-                type="button"
-                className="min-w-32"
-                status={busy ? "pending" : "idle"}
-                disabled={busy || !!blocker}
-                onClick={() => void submit()}
-              >
-                {editing ? "Сохранить" : "Отправить"}
-              </Button>
+              {!editing && !notConfigured && form && formHasInput(form) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="mr-auto text-muted-foreground"
+                  disabled={busy}
+                  onClick={() => void clearForm()}
+                >
+                  Очистить
+                </Button>
+              )}
+              {setup?.canPost && !notConfigured ? (
+                // Кто проводит, тому акт ждать некого. Закрыть форму — крестиком: трём кнопкам
+                // на телефоне тесно.
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    status={busy && !posting ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    onClick={() => void submit()}
+                  >
+                    Сохранить
+                  </Button>
+                  <Button
+                    type="button"
+                    className="min-w-32"
+                    status={busy && posting ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    aria-label="Сохранить и провести"
+                    onClick={() => void submit(true)}
+                  >
+                    <span className="sm:hidden">Провести</span>
+                    <span className="hidden sm:inline">Сохранить и провести</span>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                    {editing ? "Отмена" : "Закрыть"}
+                  </Button>
+                  <Button
+                    type="button"
+                    className="min-w-32"
+                    status={busy ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    onClick={() => void submit()}
+                  >
+                    {editing ? "Сохранить" : "Отправить"}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         }
@@ -482,61 +567,123 @@ export function useStockActSheet({
             )}
             {!notConfigured && (
               <>
-                <div className="divide-y divide-border">
-                  {shownLines.map((line, i) => (
-                    <ActLineEditor
-                      key={line.key}
-                      index={i}
-                      kind={kind}
-                      line={line}
-                      venueId={venueId}
-                      composition={
-                        cooking
-                          ? shownPreview?.kind === "ready"
-                            ? (shownPreview.lines[line.key] ?? null)
-                            : shownPreview && cookingLineIssue(shownPreview, line.key)
-                              ? { issue: cookingLineIssue(shownPreview, line.key), components: [] }
-                              : request?.keys.includes(line.key) && !shownPreview
-                                ? "pending"
-                                : null
-                          : null
-                      }
-                      onRecompute={recompute}
-                      reasons={reasonList}
-                      reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
-                      uploading={uploading[line.key] ?? 0}
-                      photoError={photoErrors[line.key] || null}
-                      disabled={busy}
-                      canRemove={shownLines.length > 1}
-                      onChange={(next) => updateLine(line.key, next)}
-                      onRemove={() =>
-                        setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
-                      }
-                      onAddPhotos={(files) => void addPhotos(line.key, files)}
-                    />
-                  ))}
+                <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3">
+                  <Field label="Дата">
+                    {(control) => (
+                      <DatePicker
+                        {...control}
+                        value={shownWhen?.date ?? ""}
+                        clearable={false}
+                        disabled={busy || !shownWhen}
+                        fromDate={addDays(now, -MAX_BACKDATE_DAYS)}
+                        toDate={now}
+                        startYear={now.getFullYear() - 1}
+                        endYear={now.getFullYear()}
+                        onChange={(date) => date && setWhen({ date })}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Время">
+                    {(control) => (
+                      <TimePicker
+                        {...control}
+                        value={shownWhen?.time ?? ""}
+                        clearable={false}
+                        disabled={busy || !shownWhen}
+                        onChange={(time) => time && setWhen({ time })}
+                      />
+                    )}
+                  </Field>
                 </div>
-                {canAddLine && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    disabled={busy}
-                    onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, emptyLine(randomUuid())] } : f))}
-                  >
-                    <Plus />
-                    Ещё позиция
-                  </Button>
+                {!cooking && (
+                  <Field label="Причина" required>
+                    {(control) => (
+                      <OptionSelect
+                        {...control}
+                        value={form.reasonExternalId === null ? "" : String(form.reasonExternalId)}
+                        onValueChange={(v) =>
+                          setForm((f) => (f ? { ...f, reasonExternalId: v ? Number(v) : null } : f))
+                        }
+                        placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
+                        disabled={busy || reasonsLoading || reasonList.length === 0}
+                        options={reasonList.map((r) => ({ value: String(r.externalId), label: r.title }))}
+                      />
+                    )}
+                  </Field>
                 )}
-                <Field label="Комментарий">
+                <div role="group" aria-label="Позиции" className="space-y-2">
+                  <p className="text-sm font-medium leading-none">
+                    {cooking ? "Что приготовили" : "Что списываем"}
+                    <RequiredMark />
+                  </p>
+                  {shownLines.length > 0 && (
+                    <ul className="divide-y divide-border" aria-label="Позиции акта">
+                      {shownLines.map((line) => (
+                        <ActLineEditor
+                          key={line.key}
+                          kind={kind}
+                          line={line}
+                          composition={
+                            cooking
+                              ? shownPreview?.kind === "ready"
+                                ? (shownPreview.lines[line.key] ?? null)
+                                : shownPreview && cookingLineIssue(shownPreview, line.key)
+                                  ? { issue: cookingLineIssue(shownPreview, line.key), components: [] }
+                                  : request?.keys.includes(line.key) && !shownPreview
+                                    ? "pending"
+                                    : null
+                              : null
+                          }
+                          onRecompute={recompute}
+                          disabled={busy}
+                          focusQuantity={line.key === freshKey}
+                          onChange={(next) => updateLine(line.key, next)}
+                          onRemove={() =>
+                            setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
+                          }
+                          onOpenPhoto={setViewer}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                  {canAddLine && (
+                    <ProductPicker
+                      venueId={venueId}
+                      mode={kind}
+                      placeholder={
+                        shownLines.length > 0
+                          ? "Добавить ещё позицию"
+                          : cooking
+                            ? "Найти полуфабрикат или блюдо"
+                            : "Найти позицию"
+                      }
+                      disabled={busy}
+                      onPick={pickProduct}
+                      onOpenPhoto={setViewer}
+                    />
+                  )}
+                </div>
+                <ActPhotos
+                  photos={form.photos}
+                  uploading={uploading}
+                  required={!!setup && photoRequired(form, setup)}
+                  error={photoError}
+                  disabled={busy}
+                  onAdd={(files) => void addPhotos(files)}
+                  onRemove={(fileId) =>
+                    setForm((f) => (f ? { ...f, photos: f.photos.filter((p) => p.fileId !== fileId) } : f))
+                  }
+                  onOpen={setViewer}
+                />
+                <Field label="Комментарий" required={mustComment}>
                   {(control) => (
                     <Textarea
                       {...control}
-                      rows={2}
+                      rows={3}
                       maxLength={MAX_COMMENT}
+                      placeholder={mustComment ? "Что случилось? Например: случайно уронил поднос" : "Необязательно"}
                       value={form.comment}
                       disabled={busy}
-                      placeholder="Необязательно"
                       onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
                     />
                   )}
@@ -546,6 +693,7 @@ export function useStockActSheet({
           </>
         )}
       </EditDrawer>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
       {confirmDialog}
       {discardDialog}
     </>

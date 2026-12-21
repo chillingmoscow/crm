@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import {
   ExternalLink,
   FileText,
-  Package,
   Tag,
   UserRound,
 } from "lucide-react";
@@ -19,16 +18,11 @@ import {
   DrawerTimeline,
   DrawerTimelineItem,
 } from "@/components/ui/drawer-blocks";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Money, formatRub } from "@/components/shared/money";
 import { formatDayMonth } from "@/lib/format/date";
 import { personalConsumptionPlan } from "@/lib/stock/writeoffs";
-import type { WriteoffRow } from "@/lib/stock/writeoff-view";
+import { lineAmounts, type JournalRow } from "@/lib/stock/writeoff-acts";
 import type { WriteoffPoolAssignment } from "@/lib/stock/writeoff-pools";
-import {
-  masterDepartmentIds,
-  suggestWriteoffPool,
-} from "@/lib/stock/writeoff-pool-suggestion";
 import { PoolSection, useWriteoffPoolForm } from "./pool-section";
 import {
   loadWriteoffHistory,
@@ -59,18 +53,21 @@ export function WriteoffDrawer({
   data,
   canAssign,
   onAssign,
+  onOpenAct,
   onClose,
 }: {
   /** Открыта ли панель. Её держат смонтированной, пока она уезжает (docs/motion.md). */
   open?: boolean;
-  row: WriteoffRow;
+  row: JournalRow;
   data: WriteoffData;
   canAssign: boolean;
   onAssign: (
-    row: WriteoffRow,
+    row: JournalRow,
     pool: WriteoffPoolAssignment["pool"] | null,
     key: string | null,
-  ) => Promise<void>;
+  ) => Promise<WriteoffPoolAssignment | null>;
+  /** Карточка акта, оформленного в Sheerly: фото и отмена проведения. */
+  onOpenAct: () => void;
   onClose: () => void;
 }) {
   const [history, setHistory] = useState<WriteoffHistory[] | null>(null),
@@ -87,21 +84,7 @@ export function WriteoffDrawer({
       active = false;
     };
   }, [row.id, row.native, data.venueId, attempt]);
-  // Подсказка только тому, кто разносит, и только для акта без пометки.
-  const suggestion =
-    canAssign && row.native && !row.assignment
-      ? suggestWriteoffPool(row.native.payload, data.targets, {
-          masterDepartmentIds: masterDepartmentIds(
-            data.ruleGroups,
-            row.native.business_date,
-          ),
-        })
-      : null;
-  const form = useWriteoffPoolForm(
-    row,
-    (pool, key) => onAssign(row, pool, key),
-    suggestion,
-  );
+  const form = useWriteoffPoolForm(row, (pool, key) => onAssign(row, pool, key));
   const d = row.native?.payload,
     plan = d ? personalConsumptionPlan(d, data.rules?.personalFinance) : null;
   const sourceUrl =
@@ -117,28 +100,35 @@ export function WriteoffDrawer({
         ? "Сумма появится, когда акт проведут в Quick Resto"
         : "Источник не передал сумму";
 
+  // Вернуть можно только свой выбор: автоматический и так стоит.
+  const canRevert = assignable && !!form.mark && !form.mark.auto && !form.changed;
   const footer =
-    assignable || sourceUrl ? (
+    canRevert || sourceUrl || row.act || (assignable && form.changed) ? (
       <>
-        {assignable && form.mark && (
+        {canRevert && (
           <Button
-            variant="outline"
-            className="mr-auto min-w-32"
+            variant="ghost"
+            className="mr-auto"
             disabled={form.busy !== null}
             onClick={() => void form.clear()}
           >
-            {form.busy === "clear" ? "Снимаем…" : "Снять разнесение"}
+            {form.busy === "clear" ? "Снимаем…" : d?.kind === "unknown" ? "Снять выбор" : "Вернуть автоматический выбор"}
+          </Button>
+        )}
+        {row.act && !form.changed && (
+          <Button variant="outline" onClick={onOpenAct}>
+            Фото и проведение
           </Button>
         )}
         {sourceUrl && (
           <Button variant="outline" asChild>
             <a href={sourceUrl} target="_blank" rel="noreferrer">
               <ExternalLink className="mr-2 size-4" />
-              Акт в Quick Resto
+              Открыть в Quick Resto
             </a>
           </Button>
         )}
-        {assignable && (
+        {assignable && form.changed && (
           <Button
             className="min-w-32"
             disabled={!form.canSave}
@@ -149,6 +139,8 @@ export function WriteoffDrawer({
         )}
       </>
     ) : undefined;
+  // Одна запись «получен» — не история: дата остаётся строкой внизу панели.
+  const changes = history?.length === 1 && history[0].action === "imported" ? [] : history;
 
   return (
     <EditDrawer
@@ -161,36 +153,30 @@ export function WriteoffDrawer({
         .filter(Boolean)
         .join(" · ")}
       titleAccessory={
-        <DrawerStatus label={row.status} tone={writeoffStatusTone(row.status)} />
+        <DrawerStatus label={row.status} tone={row.statusTone ?? writeoffStatusTone(row.status)} />
       }
       footer={footer}
       onOpenChange={(v) => !v && onClose()}
     >
-      <DrawerSummary label={d ? "Данные акта" : "Данные записи"}>
-        <DrawerSummaryTotal
-          label={d ? "Сумма акта" : "Сумма записи"}
-          hint={totalHint}
-        >
+      <DrawerSummary label="Данные акта">
+        <DrawerSummaryTotal label="Сумма акта" hint={totalHint}>
           <Money value={row.total} fraction />
         </DrawerSummaryTotal>
-        {row.correspondent && row.correspondent !== row.kind && (
-          <DrawerSummaryItem icon={<UserRound />} label="Кому относится">
-            {row.correspondent}
+        {row.act && (
+          <DrawerSummaryItem
+            icon={<DrawerAvatar name={row.act.author.name} src={row.act.author.avatarUrl} />}
+            avatar
+            label="Оформил"
+          >
+            {row.act.author.name}
           </DrawerSummaryItem>
         )}
-        {row.kind && (
-          <DrawerSummaryItem icon={<Tag />} label="Тип">
-            {row.kind}
-          </DrawerSummaryItem>
-        )}
+        <DrawerSummaryItem icon={d?.operatorName ? <UserRound /> : <Tag />} label="Кому относится">
+          {row.correspondent}
+        </DrawerSummaryItem>
         {row.reason && row.reason !== "—" && (
-          <DrawerSummaryItem icon={<FileText />} label="Основание / категория">
+          <DrawerSummaryItem icon={<FileText />} label="Причина">
             {row.reason}
-          </DrawerSummaryItem>
-        )}
-        {row.quantity && (
-          <DrawerSummaryItem icon={<Package />} label="Недостача">
-            {row.quantity}
           </DrawerSummaryItem>
         )}
       </DrawerSummary>
@@ -239,20 +225,20 @@ export function WriteoffDrawer({
       {d && (
         <DrawerSection title={`Позиции · ${d.lines.length}`}>
           <ul className="divide-y">
-            {d.lines.map((l) => (
-              <li key={l.id} className="flex justify-between gap-4 py-3 text-sm">
+            {lineAmounts(d.total, d.lines).map((l) => (
+              <li key={l.id} className="flex justify-between gap-4 py-3 text-sm first:pt-0 last:pb-0">
                 <div className="min-w-0">
                   <p className="break-words font-medium">{l.name}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {l.quantity === null
-                      ? "Количество не указано"
-                      : `${writeoffQuantity(l.quantity)} ${l.unit ?? ""}`.trim()}
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {[
+                      l.quantity === null
+                        ? "Количество не указано"
+                        : `${writeoffQuantity(l.quantity)} ${l.unit ?? ""}`.trim(),
+                      l.categories[0],
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
-                  {!!l.categories.length && (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {l.categories[0]}
-                    </p>
-                  )}
                 </div>
                 <Money value={l.amount} fraction className="shrink-0" />
               </li>
@@ -260,6 +246,7 @@ export function WriteoffDrawer({
           </ul>
         </DrawerSection>
       )}
+      {(error || (changes && changes.length > 0)) && (
       <DrawerSection title="История изменений">
         {error ? (
           <div
@@ -280,47 +267,33 @@ export function WriteoffDrawer({
               Повторить
             </Button>
           </div>
-        ) : history === null ? (
-          <div role="status" aria-label="Загружаем историю" className="space-y-4">
-            {[0, 1].map((i) => (
-              <div key={i} className="flex gap-3">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex-1 space-y-2 pt-0.5">
-                  <Skeleton className="h-4 w-1/2" />
-                  <Skeleton className="h-3 w-1/3" />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : history.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Изменений пока нет</p>
         ) : (
           <DrawerTimeline>
-            {history.map((h, index) => (
+            {(changes ?? []).map((h, index) => (
               <DrawerTimelineItem
                 key={h.id}
-                last={index === history.length - 1}
+                last={index === (changes ?? []).length - 1}
                 avatar={<DrawerAvatar name={h.actor_name ?? ""} />}
                 title={events[h.action] ?? "Изменение"}
                 meta={[h.actor_name, writeoffStamp(h.created_at, tz)]
                   .filter(Boolean)
                   .join(" · ")}
               >
-                <p className="tabular-nums">
-                  Сумма:{" "}
-                  {h.before_payload
-                    ? `${formatRub(h.before_payload.total, { fraction: true })} → `
-                    : ""}
-                  {formatRub(h.after_payload?.total ?? null, { fraction: true })}
-                </p>
+                {h.before_payload && h.after_payload && h.before_payload.total !== h.after_payload.total && (
+                  <p className="tabular-nums">
+                    Сумма: {formatRub(h.before_payload.total, { fraction: true })} →{" "}
+                    {formatRub(h.after_payload.total, { fraction: true })}
+                  </p>
+                )}
               </DrawerTimelineItem>
             ))}
           </DrawerTimeline>
         )}
       </DrawerSection>
+      )}
       {row.native && (
         <p className="text-xs text-muted-foreground">
-          Снимок Quick Resto · {writeoffStamp(row.native.captured_at, tz)}
+          Данные Quick Resto на {writeoffStamp(row.native.captured_at, tz)}
         </p>
       )}
     </EditDrawer>

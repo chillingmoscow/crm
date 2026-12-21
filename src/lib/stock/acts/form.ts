@@ -3,10 +3,11 @@
 // статус в «Моих актах», размер сжатого фото и разбор черновика после обновления приложения.
 
 import { round5 } from "./cooking.ts";
+import { validDate, zonedParts } from "../../sales/time.ts";
 
 export const MAX_QUANTITY = 10_000;
 export const MAX_LINES = 50;
-export const MAX_PHOTOS_PER_LINE = 10;
+export const MAX_PHOTOS = 20;
 export const MAX_COMMENT = 1000;
 /** Длинная сторона фото после сжатия на устройстве. */
 export const PHOTO_MAX_SIDE = 1600;
@@ -17,6 +18,8 @@ export type ActFormProduct = {
   unitName: string | null;
   groupName: string | null;
   photoUrl: string | null;
+  /** Фото из каталога крупно — просмотр по нажатию. */
+  photoFullUrl: string | null;
 };
 export type ActFormPhoto = { fileId: string; url: string };
 export type ActFormLine = {
@@ -25,23 +28,18 @@ export type ActFormLine = {
   product: ActFormProduct | null;
   /** Как набрал человек: «0,35». */
   quantity: string;
-  reasonExternalId: number | null;
-  myFault: boolean;
-  photos: ActFormPhoto[];
 };
 /** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
 export type ActKind = "writeoff" | "cooking";
-export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
 /** Раздел «Документы» каждого вида: названия и подписи. */
 export const ACT_SECTION: Record<
   ActKind,
-  { title: string; href: string; create: string; createShort: string; noAccess: string; queueEmpty: string; mineEmpty: string }
+  { title: string; href: string; noAccess: string; queueEmpty: string; mineEmpty: string }
 > = {
   writeoff: {
     title: "Акты списаний",
     href: "/documents/writeoffs",
-    create: "Оформить списание",
-    createShort: "Списать",
     noAccess: "Нет доступа к актам списаний",
     queueEmpty: "Новые списания сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши списания за последние 30 дней",
@@ -49,8 +47,6 @@ export const ACT_SECTION: Record<
   cooking: {
     title: "Акты приготовлений",
     href: "/documents/cooking",
-    create: "Оформить приготовление",
-    createShort: "Приготовить",
     noAccess: "Нет доступа к актам приготовлений",
     queueEmpty: "Новые приготовления сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши приготовления за последние 30 дней",
@@ -71,12 +67,43 @@ export type ActForm = {
   actId: string | null;
   revision: number | null;
   lines: ActFormLine[];
+  /** Причина — одна на весь акт; у приготовления её нет. */
+  reasonExternalId: number | null;
+  /** Фото акта целиком: разбитое снимают вместе. */
+  photos: ActFormPhoto[];
+  /** Выбранные дата и время по поясу заведения; null — сейчас, а у правки — прежние. */
+  when: ActWhen | null;
+  /** Правка: дата акта, с которой открыли (ISO). */
+  occurredAt: string | null;
+  /** Правка: акт оформляли с телефона — фото и комментарий обязательны и теперь. */
+  fromPhone: boolean;
   comment: string;
 };
+/** «2026-12-21» и «14:53» по поясу заведения. */
+export type ActWhen = { date: string; time: string };
 export type ActFormReason = { externalId: number; title: string; photoRequired: boolean };
 
-/** Настройки заведения для формы: причины и задан ли склад для актов. */
-export type ActFormSetup = { reasons: ActFormReason[]; storeConfigured: boolean };
+/**
+ * Настройки заведения для формы: причины, задан ли склад для актов и телефон ли это — с него
+ * фото и комментарий обязательны (решает сервер: `isPhoneUserAgent`).
+ */
+export type ActFormSetup = {
+  reasons: ActFormReason[];
+  storeConfigured: boolean;
+  fromPhone: boolean;
+  /** Человек проводит акты: в форме есть «Сохранить и провести». */
+  canPost: boolean;
+  /** Пояс заведения: в нём показываем и вводим дату акта. */
+  timezone: string;
+};
+
+/**
+ * Телефон ли это по строке браузера. Планшеты и компьютеры — нет: iPad представляется
+ * компьютером, у планшетов на Android нет слова «Mobile».
+ */
+export function isPhoneUserAgent(ua: string | null | undefined): boolean {
+  return !!ua && (/iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua)));
+}
 
 export const NOT_CONFIGURED_TEXT = "Списание пока не настроено — обратитесь к управляющему";
 export const COOKING_NOT_CONFIGURED_TEXT = "Приготовление пока не настроено — обратитесь к управляющему";
@@ -92,11 +119,40 @@ export function setupBlocker(setup: ActFormSetup, kind: ActKind = "writeoff"): s
 }
 
 export function emptyLine(key: string): ActFormLine {
-  return { key, product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] };
+  return { key, product: null, quantity: "" };
 }
 
-export function emptyForm(requestKey: string, lineKey: string, kind: ActKind = "writeoff"): ActForm {
-  return { requestKey, kind, actId: null, revision: null, lines: [emptyLine(lineKey)], comment: "" };
+/** Новая форма: позиций нет, открыт поиск. */
+export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActForm {
+  return {
+    requestKey,
+    kind,
+    actId: null,
+    revision: null,
+    lines: [],
+    reasonExternalId: null,
+    photos: [],
+    when: null,
+    occurredAt: null,
+    fromPhone: false,
+    comment: "",
+  };
+}
+
+const PIECE_UNITS = new Set(["шт", "штука", "штук"]);
+
+/**
+ * Позиция из поиска становится строкой формы. Штучной сразу ставим 1 — чаще всего так и есть,
+ * а поле под курсором.
+ */
+export function addProduct(form: ActForm, product: ActFormProduct, key: string): ActForm {
+  const unit = (product.unitName ?? "").trim().toLowerCase().replace(/\.$/, "");
+  const line: ActFormLine = {
+    ...emptyLine(key),
+    product,
+    quantity: PIECE_UNITS.has(unit) ? "1" : "",
+  };
+  return { ...form, lines: [...form.lines, line] };
 }
 
 /**
@@ -116,40 +172,66 @@ export function quantityText(value: number): string {
   return String(Math.round(value * 1000) / 1000).replace(".", ",");
 }
 
-/** Подсказка для весовых и объёмных единиц: «0,35 = 350 г». */
-export function quantityHint(unitName: string | null): string | null {
+/**
+ * Подсказка для весовых и объёмных единиц под полем: пока пусто — пример «0,35 = 350 г»,
+ * дальше — сам ввод в граммах («= 40 г»), чтобы не ошибиться нулём.
+ */
+export function quantityHint(unitName: string | null, raw = ""): string | null {
   const unit = (unitName ?? "").trim().toLowerCase().replace(/\.$/, "");
-  if (unit === "кг" || unit === "килограмм") return "0,35 = 350 г";
-  if (unit === "л" || unit === "литр") return "0,35 = 350 мл";
-  return null;
+  const small = unit === "кг" || unit === "килограмм" ? "г" : unit === "л" || unit === "литр" ? "мл" : null;
+  if (!small) return null;
+  if (!raw.trim()) return `0,35 = 350 ${small}`;
+  const value = parseActQuantity(raw);
+  return value !== null && value < 1 ? `= ${Math.round(value * 1000)} ${small}` : null;
 }
 
-export type LineIssue = "product" | "quantity" | "reason" | "photo";
+type SetupRules = Pick<ActFormSetup, "reasons" | "fromPhone">;
 
 /**
- * Чего не хватает строке, чтобы отправить; первое по порядку полей. У приготовления причины
- * нет, фото — по желанию.
+ * Списание с телефона: ответственный не видел, что случилось, поэтому нужны комментарий и фото.
+ * С компьютера и со станции — по желанию. При правке важно, откуда акт оформили, а не откуда
+ * правят. То же правило в базе (`stock_act_save`).
  */
-export function lineIssue(
-  line: ActFormLine,
-  reasons: readonly ActFormReason[],
-  kind: ActKind = "writeoff",
-): LineIssue | null {
-  if (!line.product) return "product";
-  if (parseActQuantity(line.quantity) === null) return "quantity";
-  if (kind === "cooking") return null;
-  const reason = reasons.find((r) => r.externalId === line.reasonExternalId);
-  if (!reason) return "reason";
-  if (reason.photoRequired && line.photos.length === 0) return "photo";
-  return null;
+export function commentRequired(form: ActForm, setup: SetupRules): boolean {
+  return form.kind === "writeoff" && (form.actId ? form.fromPhone : setup.fromPhone);
+}
+/** Фото — ещё и только для причин, которые его требуют (настройки заведения). */
+export function photoRequired(form: ActForm, setup: SetupRules): boolean {
+  return (
+    commentRequired(form, setup) &&
+    !!setup.reasons.find((r) => r.externalId === form.reasonExternalId)?.photoRequired
+  );
 }
 
-const ISSUE_TEXT: Record<LineIssue, string> = {
-  product: "Выберите позицию",
-  quantity: "Укажите количество",
-  reason: "Выберите причину",
-  photo: "Приложите фото",
-};
+/** Дата и время акта для полей формы. */
+export function actWhen(at: string | number | Date, timezone: string): ActWhen {
+  const p = zonedParts(new Date(at), timezone);
+  return { date: p.date, time: `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}` };
+}
+const WHEN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Момент по дате и времени заведения, мс; null — дата или время не заполнены. */
+export function whenToMs(when: ActWhen, timezone: string): number | null {
+  if (!validDate(when.date) || !WHEN_TIME.test(when.time)) return null;
+  const wall = Date.parse(`${when.date}T${when.time}:00Z`);
+  let instant = wall;
+  for (let i = 0; i < 3; i++) {
+    const shown = actWhen(instant, timezone);
+    instant += wall - Date.parse(`${shown.date}T${shown.time}:00Z`);
+  }
+  return instant;
+}
+/** Насколько давней датой можно оформить акт (в базе — год). */
+export const MAX_BACKDATE_DAYS = 365;
+const FUTURE_SLACK_MS = 5 * 60_000;
+/** Что не так с выбранной датой; null — всё в порядке или дату не меняли. */
+export function whenIssue(when: ActWhen | null, timezone: string, now: number): string | null {
+  if (!when) return null;
+  const at = whenToMs(when, timezone);
+  if (at === null) return "Укажите дату и время";
+  if (at > now + FUTURE_SLACK_MS) return "Дата акта ещё не наступила";
+  if (at < now - MAX_BACKDATE_DAYS * 24 * 60 * 60_000) return "Дата акта — не раньше чем год назад";
+  return null;
+}
 
 export const NO_TECH_CARD_TEXT = "У позиции нет техкарты в Quick Resto";
 export const PREVIEW_PENDING_TEXT = "Считаем состав…";
@@ -172,7 +254,7 @@ export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
 };
 
 /**
- * Почему нельзя отправить: текст под кнопкой («Позиция 2: приложите фото») или null.
+ * Почему нельзя отправить: текст у кнопки («Лимонад: укажите количество») или null.
  * Пустая строка без позиции в конце списка не мешает, если есть хотя бы одна заполненная.
  * Приготовление ждёт состава по текущему вводу (`preview`): строку с отказом (нет техкарты,
  * не связана с Quick Resto, нельзя приготовить) отправить нельзя, отказ расчёта целиком
@@ -180,21 +262,27 @@ export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
  */
 export function submitBlocker(
   form: ActForm,
-  reasons: readonly ActFormReason[],
+  setup: SetupRules,
   preview: CookingPreviewState | null = null,
 ): string | null {
+  // По порядку полей формы (дату проверяет `whenIssue`): причина, позиции, фото, комментарий.
+  if (form.kind === "writeoff" && !setup.reasons.some((r) => r.externalId === form.reasonExternalId))
+    return "Выберите причину";
   const lines = meaningfulLines(form.lines);
   if (lines.length === 0) return "Добавьте позицию";
   if (form.comment.length > MAX_COMMENT) return "Комментарий — не длиннее 1000 символов";
   const numbered = (line: ActFormLine, text: string) =>
     lines.length === 1
       ? text
-      : `Позиция ${form.lines.indexOf(line) + 1}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+      : `${line.product?.name ?? "Позиция"}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   for (const line of lines) {
-    const issue = lineIssue(line, reasons, form.kind);
-    if (issue) return numbered(line, ISSUE_TEXT[issue]);
+    if (!line.product) return "Выберите позицию";
+    if (parseActQuantity(line.quantity) === null) return numbered(line, "Укажите количество");
   }
-  if (form.kind !== "cooking") return null;
+  if (form.kind !== "cooking") {
+    if (photoRequired(form, setup) && form.photos.length === 0) return "Приложите фото";
+    return commentRequired(form, setup) && !form.comment.trim() ? "Напишите в комментарии, что случилось" : null;
+  }
   const current = currentCookingPreview(form, preview);
   if (!current) return PREVIEW_PENDING_TEXT;
   if (current.kind === "refused") return current.reason;
@@ -286,24 +374,20 @@ export function componentShort(c: CookingComponentView): boolean {
 
 /** Строки, которые уйдут в акт: брошенная пустая строка (без позиции и ввода) не считается. */
 export function meaningfulLines(lines: readonly ActFormLine[]): ActFormLine[] {
-  return lines.filter((l) => l.product || l.quantity.trim() || l.reasonExternalId !== null || l.photos.length > 0);
+  return lines.filter((l) => l.product || l.quantity.trim());
 }
 
 /** Строки для сохранения (форма уже проверена `submitBlocker`). */
 export function toSaveLines(form: ActForm) {
-  const cooking = form.kind === "cooking";
   return meaningfulLines(form.lines).map((l) => ({
     productId: l.product!.id,
     quantity: parseActQuantity(l.quantity)!,
-    reasonExternalId: cooking ? null : l.reasonExternalId,
-    myFault: cooking ? false : l.myFault,
-    photoFileIds: l.photos.map((p) => p.fileId),
   }));
 }
 
 /** Есть ли в форме что терять (для «Очистить» и подтверждения). */
 export function formHasInput(form: ActForm): boolean {
-  return meaningfulLines(form.lines).length > 0 || form.comment.trim() !== "";
+  return meaningfulLines(form.lines).length > 0 || form.reasonExternalId !== null || form.when !== null || form.photos.length > 0 || form.comment.trim() !== "";
 }
 
 // ---------------------------------------------------------------------------
@@ -355,31 +439,31 @@ function readProduct(v: unknown): ActFormProduct | null {
   if (!v || typeof v !== "object") return null;
   const p = v as Record<string, unknown>;
   if (typeof p.id !== "string" || !UUID.test(p.id) || typeof p.name !== "string") return null;
-  return { id: p.id, name: p.name.slice(0, 500), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000) };
+  return { id: p.id, name: p.name.slice(0, 500), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000), photoFullUrl: str(p.photoFullUrl, 2000) };
 }
 
-function readLine(v: unknown, key: string, kind: ActKind): ActFormLine | null {
+function readLine(v: unknown, key: string): ActFormLine | null {
   if (!v || typeof v !== "object") return null;
   const l = v as Record<string, unknown>;
-  const reason = kind === "writeoff" && typeof l.reasonExternalId === "number" && Number.isSafeInteger(l.reasonExternalId) && l.reasonExternalId > 0
-    ? l.reasonExternalId
-    : null;
-  const photos = Array.isArray(l.photos)
-    ? l.photos
-        .filter((p): p is ActFormPhoto => !!p && typeof p === "object" && typeof (p as ActFormPhoto).fileId === "string"
-          && UUID.test((p as ActFormPhoto).fileId) && typeof (p as ActFormPhoto).url === "string")
-        .slice(0, MAX_PHOTOS_PER_LINE)
-        .map((p) => ({ fileId: p.fileId, url: p.url }))
-    : [];
   return {
     key: typeof l.key === "string" && l.key ? l.key.slice(0, 100) : key,
     product: readProduct(l.product),
     quantity: str(l.quantity, 20) ?? "",
-    reasonExternalId: reason,
-    myFault: kind === "writeoff" && l.myFault === true,
-    photos,
   };
 }
+
+const readPhotos = (v: unknown): ActFormPhoto[] =>
+  Array.isArray(v)
+    ? v
+        .filter((p): p is ActFormPhoto => !!p && typeof p === "object" && typeof (p as ActFormPhoto).fileId === "string"
+          && UUID.test((p as ActFormPhoto).fileId) && typeof (p as ActFormPhoto).url === "string")
+        .map((p) => ({ fileId: p.fileId, url: p.url }))
+    : [];
+function readWhen(v: unknown): ActWhen | null {
+  const w = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  return w && typeof w.date === "string" && typeof w.time === "string" ? { date: w.date.slice(0, 10), time: w.time.slice(0, 5) } : null;
+}
+const readReason = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /**
  * Форма из черновика (sessionStorage после обновления или закрытия окна). Чужое или
@@ -396,16 +480,28 @@ export function readFormDraft(raw: unknown): ActForm | null {
   if (actId && revision === null) return null;
   if (d.kind !== undefined && d.kind !== "writeoff" && d.kind !== "cooking") return null;
   const kind: ActKind = d.kind === "cooking" ? "cooking" : "writeoff";
-  const lines = Array.isArray(d.lines)
-    ? d.lines.slice(0, MAX_LINES).map((l, i) => readLine(l, `l${i}`, kind)).filter((l): l is ActFormLine => l !== null)
-    : [];
-  if (lines.length === 0) return null;
+  if (!Array.isArray(d.lines)) return null;
+  // Строка без позиции — из прежней формы: в новой строка появляется вместе с позицией.
+  const lines = d.lines
+    .slice(0, MAX_LINES)
+    .map((l, i) => readLine(l, `l${i}`))
+    .filter((l): l is ActFormLine => l !== null && l.product !== null);
+  // Черновик прежней формы: причина и фото лежали в строках. Причину берём, если она одна.
+  const old = (d.reasonExternalId === undefined ? d.lines : []).filter((l): l is Record<string, unknown> => !!l && typeof l === "object");
+  const oldReasons = new Set(old.map((l) => readReason(l.reasonExternalId)));
+  const reason = readReason(d.reasonExternalId) ?? (oldReasons.size === 1 ? [...oldReasons][0] : null);
+  const photos = [...readPhotos(d.photos), ...old.flatMap((l) => readPhotos(l.photos))];
   return {
     requestKey: d.requestKey,
     kind,
     actId,
     revision: actId ? revision : null,
     lines,
+    reasonExternalId: kind === "writeoff" ? reason : null,
+    photos: photos.slice(0, MAX_PHOTOS),
+    when: readWhen(d.when),
+    occurredAt: actId && typeof d.occurredAt === "string" && Number.isFinite(Date.parse(d.occurredAt)) ? d.occurredAt : null,
+    fromPhone: d.fromPhone === true,
     comment: str(d.comment, MAX_COMMENT) ?? "",
   };
 }

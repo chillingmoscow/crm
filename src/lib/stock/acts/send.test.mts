@@ -169,6 +169,48 @@ test("правка без изменений в группе — чернови�
   assert.equal(store.act.qrSyncedRevision, 2);
 });
 
+test("правка даты: черновик пересоздаётся с новой датой, журнал прежнего месяца обновляется", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  const refreshed = [];
+  const d = { ...deps(store, port), followUp: { afterPosted: async () => null, refreshJournal: async (_, dates) => void refreshed.push(dates) } };
+  await sendStockAct(d, store.act.id);
+  const before = store.act.occurredAt;
+  assert.deepEqual(refreshed, [], "обычная отправка журнал не трогает");
+
+  store.act.revision = 2;
+  store.act.occurredAt = Date.UTC(2026, 10, 28, 15, 0, 0);
+  assert.deepEqual(await syncStockActEdits(d, store.act.id), { status: "pending" });
+  assert.equal(port.docs.get(11069).deleted, true);
+  const [live] = store.act.docs.filter((x) => !x.deleted);
+  assert.equal(port.docs.get(live.qrExternalId).invoiceDate, store.act.occurredAt);
+  assert.deepEqual(refreshed, [[before]]);
+
+  // Дата та же — правка количества журнал прежних дат не трогает.
+  store.act.revision = 3;
+  store.act.lines = [line({ id: "l1", product: 2798, quantity: 2 })];
+  await syncStockActEdits(d, store.act.id);
+  assert.equal(refreshed.length, 1);
+});
+
+test("поиск по метке идёт по дате акта, а после неясного создания и правки — по всем датам", async () => {
+  const day = 24 * 60 * 60_000;
+  const store = fakeStore(makeAct({ occurredAt: Date.UTC(2026, 9, 3, 12, 0, 0) }));
+  const port = fakePort({ timeoutAfterCreate: true });
+  await sendStockAct(deps(store, port), store.act.id);
+  assert.equal(store.act.status, "send_unknown");
+  const [since, till] = port.searches[0];
+  assert.ok(since < store.act.occurredAt && till > store.act.occurredAt && till - since < day);
+
+  // Дату сменили раньше, чем узнали исход: черновик с прежней датой должен найтись.
+  store.act.revision = 2;
+  store.act.occurredAt = Date.UTC(2026, 11, 18, 12, 0, 0);
+  assert.deepEqual(await syncStockActEdits(deps(store, port), store.act.id), { status: "pending" });
+  const wide = port.searches[1];
+  assert.ok(wide[0] < Date.UTC(2026, 9, 3) && wide[1] >= NOW);
+  assert.equal([...port.docs.values()].filter((x) => !x.deleted).length, 1, "второго акта нет");
+});
+
 test("разные акты пишутся в Quick Resto по очереди: номер и создание не перемешиваются", async () => {
   const a = fakeStore(makeAct());
   const b = fakeStore(makeAct({ id: "22222222-2222-4222-8222-222222222222" }));

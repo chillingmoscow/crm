@@ -4,26 +4,10 @@ import { payerHint } from "./payer-hint.ts";
 
 const rules = { teamReasons: ["Бой посуды"], masterReasons: ["Кальянные мастера"] };
 const base = {
-  myFault: false,
-  authorEmployeeId: "emp-1",
   reasonTitle: null as string | null,
   rules,
   mastersDepartmentId: "dep-1" as string | null,
 };
-
-test("по моей вине — личный пул автора", () => {
-  assert.deepEqual(payerHint({ ...base, myFault: true }), {
-    pool: "personal",
-    key: "emp-1",
-  });
-});
-
-test("по моей вине без сотрудника — неопределённо", () => {
-  assert.deepEqual(payerHint({ ...base, myFault: true, authorEmployeeId: null }), {
-    pool: null,
-    key: null,
-  });
-});
 
 test("причина команды — общий пул, регистр не важен", () => {
   assert.deepEqual(payerHint({ ...base, reasonTitle: " бой ПОСУДЫ " }), {

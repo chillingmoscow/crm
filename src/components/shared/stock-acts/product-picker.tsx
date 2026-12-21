@@ -1,34 +1,15 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Loader2, Package, Search } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { unwrapAction } from "@/lib/actions/result";
 import type { ActFormProduct } from "@/lib/stock/acts/form";
-import { cn } from "@/lib/utils";
 import { loadActProducts } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
+import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 const SEARCH_DELAY_MS = 250;
-
-/** Фото позиции крупно: каталог Quick Resto или загруженное вручную; без фото — значок. */
-export function ProductPhoto({ url, name, className }: { url: string | null; name: string; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
-        className,
-      )}
-    >
-      {url ? (
-        // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media с кэшем браузера
-        <img src={url} alt={name} loading="lazy" className="size-full object-cover" />
-      ) : (
-        <Package className="size-5" aria-hidden />
-      )}
-    </span>
-  );
-}
 
 /**
  * Поиск позиции по каталогу заведения: название без учёта регистра и «ё», в выдаче — фото
@@ -38,14 +19,19 @@ export function ProductPhoto({ url, name, className }: { url: string | null; nam
 export function ProductPicker({
   venueId,
   mode = "writeoff",
+  placeholder = "Найти позицию",
   onPick,
+  onOpenPhoto,
   disabled,
   autoFocus,
 }: {
   venueId: string;
   /** Приготовление ищет только полуфабрикаты и порционные блюда. */
   mode?: "writeoff" | "cooking";
+  placeholder?: string;
   onPick: (product: ActFormProduct) => void;
+  /** Нажали на фото в выдаче: показать крупно, не выбирая позицию. */
+  onOpenPhoto: (photo: ViewedPhoto) => void;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
@@ -80,6 +66,7 @@ export function ProductPicker({
                 unitName: p.unitName,
                 groupName: p.groupName,
                 photoUrl: p.photoUrl,
+                photoFullUrl: p.photoFullUrl,
               })),
             });
         })
@@ -100,8 +87,8 @@ export function ProductPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Найти позицию"
-          aria-label="Найти позицию"
+          placeholder={placeholder}
+          aria-label={placeholder}
           aria-controls={`${id}-results`}
           autoComplete="off"
           enterKeyHint="search"
@@ -125,14 +112,21 @@ export function ProductPicker({
         {state.kind === "ready" && state.items.length > 0 && (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border">
             {state.items.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} className="flex min-w-0 items-center transition-colors hover:bg-accent">
+                <span className="shrink-0 py-2 pl-2">
+                  <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} onOpen={onOpenPhoto} />
+                </span>
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => onPick(p)}
-                  className="flex w-full min-w-0 items-center gap-3 p-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  onClick={() => {
+                    onPick(p);
+                    // Поиск остаётся на месте — для следующей позиции.
+                    setQuery("");
+                    setState({ kind: "idle" });
+                  }}
+                  className="flex min-h-[72px] min-w-0 flex-1 items-center p-2 pl-3 text-left focus-visible:bg-accent focus-visible:outline-none"
                 >
-                  <ProductPhoto url={p.photoUrl} name={p.name} />
                   <span className="min-w-0 flex-1">
                     <span className="block break-words text-sm font-medium">{p.name}</span>
                     <span className="block text-[13px] text-muted-foreground">

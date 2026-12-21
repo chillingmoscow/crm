@@ -58,7 +58,7 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   inventory_acts: "акты инвентаризации",
   stock_writeoffs: "акты списаний",
   stock_cooking: "акты приготовлений",
-  writeoff_payers: "разнесение списаний",
+  writeoff_payers: "плательщики списаний",
   payout_plan: "план выплат",
   medical_books: "медкнижки",
   station_pins: "ПИНы для рабочей станции",

@@ -5,6 +5,7 @@
 // действий, где Quick Resto меняется раньше команды базы, и порядок «база → Quick Resto».
 // Заведение берётся из сессии (`get_active_venue_id`): на станции профиль не используется.
 
+import { cookies, headers } from "next/headers";
 import { z } from "zod";
 import { actionResult } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
@@ -27,8 +28,9 @@ import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
-import { COOKING_ISSUE_TEXT, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
-import { PENDING_ACT_STATUSES } from "@/lib/stock/acts/pending";
+import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
+import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
 import { localTimestamp } from "@/lib/sales/time";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
@@ -69,11 +71,10 @@ export type ActProductOption = {
   unitName: string | null;
   groupName: string | null;
   photoUrl: string | null;
+  photoFullUrl: string | null;
 };
 
 const MY_ACTS_DAYS = 30;
-/** Проведённые за столько дней видны в очереди ответственного (там же «Отменить проведение»). */
-const POSTED_DAYS = 3;
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
 /** Списание и приготовление — разные разделы: каждый читает только свои акты. */
@@ -95,6 +96,14 @@ async function scope(venueId?: string) {
 }
 type Scope = Awaited<ReturnType<typeof scope>>;
 
+const venueTimezone = async () => (await getHomeContext())?.timezone ?? "Europe/Moscow";
+
+/** Акт оформляют с телефона (не со станции): тогда обязательны фото и комментарий. */
+async function fromPhone() {
+  const [head, jar] = await Promise.all([headers(), cookies()]);
+  return !jar.has(WS_KEY_COOKIE) && isPhoneUserAgent(head.get("user-agent"));
+}
+
 const canCreate = (s: Scope) => s.permissions.includes("stock.create_acts");
 const canPost = (s: Scope) => s.permissions.includes("stock.post_acts");
 
@@ -109,9 +118,6 @@ function requirePost(s: Scope) {
 const lineSchema = z.object({
   productId: uuid,
   quantity: z.number().positive().max(10000),
-  reasonExternalId: z.number().int().positive().nullable(),
-  myFault: z.boolean(),
-  photoFileIds: z.array(uuid).max(10),
 });
 const saveSchema = z.object({
   venueId: uuid,
@@ -120,6 +126,10 @@ const saveSchema = z.object({
   requestKey: uuid,
   kind: z.enum(["writeoff", "cooking"]),
   comment: z.string().max(1000).nullable(),
+  reasonExternalId: z.number().int().positive().nullable(),
+  photoFileIds: z.array(uuid).max(MAX_PHOTOS),
+  /** Дата и время акта по поясу заведения; null — сейчас, а у правки — прежние. */
+  when: z.object({ date: z.string(), time: z.string() }).nullable(),
   lines: z.array(lineSchema).min(1).max(50),
 });
 export type SaveStockActInput = z.input<typeof saveSchema>;
@@ -131,9 +141,6 @@ export type SaveStockActInput = z.input<typeof saveSchema>;
 export async function saveStockAct(input: SaveStockActInput) {
   return actionResult(async () => {
     const value = saveSchema.parse(input);
-    // У приготовления причины и «моя вина» нет: понятная ошибка до базы.
-    if (value.kind === "cooking" && value.lines.some((l) => l.reasonExternalId !== null || l.myFault))
-      throw new Error("У приготовления нет причины и вины — обновите страницу");
     const s = await scope(value.venueId);
     // Приготовление: позицию, которую не отправить в Quick Resto (не связана, нельзя
     // приготовить), не сохраняем — форма могла не дождаться расчёта состава. Не найденную или
@@ -150,6 +157,10 @@ export async function saveStockAct(input: SaveStockActInput) {
         if (issue && name) throw new Error(`${COOKING_ISSUE_TEXT[issue]}: «${name}»`);
       }
     }
+    const timezone = await venueTimezone();
+    const wrong = whenIssue(value.when, timezone, Date.now());
+    if (wrong) throw new Error(wrong);
+    const occurredAt = value.when && whenToMs(value.when, timezone);
     const saved = await s.db.rpc("stock_act_save", {
       p_venue: s.venueId,
       p_act: value.actId ?? null,
@@ -157,13 +168,11 @@ export async function saveStockAct(input: SaveStockActInput) {
       p_request_key: value.requestKey,
       p_kind: value.kind,
       p_comment: value.comment,
-      p_lines: value.lines.map((l) => ({
-        productId: l.productId,
-        quantity: l.quantity,
-        reasonExternalId: l.reasonExternalId,
-        myFault: l.myFault,
-        photoFileIds: l.photoFileIds,
-      })),
+      p_lines: value.lines,
+      p_reason: value.kind === "cooking" ? null : value.reasonExternalId,
+      p_photos: value.photoFileIds,
+      p_from_phone: await fromPhone(),
+      p_occurred_at: occurredAt === null ? null : new Date(occurredAt).toISOString(),
     });
     if (saved.error) throw new Error(errorText(saved.error, "Не удалось сохранить акт"));
     const act = saved.data as { id: string; revision: number; status: string; repeated: boolean };
@@ -323,7 +332,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
   const [lines, photos, docs] = await Promise.all([
     read<RawLine>(
       "stock_act_lines",
-      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id,my_fault",
+      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id",
       "act_id",
       ids,
     ),
@@ -418,7 +427,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
 
 /** Правила «кто платит» из настроек списаний: те же списки причин, что у журнала. */
 async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
-  const [source, versions, employees] = await Promise.all([
+  const [source, versions] = await Promise.all([
     admin
       .from<{ config: { teamReasons?: string[]; masterReasons?: string[] } }>("stock_writeoff_sources")
       .select("config")
@@ -432,12 +441,6 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
       .eq("venue_id", s.venueId)
       .order("version", { ascending: false })
       .limit(500),
-    admin
-      .from<Array<{ id: string; local_user_id: string }>>("payroll_employees")
-      .select("id,local_user_id")
-      .eq("account_id", s.accountId)
-      .eq("venue_id", s.venueId)
-      .in("local_user_id", [...new Set(acts.map((a) => a.created_by).filter((id): id is string => id !== null))]),
   ]);
   // Подсказка — не расчёт: что не прочиталось, просто не подсказывает.
   const ruleVersions: WriteoffSuggestionRuleVersion[] = versions.error
@@ -455,60 +458,26 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
       masterReasons: source.data?.config?.masterReasons ?? [],
     },
     mastersDepartmentId: departments.length === 1 ? departments[0] : null,
-    employeeByAuthor: new Map((employees.error ? [] : (employees.data ?? [])).map((e) => [e.local_user_id, e.id])),
   };
 }
 
 const ACT_COLUMNS =
-  "id,kind,status,revision,created_by,occurred_at,comment,payer_pool,payer_key,last_error,reject_reason";
+  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason";
 
-/** Очередь ответственного: акты, ждущие проведения (и застрявшие в отправке). */
-export async function loadStockActsQueue(venueId: string, kind: ActKind) {
-  return actionResult(async (): Promise<StockActCard[]> => {
-    kindSchema.parse(kind);
-    const s = await scope(venueId);
-    requirePost(s);
-    const r = await s.db
-      .from<RawAct[]>("stock_acts")
-      .select(ACT_COLUMNS)
-      .eq("venue_id", s.venueId)
-      .in("status", [...PENDING_ACT_STATUSES])
-      .eq("kind", kind)
-      .order("occurred_at", { ascending: true })
-      .limit(200);
-    if (r.error) throw new Error("Не удалось загрузить акты");
-    return loadCards(s, r.data ?? [], true);
-  }, "Не удалось загрузить акты");
-}
+/** Акты вида за месяц и кто смотрит — чтобы экран отличал «мои». */
+export type StockActsMonth = { me: string; acts: StockActCard[] };
 
-/** Проведённые за последние дни (новые сверху): у них в карточке «Отменить проведение». */
-export async function loadPostedStockActs(venueId: string, kind: ActKind) {
-  return actionResult(async (): Promise<StockActCard[]> => {
-    kindSchema.parse(kind);
-    const s = await scope(venueId);
-    requirePost(s);
-    const r = await s.db
-      .from<RawAct[]>("stock_acts")
-      .select(ACT_COLUMNS)
-      .eq("venue_id", s.venueId)
-      .eq("status", "posted")
-      .eq("kind", kind)
-      .gte("posted_at", new Date(Date.now() - POSTED_DAYS * 24 * 60 * 60_000).toISOString())
-      .order("posted_at", { ascending: false })
-      .limit(50);
-    if (r.error) throw new Error("Не удалось загрузить акты");
-    return loadCards(s, r.data ?? [], false);
-  }, "Не удалось загрузить акты");
-}
-
-/** Проведённые акты вида за месяц заведения (`YYYY-MM`), новые сверху. */
-export async function loadPostedStockActsMonth(venueId: string, kind: ActKind, month: string) {
-  return actionResult(async (): Promise<StockActCard[]> => {
+/**
+ * Акты вида, оформленные за месяц заведения (`YYYY-MM`), новые сверху, кроме удалённых. Чьи —
+ * решает RLS: тот, кто проводит, видит все, остальные — только свои.
+ */
+export async function loadStockActsMonth(venueId: string, kind: ActKind, month: string) {
+  return actionResult(async (): Promise<StockActsMonth> => {
     kindSchema.parse(kind);
     const [year, number] = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(month).split("-").map(Number);
     const s = await scope(venueId);
-    requirePost(s);
-    const timezone = (await getHomeContext())?.timezone ?? "Europe/Moscow";
+    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    const timezone = await venueTimezone();
     const next = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
     const at = (m: string) => new Date(localTimestamp(`${m}-01`, 0, timezone)).toISOString();
     const acts = await fetchAllRows<RawAct>(() =>
@@ -516,13 +485,23 @@ export async function loadPostedStockActsMonth(venueId: string, kind: ActKind, m
         .from<RawAct[]>("stock_acts")
         .select(ACT_COLUMNS)
         .eq("venue_id", s.venueId)
-        .eq("status", "posted")
+        .neq("status", "deleted")
         .eq("kind", kind)
         .gte("occurred_at", at(month))
         .lt("occurred_at", at(next))
         .order("occurred_at", { ascending: false }),
     );
-    return loadCards(s, acts, false);
+    return { me: s.user.id, acts: await loadCards(s, acts, canPost(s)) };
+  }, "Не удалось загрузить акты");
+}
+
+/** Сколько актов вида ждут проведения за всё время и когда оформлен самый старый. */
+export async function loadPendingStockActs(venueId: string, kind: ActKind) {
+  return actionResult(async (): Promise<PendingActs> => {
+    kindSchema.parse(kind);
+    const s = await scope(venueId);
+    requirePost(s);
+    return readPendingActs(s.db, s.venueId, kind);
   }, "Не удалось загрузить акты");
 }
 
@@ -625,7 +604,7 @@ export async function loadMyStockActs(venueId: string, kind: ActKind) {
       .eq("venue_id", s.venueId)
       .eq("created_by", s.user.id)
       .eq("kind", kind)
-      .gte("occurred_at", new Date(Date.now() - MY_ACTS_DAYS * 24 * 60 * 60_000).toISOString())
+      .gte("created_at", new Date(Date.now() - MY_ACTS_DAYS * 24 * 60 * 60_000).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(100);
     if (r.error) throw new Error("Не удалось загрузить акты");
@@ -644,6 +623,11 @@ export type ActFormOptions = {
   storeConfigured: boolean;
   /** Есть причины для формы (без них списание не оформить). */
   reasonsAvailable: boolean;
+  /** Форма открыта на телефоне: фото и комментарий списания обязательны. */
+  fromPhone: boolean;
+  /** Проводит акты: сохранить и провести можно сразу из формы. */
+  canPost: boolean;
+  timezone: string;
 };
 
 /**
@@ -684,6 +668,9 @@ export async function loadActFormOptions(venueId: string) {
       storeConfigured:
         store.data?.default_store_external_id != null || (Array.isArray(rules) && rules.length > 0),
       reasonsAvailable: reasons.length > 0,
+      fromPhone: await fromPhone(),
+      canPost: canPost(s),
+      timezone: await venueTimezone(),
     };
   }, "Не удалось загрузить причины списания");
 }
@@ -759,6 +746,9 @@ export async function loadActProducts(venueId: string, query: string, mode: "wri
               access: "admin",
               transform: { width: 96, height: 96, resize: "cover" },
             })
+          : null,
+        photoFullUrl: file
+          ? mediaUrl("account-attachments", file, { access: "admin", transform: { width: 800, resize: "contain" } })
           : null,
       };
     });

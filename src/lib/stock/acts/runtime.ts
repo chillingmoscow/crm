@@ -10,6 +10,7 @@ import { chunk } from "@/lib/supabase/fetch-all";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { backOfficeTimeZoneParam } from "@/lib/inventory/act-date";
 import {
+  connectionPassword,
   getConnection,
   withBackOfficeSession,
   type QuickRestoConnection,
@@ -19,6 +20,7 @@ import {
   createCookingInvoiceBackOffice,
   createCookingItemBackOffice,
   createDiscardInvoiceBackOffice,
+  listInvoicesByMarker,
   createDiscardItemBackOffice,
   findCookingByMarkerBackOffice,
   findDiscardsByMarkerBackOffice,
@@ -45,6 +47,7 @@ import type {
   ActStatus,
   MarkPostingResult,
   PayerPool,
+  QrDocHeader,
   QrPort,
   ReconcileActBrief,
   ReconcileStore,
@@ -523,6 +526,10 @@ export function stockActCommands(userDb: LooseDb): ActCommands {
 // Quick Resto
 // ---------------------------------------------------------------------------
 
+const DAY_MS = 24 * 60 * 60_000;
+/** Глубина, на которую поиск back-office надёжен (его окно — 30 дней). */
+const RECENT_SEARCH_MS = 28 * DAY_MS;
+
 /**
  * Клиент Quick Resto для актов одного вида (`kind`) одного аккаунта; пояс — заведения
  * акта. У приготовления корреспондента нет: `updateCustomer`/`restoreSpecial` — отказ; у
@@ -544,6 +551,32 @@ export function createStockActsQrPort(input: {
   const readProduct: QrPort["readProduct"] = (className, id) =>
     read((authorization) => readNomenclatureItemBackOffice({ ...base, authorization, className, id }));
 
+  // Back-office ищет только по последним 30 дням; более ранние даты читаем публичным списком.
+  // Отрезки перекрываются на день: граница «30 дней» у Quick Resto не точная.
+  const findByDates = async (
+    marker: string,
+    since: number,
+    till: number,
+    recent: () => Promise<QrDocHeader[]>,
+  ): Promise<QrDocHeader[]> => {
+    const border = Date.now() - RECENT_SEARCH_MS;
+    const found = new Map<number, QrDocHeader>();
+    if (since < border + DAY_MS) {
+      const older = await listInvoicesByMarker({
+        layerName: connection.login,
+        login: connection.login,
+        password: connectionPassword(connection),
+        kind,
+        marker,
+        from: since,
+        to: Math.min(till, border + DAY_MS),
+      });
+      for (const doc of older) found.set(doc.id, doc);
+    }
+    if (till >= border) for (const doc of await recent()) found.set(doc.id, doc);
+    return [...found.values()];
+  };
+
   if (kind === "cooking") {
     const onlyWriteoff = async (): Promise<never> => {
       throw new Error("Только для списания");
@@ -564,9 +597,11 @@ export function createStockActsQrPort(input: {
         // проведение откажет «не удалось проверить состав».
         return { ...doc, components: cookingDocComponents(doc.components) };
       },
-      findByMarker: (marker, since) =>
-        read((authorization) =>
-          findCookingByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+      findByMarker: (marker, since, till) =>
+        findByDates(marker, since, till, () =>
+          read((authorization) =>
+            findCookingByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+          ),
         ),
       updateCustomer: onlyWriteoff,
       restoreSpecial: onlyWriteoff,
@@ -603,9 +638,11 @@ export function createStockActsQrPort(input: {
       ),
     read: (documentId) =>
       read((authorization) => readDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId })),
-    findByMarker: (marker, since) =>
-      read((authorization) =>
-        findDiscardsByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+    findByMarker: (marker, since, till) =>
+      findByDates(marker, since, till, () =>
+        read((authorization) =>
+          findDiscardsByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+        ),
       ),
     updateCustomer: (document, employee) =>
       write((authorization) =>
@@ -686,7 +723,12 @@ async function venueTimeZone(admin: LooseDb, venueId: string): Promise<string> {
  * в первые три дня). Тот же путь, что ежедневное обновление; ручной запрос месяца
  * (`stock_request_writeoff_month`) требует прав пользователя на синхронизацию.
  */
-export async function requestWriteoffMonthRefresh(admin: LooseDb, accountId: string, venueId: string) {
+export async function requestWriteoffMonthRefresh(
+  admin: LooseDb,
+  accountId: string,
+  venueId: string,
+  dates: number[],
+) {
   const r = await admin
     .from("stock_writeoff_sources")
     .update({ next_sync_at: new Date().toISOString() })
@@ -694,6 +736,11 @@ export async function requestWriteoffMonthRefresh(admin: LooseDb, accountId: str
     .eq("venue_id", venueId)
     .eq("enabled", true);
   if (r.error) throw new Error("Не удалось запросить обновление журнала списаний");
+  // Прошлые месяцы расписание не трогает: акт задним числом ставит свой месяц сам (532).
+  for (const date of dates) {
+    const month = await admin.rpc("stock_writeoff_refresh_at", { p_venue: venueId, p_at: new Date(date).toISOString() });
+    if (month.error) throw new Error("Не удалось запросить обновление журнала списаний");
+  }
 }
 
 /**
@@ -706,9 +753,9 @@ export async function requestWriteoffMonthRefresh(admin: LooseDb, accountId: str
 export function stockActsFollowUp(input: { admin: LooseDb; recalc: boolean }): ActFollowUp {
   return {
     // Отмена проведения, удаление черновиков: журнал и расчёт удержания догоняют Quick Resto.
-    refreshJournal: (scope) => requestWriteoffMonthRefresh(input.admin, scope.accountId, scope.venueId),
+    refreshJournal: (scope, dates) => requestWriteoffMonthRefresh(input.admin, scope.accountId, scope.venueId, dates),
     async afterPosted(info) {
-      await requestWriteoffMonthRefresh(input.admin, info.accountId, info.venueId);
+      await requestWriteoffMonthRefresh(input.admin, info.accountId, info.venueId, [info.occurredAt]);
       if (!input.recalc || !info.payerPool || info.qrExternalIds.length === 0) return null;
       // Все документы акта — одного дня, значит одного месяца: пересчёт один.
       return autoRecalculateInventoryDeduction({

@@ -1,263 +1,120 @@
 "use client";
 
-import { useId } from "react";
-import { AlertTriangle, Camera, ImagePlus, Loader2, Trash2, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, RequiredMark } from "@/components/ui/field";
-import { fileLabelFocusClass } from "@/components/ui/field-styles";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { OptionSelect } from "@/components/ui/option-select";
 import {
   componentShort,
   COOKING_ISSUE_TEXT,
   formatComponentQuantity,
-  MAX_PHOTOS_PER_LINE,
   PREVIEW_PENDING_TEXT,
   quantityHint,
   type ActFormLine,
-  type ActFormReason,
   type ActKind,
   type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
-import { ProductPhoto, ProductPicker } from "./product-picker";
+import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 /**
- * Строка акта: позиция (поиск с фото), количество в единице позиции, причина (только
- * видимые), «По моей вине», фото с камеры или из файла. У приготовления — что получилось
- * (только полуфабрикаты и порционные блюда) и сколько, без причины и «по моей вине», фото
- * по желанию; под количеством — что спишется по техкарте. Чего не хватает для отправки,
- * форма пишет одной строкой у кнопки «Отправить».
+ * Строка акта, как в чеке: фото и название, справа — сколько, единица прямо в поле. У
+ * приготовления ниже — что спишется по техкарте. Причина и фото — на весь акт, в форме.
+ * Позицию не меняют: убирают строку и находят другую.
  */
 export function ActLineEditor({
-  index,
   kind,
   line,
-  venueId,
   composition,
   onRecompute,
-  reasons,
-  reasonsLoading,
-  uploading,
-  photoError,
   disabled,
-  canRemove,
+  focusQuantity,
   onChange,
   onRemove,
-  onAddPhotos,
+  onOpenPhoto,
 }: {
-  index: number;
   kind: ActKind;
   line: ActFormLine;
-  venueId: string;
   /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
   composition: CookingLinePreview | "pending" | null;
   /** Посчитать состав заново (после отказа строки: техкарту могли поправить). */
   onRecompute: () => void;
-  reasons: ActFormReason[];
-  reasonsLoading: boolean;
-  /** Сколько фото строки сейчас загружается. */
-  uploading: number;
-  photoError: string | null;
   disabled: boolean;
-  canRemove: boolean;
+  /** Строку только что добавили: курсор — в количестве, число выделено. */
+  focusQuantity: boolean;
   onChange: (next: ActFormLine) => void;
   onRemove: () => void;
-  onAddPhotos: (files: File[]) => void;
+  onOpenPhoto: (photo: ViewedPhoto) => void;
 }) {
-  const id = useId();
-  const cooking = kind === "cooking";
-  const reason = reasons.find((r) => r.externalId === line.reasonExternalId) ?? null;
-  const photoRequired = reason?.photoRequired ?? false;
+  const name = line.product?.name ?? "Позиция";
   const unit = line.product?.unitName ?? null;
-  const roomForPhotos = MAX_PHOTOS_PER_LINE - line.photos.length - uploading;
+  const hint = quantityHint(unit, line.quantity);
 
-  const pickFiles = (list: FileList | null) => {
-    const files = list ? [...list].slice(0, Math.max(0, roomForPhotos)) : [];
-    if (files.length) onAddPhotos(files);
-  };
-  const fileButton = cn(buttonVariants({ variant: "outline", size: "sm" }), fileLabelFocusClass, "cursor-pointer");
+  const quantityRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusQuantity) return;
+    quantityRef.current?.focus({ preventScroll: true });
+    quantityRef.current?.select();
+    // Только при появлении строки: дальше курсором распоряжается человек.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
-    <section aria-label={`Позиция ${index + 1}`} className="space-y-4 py-5 first:pt-0 last:pb-0">
-      <header className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold leading-snug">Позиция {index + 1}</h3>
-        {canRemove && (
+    <li aria-label={name} className="motion-rise space-y-3 py-3 first:pt-0">
+      <div className="flex min-w-0 items-start gap-3">
+        <PhotoButton
+          url={line.product?.photoUrl ?? null}
+          fullUrl={line.product?.photoFullUrl}
+          name={name}
+          className="size-12"
+          onOpen={onOpenPhoto}
+        />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <p className="break-words text-sm font-medium">{name}</p>
+          {line.product?.groupName && (
+            <p className="break-words text-xs text-muted-foreground">{line.product.groupName}</p>
+          )}
+        </div>
+        {/* На телефоне корзина под количеством, иначе названию не хватает ширины. */}
+        <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-1 gap-y-0.5">
+          <div className="relative col-span-2 sm:col-span-1">
+            <Input
+              ref={quantityRef}
+              aria-label={`Количество: ${name}${unit ? `, ${unit}` : ""}`}
+              aria-required
+              inputMode="decimal"
+              autoComplete="off"
+              enterKeyHint="done"
+              placeholder="0"
+              value={line.quantity}
+              disabled={disabled}
+              onChange={(e) => onChange({ ...line, quantity: e.target.value.slice(0, 12) })}
+              className={cn("w-28 text-right font-medium tabular-nums", (unit ?? "").length > 3 ? "pr-14" : "pr-10")}
+            />
+            <span className="pointer-events-none absolute inset-y-0 right-3 flex max-w-10 items-center truncate text-sm text-muted-foreground">
+              {unit ?? "ед."}
+            </span>
+          </div>
+          <p className="col-start-1 row-start-2 text-right text-xs tabular-nums text-muted-foreground">{hint}</p>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="touch-target size-8 text-destructive hover:text-destructive"
-            aria-label={`Убрать позицию ${index + 1}`}
+            className="touch-target col-start-2 row-start-2 size-8 text-muted-foreground hover:text-destructive sm:row-start-1 sm:size-9"
+            aria-label={`Убрать позицию: ${name}`}
             data-tip="Убрать позицию"
             disabled={disabled}
             onClick={onRemove}
           >
             <Trash2 />
           </Button>
-        )}
-      </header>
-
-      {line.product ? (
-        <div className="flex min-w-0 items-center gap-3">
-          <ProductPhoto url={line.product.photoUrl} name={line.product.name} />
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-sm font-medium">{line.product.name}</p>
-            <p className="text-[13px] text-muted-foreground">
-              {[line.product.groupName, line.product.unitName].filter(Boolean).join(" · ") || "Без категории"}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="shrink-0 text-[13px] text-brand disabled:opacity-50"
-            disabled={disabled}
-            onClick={() => onChange({ ...line, product: null })}
-          >
-            Изменить
-          </button>
         </div>
-      ) : (
-        <div className="space-y-2">
-          <ProductPicker
-            venueId={venueId}
-            mode={kind}
-            disabled={disabled}
-            onPick={(product) => onChange({ ...line, product })}
-          />
-        </div>
-      )}
-
-      <Field
-        label="Количество"
-        required
-        hint={quantityHint(unit) ?? undefined}
-      >
-        {(control) => (
-          <div className="flex items-center gap-3">
-            <Input
-              {...control}
-              aria-required
-              inputMode="decimal"
-              autoComplete="off"
-              enterKeyHint="done"
-              value={line.quantity}
-              disabled={disabled}
-              onChange={(e) => onChange({ ...line, quantity: e.target.value.slice(0, 12) })}
-              className="w-32 tabular-nums"
-            />
-            <span className="min-w-0 text-sm text-muted-foreground">{unit ?? "—"}</span>
-          </div>
-        )}
-      </Field>
-
-      {cooking ? (
-        composition && <CookingComposition composition={composition} disabled={disabled} onRecompute={onRecompute} />
-      ) : (
-        <>
-          <Field
-            label="Причина"
-            required
-          >
-            {(control) => (
-              <OptionSelect
-                {...control}
-                aria-required
-                value={line.reasonExternalId === null ? "" : String(line.reasonExternalId)}
-                onValueChange={(v) => onChange({ ...line, reasonExternalId: v ? Number(v) : null })}
-                placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
-                disabled={disabled || reasonsLoading || reasons.length === 0}
-                options={reasons.map((r) => ({ value: String(r.externalId), label: r.title }))}
-              />
-            )}
-          </Field>
-
-          <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm">
-            <Checkbox
-              checked={line.myFault}
-              disabled={disabled}
-              onCheckedChange={(v) => onChange({ ...line, myFault: v === true })}
-            />
-            По моей вине
-          </label>
-        </>
-      )}
-
-      <div className="space-y-2">
-        <Label id={`${id}-photos`}>
-          Фото
-          {photoRequired && <RequiredMark />}
-        </Label>
-        {(line.photos.length > 0 || uploading > 0) && (
-          <ul className="flex flex-wrap gap-2" aria-labelledby={`${id}-photos`}>
-            {line.photos.map((p, i) => (
-              <li key={p.fileId} className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media */}
-                <img src={p.url} alt={`Фото ${i + 1}`} className="size-16 rounded-lg bg-muted object-cover" />
-                <button
-                  type="button"
-                  aria-label={`Убрать фото ${i + 1}`}
-                  data-tip="Убрать фото"
-                  disabled={disabled}
-                  onClick={() => onChange({ ...line, photos: line.photos.filter((x) => x.fileId !== p.fileId) })}
-                  className="touch-target absolute -right-1.5 -top-1.5 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </li>
-            ))}
-            {Array.from({ length: uploading }, (_, i) => (
-              <li
-                key={`up-${i}`}
-                className="flex size-16 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-                aria-label="Фото загружается"
-              >
-                <Loader2 className="size-4 animate-spin" />
-              </li>
-            ))}
-          </ul>
-        )}
-        {roomForPhotos > 0 && (
-          <div className="flex flex-wrap gap-2">
-            <label className={fileButton}>
-              <Camera />
-              Сфотографировать
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="sr-only"
-                disabled={disabled}
-                onChange={(e) => {
-                  pickFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            <label className={fileButton}>
-              <ImagePlus />
-              Выбрать фото
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                className="sr-only"
-                disabled={disabled}
-                onChange={(e) => {
-                  pickFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          </div>
-        )}
-        {photoError && (
-          <p role="alert" className="text-xs text-destructive">{photoError}</p>
-        )}
       </div>
-    </section>
+      {kind === "cooking" && composition && (
+        <CookingComposition composition={composition} disabled={disabled} onRecompute={onRecompute} />
+      )}
+    </li>
   );
 }
 

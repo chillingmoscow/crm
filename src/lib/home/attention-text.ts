@@ -78,17 +78,17 @@ export function stockActsTitle(count: number, kind: "writeoff" | "cooking"): str
   return `Не проведено ${kind === "cooking" ? "приготовлений" : "списаний"}: ${count.toLocaleString("ru-RU")}`;
 }
 
-/** «Не разнесено списаний: 104» — проведённые акты, у которых не выбрано, кто платит. */
+/** «Не выбрано, кто платит за списания: 3» — проведённые акты, по которым не понять плательщика. */
 export function unassignedWriteoffsTitle(count: number): string {
-  return `Не разнесено списаний: ${count.toLocaleString("ru-RU")}`;
+  return `Не выбрано, кто платит за списания: ${count.toLocaleString("ru-RU")}`;
 }
 
-/** «67 за ноябрь, 37 за декабрь. Выберите, кто платит: без этого удержание не посчитать». */
+/** «67 за ноябрь, 37 за декабрь. Без этого удержание не посчитать». */
 export function unassignedWriteoffsDetail(months: readonly { month: string; count: number }[]): string {
   const parts = months.map(
     (m) => `${m.count.toLocaleString("ru-RU")} за ${MONTHS_GENITIVE[Number(m.month.slice(5, 7)) - 1] ?? "месяц"}`,
   );
-  return `${parts.join(", ")}. Выберите, кто платит: без этого удержание не посчитать`;
+  return `${parts.join(", ")}. Без этого удержание не посчитать`;
 }
 
 /** Календарная дата `YYYY-MM-DD` момента в поясе. */

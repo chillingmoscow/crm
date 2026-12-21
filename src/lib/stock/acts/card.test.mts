@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { buildStockActCards, type CardSources } from "./card.ts";
 
 const act = { id: "a1", kind: "writeoff", status: "pending", revision: 2, created_by: "u1", occurred_at: "2026-12-19T10:00:00Z", comment: null, payer_pool: null, payer_key: null, last_error: null };
-const line = (id: string, position: number, reason: number | null, fault = false) => ({
-  id, act_id: "a1", position, product_id: "p" + id, product_name: "Позиция " + id, unit_name: "кг", quantity: "1.5", reason_external_id: reason, my_fault: fault,
+const line = (id: string, position: number, reason: number | null) => ({
+  id, act_id: "a1", position, product_id: "p" + id, product_name: "Позиция " + id, unit_name: "кг", quantity: "1.5", reason_external_id: reason,
 });
 
 function sources(over: Partial<CardSources> = {}): CardSources {
@@ -33,17 +33,17 @@ test("карточка: порядок позиций и фото, номера 
   const [card] = buildStockActCards(sources());
   assert.deepEqual(card.lines.map((l) => l.id), ["l1", "l2"]);
   assert.equal(card.lines[0].quantity, 1.5);
-  assert.equal(card.lines[0].photoUrl, "/m/1a");
   assert.equal(card.lines[0].catalogPhotoUrl, "/c/1");
-  assert.equal(card.lines[0].reason, "Бой посуды");
   assert.equal(card.lines[0].storeBefore, null);
-  assert.deepEqual(card.photos, ["/m/1a", "/m/1b", "/m/2"]);
+  assert.deepEqual(card.photos, [
+    { fileId: "f1a", url: "/m/1a" },
+    { fileId: "f1b", url: "/m/1b" },
+    { fileId: "f2", url: "/m/2" },
+  ]);
   assert.deepEqual(card.qrNumbers, ["АС-1"]);
   assert.equal(card.author.name, "Иван Петров");
   assert.equal(card.payer, null);
   assert.equal(card.lines[0].productId, "pl1");
-  assert.equal(card.lines[0].reasonExternalId, 10);
-  assert.deepEqual(card.lines[0].lineFiles, [{ fileId: "f1a", url: "/m/1a" }, { fileId: "f1b", url: "/m/1b" }]);
   assert.equal(card.rejectReason, null);
 });
 
@@ -56,20 +56,28 @@ test("подсказка плательщика: без правил пусто,
   const hint = {
     rules: { teamReasons: ["Бой посуды"], masterReasons: [] },
     mastersDepartmentId: null,
-    employeeByAuthor: new Map([["u1", "e1"]]),
   };
   assert.deepEqual(buildStockActCards(sources())[0].payerHint, { pool: null, key: null });
   assert.deepEqual(buildStockActCards(sources({ hint }))[0].payerHint, { pool: "shared", key: null });
 });
 
-test("подсказка: позиции с разными плательщиками — без подсказки", () => {
+test("причина — одна на акт; у старого акта с разными — обе, а для правки её выбирают заново", () => {
+  const one = buildStockActCards(sources({ lines: [line("l1", 1, 10), line("l2", 2, 10)] }))[0];
+  assert.equal(one.reason, "Бой посуды");
+  assert.equal(one.reasonExternalId, 10);
+  const reasons = new Map([[10, "Бой посуды"], [20, "Прочее"]]);
+  const two = buildStockActCards(sources({ reasons }))[0];
+  assert.equal(two.reason, "Бой посуды, Прочее");
+  assert.equal(two.reasonExternalId, null);
+});
+
+test("подсказка: старый акт с причинами на разных плательщиков — без подсказки", () => {
   const hint = {
     rules: { teamReasons: ["Бой посуды"], masterReasons: [] },
     mastersDepartmentId: null,
-    employeeByAuthor: new Map([["u1", "e1"]]),
   };
-  const lines = [line("l1", 1, 10), line("l2", 2, 20, true)];
-  assert.deepEqual(buildStockActCards(sources({ hint, lines }))[0].payerHint, { pool: null, key: null });
+  const reasons = new Map([[10, "Бой посуды"], [20, "Прочее"]]);
+  assert.deepEqual(buildStockActCards(sources({ hint, reasons }))[0].payerHint, { pool: null, key: null });
 });
 
 test("выбранный плательщик попадает в карточку", () => {
@@ -84,8 +92,7 @@ test("финальное ревью п. 10: автор удалён — «Уда
       hint: {
         rules: { teamReasons: [], masterReasons: [] },
         mastersDepartmentId: null,
-        employeeByAuthor: new Map([["u1", "e1"]]),
-      },
+          },
     }),
   );
   assert.deepEqual(card.author, { id: null, name: "Удалённый сотрудник", avatarUrl: null });

@@ -101,13 +101,13 @@ test("акты Sheerly: сколько не проведено и самый с�
   assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
 });
 
-test("неразнесённые списания: сколько всего и по месяцам", () => {
-  assert.equal(unassignedWriteoffsTitle(104), "Не разнесено списаний: 104");
+test("списания без плательщика: сколько всего и по месяцам", () => {
+  assert.equal(unassignedWriteoffsTitle(104), "Не выбрано, кто платит за списания: 104");
   assert.equal(
     unassignedWriteoffsDetail([
       { month: "2026-11", count: 67 },
       { month: "2026-12", count: 37 },
     ]),
-    "67 за ноябрь, 37 за декабрь. Выберите, кто платит: без этого удержание не посчитать",
+    "67 за ноябрь, 37 за декабрь. Без этого удержание не посчитать",
   );
 });

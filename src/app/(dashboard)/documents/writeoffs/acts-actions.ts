@@ -34,7 +34,13 @@ import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
 import { localTimestamp } from "@/lib/sales/time";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
-import { isActProduct, isCookingProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
+import {
+  COOKING_PRODUCT_KINDS,
+  PRODUCT_SEARCH_LIMIT,
+  WRITEOFF_PRODUCT_KINDS,
+  productSearchFilter,
+  rankProducts,
+} from "@/lib/stock/acts/product-search";
 import {
   buildStockActCards,
   type RawAct,
@@ -686,31 +692,28 @@ type ProductRow = {
   measure_unit_name: string | null;
   group_id: string | null;
   primary_image_file_id: string | null;
-  selling_type: string | null;
 };
 
 export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" = "writeoff") {
   return actionResult(async (): Promise<ActProductOption[]> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
-    const filter = productSearchFilter(z.string().max(200).parse(query));
+    const text = z.string().max(200).parse(query);
+    const filter = productSearchFilter(text);
     if (!filter) return [];
     const admin = asLooseDb(createAdminClient());
-    // Берём с запасом: блюда не на порцию отсеиваются после запроса.
+    // Берём с запасом: порядок по совпадению считается после запроса.
     const r = await admin
       .from<ProductRow[]>("ingredients")
-      .select("id,name,kind,measure_unit_name,group_id,primary_image_file_id,selling_type:raw_payload->>sellingType")
+      .select("id,name,kind,measure_unit_name,group_id,primary_image_file_id")
       .eq("account_id", s.accountId)
       .is("archived_at", null)
-      .in("kind", mode === "cooking" ? ["semi_finished", "dish"] : ["ingredient", "semi_finished", "dish"])
+      .in("kind", [...(mode === "cooking" ? COOKING_PRODUCT_KINDS : WRITEOFF_PRODUCT_KINDS)])
       .or(filter)
       .order("name")
-      .limit(150);
+      .limit(500);
     if (r.error) throw new Error("Не удалось найти позиции");
-    const allowed = mode === "cooking" ? isCookingProduct : isActProduct;
-    const rows = (r.data ?? [])
-      .filter((p) => allowed({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type }))
-      .slice(0, 30);
+    const rows = rankProducts(r.data ?? [], text).slice(0, PRODUCT_SEARCH_LIMIT);
     if (rows.length === 0) return [];
 
     const groupIds = [...new Set(rows.map((p) => p.group_id).filter((x): x is string => !!x))];
@@ -793,14 +796,10 @@ async function cookingCatalog(accountId: string, productIds: string[]) {
         name: string;
         kind: string;
         external_id: string | number | null;
-        measure_unit_name: string | null;
         class_name: string | null;
-        selling_type: string | null;
       }>
     >("ingredients")
-    .select(
-      "id,name,kind,external_id,measure_unit_name,class_name:raw_payload->>className,selling_type:raw_payload->>sellingType",
-    )
+    .select("id,name,kind,external_id,class_name:raw_payload->>className")
     .eq("account_id", accountId)
     .is("archived_at", null)
     .in("id", ids);
@@ -812,7 +811,7 @@ async function cookingCatalog(accountId: string, productIds: string[]) {
   for (const id of ids) {
     const p = byId.get(id);
     if (p) names.set(id, p.name);
-    if (!p || !isCookingProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type })) {
+    if (!p || !COOKING_PRODUCT_KINDS.includes(p.kind)) {
       issues.set(id, "notCookable");
       continue;
     }

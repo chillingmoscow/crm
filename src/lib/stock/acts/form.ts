@@ -15,6 +15,8 @@ export const PHOTO_MAX_SIDE = 1600;
 export type ActFormProduct = {
   id: string;
   name: string;
+  /** Вид в каталоге (`PRODUCT_KIND_LABEL`); null — строка сохранённого акта. */
+  kind: string | null;
   unitName: string | null;
   groupName: string | null;
   photoUrl: string | null;
@@ -139,10 +141,10 @@ export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActFo
   };
 }
 
-const PIECE_UNITS = new Set(["шт", "штука", "штук"]);
+const PIECE_UNITS = new Set(["шт", "штука", "штук", "пц", "порция"]);
 
 /**
- * Позиция из поиска становится строкой формы. Штучной сразу ставим 1 — чаще всего так и есть,
+ * Позиция из поиска становится строкой формы. Штучной и порционной («пц») сразу ставим 1 — чаще всего так и есть,
  * а поле под курсором.
  */
 export function addProduct(form: ActForm, product: ActFormProduct, key: string): ActForm {
@@ -243,7 +245,7 @@ export const PREVIEW_TIMEOUT_TEXT = "Quick Resto не ответил вовре�
 
 /**
  * Почему строку приготовления нельзя отправить: нет техкарты, позиция не связана с Quick
- * Resto (нет её id в каталоге) или её нельзя приготовить (не полуфабрикат и не порционное
+ * Resto (нет её id в каталоге) или её нельзя приготовить (не полуфабрикат и не
  * блюдо, в архиве).
  */
 export type CookingLineIssue = "noTechCard" | "notLinked" | "notCookable";
@@ -439,7 +441,7 @@ function readProduct(v: unknown): ActFormProduct | null {
   if (!v || typeof v !== "object") return null;
   const p = v as Record<string, unknown>;
   if (typeof p.id !== "string" || !UUID.test(p.id) || typeof p.name !== "string") return null;
-  return { id: p.id, name: p.name.slice(0, 500), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000), photoFullUrl: str(p.photoFullUrl, 2000) };
+  return { id: p.id, name: p.name.slice(0, 500), kind: str(p.kind, 50), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000), photoFullUrl: str(p.photoFullUrl, 2000) };
 }
 
 function readLine(v: unknown, key: string): ActFormLine | null {

@@ -106,13 +106,10 @@ import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pen
 const definitions = [
   { id: "date", label: "Дата", size: 120, min: 100, visible: true },
   { id: "name", label: "Акт", size: 220, min: 160, visible: true },
-  // Плательщик ставится по нему сам (531): рядом с «Кто платит» столбец повторялся бы.
-  { id: "correspondent", label: "Кому относится", size: 170, min: 140, visible: false },
-  { id: "kind", label: "Тип", size: 160, min: 80, visible: false },
   { id: "reason", label: "Причина", size: 200, min: 180, visible: true },
   { id: "pool", label: "Кто платит", size: 180, min: 110, visible: true },
   { id: "store", label: "Склад", size: 160, min: 90, visible: false },
-  { id: "status", label: "Статус", size: 130, min: 100, visible: true },
+  { id: "status", label: "Статус", size: 170, min: 165, visible: true },
   { id: "quantity", label: "Недостача", size: 130, min: 110, visible: false },
   { id: "total", label: "Сумма", size: 140, min: 100, visible: true },
 ] as const;
@@ -266,7 +263,6 @@ export function WriteoffsClient({
   });
   const [data, setData] = useState(initial),
     [month, setMonth] = useState(start.month),
-    [kind, setKind] = useState(""),
     // `?pool=unassigned` — кнопка «Выбрать» на главной.
     [pool, setPool] = useState<WriteoffPoolFilter | "">(params.get("pool") === "unassigned" ? "unassigned" : ""),
     [detail, setDetail] = useState<JournalRow | null>(start.detail),
@@ -358,26 +354,26 @@ export function WriteoffsClient({
     defaultPageSize: 25,
   });
   /** Условия по самим строкам; выборка («Ждут проведения», «Мои») — отдельно: у неё свои пустые состояния. */
-  const hasRowFilters = !!kind || !!pool;
+  const hasRowFilters = !!pool;
   const hasFilters = hasRowFilters || view !== "all";
   const searching = !!st.search.trim();
   const monthAll = useMemo(
-    () => applyWriteoffConditions(allRows, month, "", "", ""),
+    () => applyWriteoffConditions(allRows, month, "", ""),
     [allRows, month],
   );
   const monthRows = useMemo(() => actsViewRows(monthAll, "all", me), [monthAll, me]);
   const pendingRows = useMemo(() => actsViewRows(monthAll, "pending", me), [monthAll, me]);
   const mineRows = useMemo(() => actsViewRows(monthAll, "mine", me), [monthAll, me]);
   const rows = useMemo(
-    () => applyWriteoffConditions(actsViewRows(allRows, view, me), month, kind, pool, st.search),
-    [allRows, view, me, month, kind, pool, st.search],
+    () => applyWriteoffConditions(actsViewRows(allRows, view, me), month, pool, st.search),
+    [allRows, view, me, month, pool, st.search],
   );
   // Массовое разнесение: только у того, кто разносит.
   const selectable = canAssign;
   const { setRowSelection } = st;
   useEffect(() => {
     setRowSelection({});
-  }, [month, view, kind, pool, st.search, setRowSelection]);
+  }, [month, view, pool, st.search, setRowSelection]);
   useEffect(() => {
     if (!canSeeDeduction) return;
     // Месяц, присланный сервером, уже на экране — повторный запрос не нужен,
@@ -417,7 +413,7 @@ export function WriteoffsClient({
     [deductionLoaded, data, month],
   );
   const unassigned = useMemo(
-    () => applyWriteoffConditions(allRows, month, "", "unassigned", "").length,
+    () => applyWriteoffConditions(allRows, month, "unassigned", "").length,
     [allRows, month],
   );
   // Непроведённый акт Sheerly открывает свою карточку (провести, изменить), остальные — акт журнала.
@@ -576,7 +572,6 @@ export function WriteoffsClient({
   };
   const resetConditions = () => {
     setView("all");
-    setKind("");
     setPool("");
     st.setSearch("");
     st.setSorting([]);
@@ -617,7 +612,7 @@ export function WriteoffsClient({
       setData(
         unwrapAction(await requestWriteoffs(data.venueId, month.slice(0, 7))),
       );
-      toast.success("Обновление запрошено. Результат появится автоматически.");
+      toast.success("Загружаем акты из Quick Resto. Они появятся в списке сами.");
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "Не удалось обновить списания",
@@ -722,7 +717,6 @@ export function WriteoffsClient({
       const freshRows = applyWriteoffConditions(
         actsViewRows([...byId.values()], view, me),
         month,
-        kind,
         pool,
         st.search,
       );
@@ -783,8 +777,7 @@ export function WriteoffsClient({
         ? `Удержание за ${writeoffMonthName(month)} уже посчитано: после сохранения оно пересчитается само.`
         : `Удержание за ${writeoffMonthName(month)} уже посчитано: после сохранения пересчитайте месяц в «Зарплате».`
       : null;
-  const sum = writeoffTotal(rows),
-    types = [...new Set(allRows.flatMap((r) => (r.kind ? [r.kind] : [])))].sort();
+  const sum = writeoffTotal(rows);
 
   const createActButton = canCreateActs ? <AddActButton onClick={openNewAct} /> : null;
   const header = (
@@ -883,10 +876,10 @@ export function WriteoffsClient({
                   <TableIconButton
                     label={
                       !pending
-                        ? "Обновить из Quick Resto"
+                        ? "Загрузить новые акты из Quick Resto"
                         : job?.total
-                          ? `Обновляем из Quick Resto: ${job.cursor} из ${job.total}`
-                          : "Обновляем из Quick Resto"
+                          ? `Загружаем акты из Quick Resto: ${job.cursor} из ${job.total}`
+                          : "Загружаем акты из Quick Resto"
                     }
                     disabled={busy || pending}
                     onClick={() => void refresh()}
@@ -943,20 +936,6 @@ export function WriteoffsClient({
             pending: pendingRows.length,
             mine: mineRows.length,
           })}
-        />
-      )}
-      {(filtersOpen || kind) && (
-        <TableFilterChip
-          label="Тип"
-          value={kind}
-          onChange={(v) => {
-            setKind(v);
-            firstPage();
-          }}
-          options={[
-            { value: "", label: "Все типы" },
-            ...types.map((t) => ({ value: t, label: t })),
-          ]}
         />
       )}
       {(filtersOpen || pool) && (
@@ -1043,7 +1022,6 @@ export function WriteoffsClient({
               className="shrink-0"
               onClick={() => {
                 setPool("unassigned");
-                setKind("");
                 firstPage();
               }}
             >
@@ -1153,7 +1131,7 @@ export function WriteoffsClient({
         icon={ClipboardList}
         title="За этот месяц актов нет"
         description="Запросите акты за месяц из Quick Resto"
-        action={refreshButton("Обновить из Quick Resto")}
+        action={refreshButton("Загрузить новые акты из Quick Resto")}
       />
     );
 

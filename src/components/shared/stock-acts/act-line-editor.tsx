@@ -16,6 +16,7 @@ import {
   type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
+import { ProductKindLine } from "./product-kind";
 import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 /**
@@ -72,9 +73,7 @@ export function ActLineEditor({
         />
         <div className="min-w-0 flex-1 pt-0.5">
           <p className="break-words text-sm font-medium">{name}</p>
-          {line.product?.groupName && (
-            <p className="break-words text-xs text-muted-foreground">{line.product.groupName}</p>
-          )}
+          <ProductKindLine kind={line.product?.kind ?? null} rest={[line.product?.groupName]} className="text-xs" />
         </div>
         {/* На телефоне корзина под количеством, иначе названию не хватает ширины. */}
         <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-1 gap-y-0.5">

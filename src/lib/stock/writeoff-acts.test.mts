@@ -6,7 +6,7 @@ import { actsViewOptions, actsViewRows, lineAmounts, mergeActs } from "./writeof
 import type { WriteoffRow } from "./writeoff-view.ts";
 
 const row = (name: string, over: Partial<WriteoffRow> = {}): WriteoffRow => ({
-  id: name, date: "2026-12-20", name, correspondent: "Вся команда", kind: "Вся команда", status: "Черновик",
+  id: name, date: "2026-12-20", name, operator: null, status: "Черновик",
   reason: "Бой посуды", store: "Основной", quantity: null, total: 100, issues: [], pool: "Вся команда",
   poolState: "assigned", native: { missing_at: null } as WriteoffRow["native"], ...over,
 });

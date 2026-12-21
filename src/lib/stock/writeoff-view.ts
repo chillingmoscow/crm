@@ -17,8 +17,8 @@ export type WriteoffRow = WriteoffPoolView & {
   id: string;
   date: string;
   name: string;
-  correspondent: string;
-  kind: string;
+  /** Сотрудник, на которого оформлен документ Quick Resto (личное потребление, акт на человека). */
+  operator: string | null;
   status: string;
   reason: string;
   store: string;
@@ -37,15 +37,16 @@ export function writeoffRows(
       id: d.id,
       date: d.business_date,
       name: d.payload.number,
-      correspondent:
-        d.payload.operatorName ?? writeoffKindLabels[d.payload.kind],
-      kind: writeoffKindLabels[d.payload.kind],
+      operator: d.payload.operatorName,
       status: d.missing_at
         ? "Нет в источнике"
         : d.payload.processed
           ? "Проведён"
           : "Черновик",
-      reason: d.payload.reason ?? "—",
+      // У личного потребления причины нет: без подписи строка ничем не объяснена.
+      reason:
+        d.payload.reason ??
+        (d.payload.kind === "personal" ? writeoffKindLabels.personal : "—"),
       store: d.payload.storeName,
       quantity: null,
       total: d.payload.total,
@@ -70,7 +71,6 @@ export function writeoffTotal(rows: WriteoffRow[]) {
 export function filterWriteoffs<T extends WriteoffRow>(
   rows: T[],
   month: string,
-  kind: string,
   search: string,
   pool: WriteoffPoolFilter = "all",
 ) {
@@ -78,14 +78,13 @@ export function filterWriteoffs<T extends WriteoffRow>(
   return rows.filter(
     (r) =>
       r.date.startsWith(month.slice(0, 7)) &&
-      (kind === "all" || r.kind === kind) &&
       (pool === "all" ||
         (pool === "unassigned"
           ? r.poolState === "unassigned"
           : r.poolState === "assigned" && r.assignment?.pool === pool)) &&
       [
         r.name,
-        r.correspondent,
+        r.operator ?? "",
         r.reason,
         r.store,
         r.pool,

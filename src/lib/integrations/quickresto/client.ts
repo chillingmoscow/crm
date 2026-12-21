@@ -1595,10 +1595,13 @@ export async function listInvoicesByMarker(input: {
       ],
     },
   });
-  // Непонятный ответ — ошибка, а не «не найдено»: на «не найдено» отправка создала бы второй акт.
-  if (!Array.isArray(response)) throw new Error("Quick Resto не отдал список актов — проверим ещё раз");
+  // Список приходит массивом или в обёртке `data` (как в `discardListIds`). Непонятный или
+  // обрезанный ответ — ошибка, а не «не найдено»: на «не найдено» отправка создала бы второй акт.
+  const rows = Array.isArray(response) ? response : (response as { data?: unknown } | null)?.data;
+  if (!Array.isArray(rows) || rows.length >= 5000)
+    throw new Error("Quick Resto не отдал список актов — проверим ещё раз");
   const wanted = input.marker.replace(/^Sheerly:/, "");
-  return (response as QuickRestoWarehouseInvoice[]).filter(
+  return (rows as QuickRestoWarehouseInvoice[]).filter(
     (row) => typeof row.comment === "string" && findMarker(row.comment) === wanted,
   );
 }

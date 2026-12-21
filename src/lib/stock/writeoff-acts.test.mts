@@ -46,6 +46,21 @@ test("только что проведённый акт — «Проведён»
   assert.equal(gone.status, "Нет в источнике");
 });
 
+test("правка пересоздала черновик с тем же номером — акт у живой строки, не дважды", () => {
+  const gone = row("АС1", { id: "old", status: "Нет в источнике", native: { missing_at: "2026-12-21" } as WriteoffRow["native"] });
+  const got = merge([gone, row("АС1", { id: "new" })], [act("a", { qrNumbers: ["АС1"] })]);
+  assert.deepEqual(got.filter((r) => r.act).map((r) => r.id), ["new"]);
+  assert.equal(got.length, 2);
+});
+
+test("дату перенесли в другой месяц — акт стоит в новом, прежняя строка без него", () => {
+  const got = merge([row("АС1", { date: "2026-11-28" })], [act("a", { qrNumbers: ["АС1"] })]);
+  assert.deepEqual(got.map((r) => [r.date, r.act?.id]), [["2026-12-21", "a"], ["2026-11-28", undefined]]);
+  // Внутри месяца строка одна, дата — из акта.
+  const [same] = merge([row("АС1", { date: "2026-12-02" })], [act("a", { qrNumbers: ["АС1"] })]);
+  assert.equal(same.date, "2026-12-21");
+});
+
 test("быстрые фильтры: все, ждут проведения, мои", () => {
   const rows = merge([row("АС9", { status: "Проведён" })], [
     act("a", { qrNumbers: ["АС1"] }),

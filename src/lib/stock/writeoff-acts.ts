@@ -40,14 +40,22 @@ export function mergeActs(
   timezone: string,
 ): JournalRow[] {
   const byNumber = new Map(acts.flatMap((a) => a.qrNumbers.map((n) => [n, a] as const)));
+  // Правка пересоздаёт черновик, и Quick Resto отдаёт ему прежний номер: в журнале могут стоять
+  // и удалённый документ, и новый. Акт — у живого, а у пропавшего только если живого нет.
+  const alive = new Set(rows.filter((r) => !r.native?.missing_at).map((r) => `${r.name}:${r.date.slice(0, 7)}`));
   const found = new Set<string>();
   const merged: JournalRow[] = rows.map((row) => {
     const act = byNumber.get(row.name);
     if (!act) return row;
+    const date = dayIn(act.occurredAt, timezone);
+    // Дату акта перенесли в другой месяц, а журнал ещё помнит прежний черновик: строка не его.
+    if (row.date.slice(0, 7) !== date.slice(0, 7)) return row;
+    const missing = !!row.native?.missing_at;
+    if (missing && alive.has(`${row.name}:${row.date.slice(0, 7)}`)) return row;
     found.add(act.id);
     // Quick Resto в журнале мог отстать: у непроведённого и только что проведённого акта
-    // верен статус Sheerly. «Нет в источнике» не прячем.
-    return row.native?.missing_at ? { ...row, act } : { ...row, act, ...statusOf(act) };
+    // верны статус и дата Sheerly. «Нет в источнике» не прячем.
+    return missing ? { ...row, act } : { ...row, date, act, ...statusOf(act) };
   });
   for (const act of acts) {
     if (found.has(act.id)) continue;

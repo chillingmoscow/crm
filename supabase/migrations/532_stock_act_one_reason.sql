@@ -257,6 +257,10 @@ begin
   if tz is null then return false; end if;
   month := date_trunc('month', p_at at time zone tz)::date;
   if month >= date_trunc('month', now() at time zone tz)::date then return false; end if;
+  -- Месяц, которого в журнале не было (до начала учёта), ради одного акта не загружаем.
+  if not exists (select 1 from public.stock_writeoff_jobs j where j.venue_id = p_venue and j.month = date_trunc('month', p_at at time zone tz)::date) then
+    return false;
+  end if;
   return private.stock_enqueue_writeoffs(p_venue, month, true, null);
 end;
 $$;

@@ -28,8 +28,8 @@ import { useMonthActs, type ActsLoadState, type InitialMonthActs } from "./use-m
 
 type ActsResult = ActionResult<StockActCard[]>;
 
-/** Акты в Sheerly оформляют с декабря 2026: раньше листать нечего. */
-const MIN_MONTH = "2026-12-01";
+/** Акт можно оформить датой до года назад — на столько же листаем месяцы. */
+const MONTHS_BACK = 12;
 const NO_TARGETS = { departments: [], employees: [] };
 
 function shiftMonth(month: string, delta: number): string {
@@ -172,6 +172,7 @@ export function StockActsSection({
   const [openId, setOpenId] = useState<string | null>(null);
   const openAct = acts.find((a) => a.id === openId) ?? null;
   const shownAct = useExitValue(openAct);
+  const minMonth = shiftMonth(currentMonth, -MONTHS_BACK);
   const changeMonth = (next: string) => {
     setOpenId(null);
     setMonth(next);
@@ -187,7 +188,7 @@ export function StockActsSection({
           <PeriodStepper
             previous="Предыдущий месяц"
             next="Следующий месяц"
-            previousDisabled={month <= MIN_MONTH}
+            previousDisabled={month <= minMonth}
             nextDisabled={month >= currentMonth}
             onPrevious={() => changeMonth(shiftMonth(month, -1))}
             onNext={() => changeMonth(shiftMonth(month, 1))}
@@ -197,7 +198,7 @@ export function StockActsSection({
               prefix=""
               ariaLabel="Месяц актов"
               value={month}
-              min={MIN_MONTH}
+              min={minMonth}
               max={currentMonth}
               onChange={changeMonth}
             />

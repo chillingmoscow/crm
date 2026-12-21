@@ -651,8 +651,7 @@ with place as (
   select p.account_id, p.venue_id, p.from_store, p.to_store,
          jsonb_agg(jsonb_build_object('category', c.category, 'productId', i.id) order by c.o) as rules, count(*) as n
     from place p
-   cross join (values ('Стандарт', 'Табак / Стандарт', 1), ('Премиум', 'Табак / Премиум', 2), ('Парфюм', 'Табак / Парфюм', 3),
-                      ('Dogma', 'Табак / Баккара', 4)) c(category, product, o)
+   cross join (values ('Стандарт', 'Табак / Стандарт', 1), ('Премиум', 'Табак / Премиум', 2), ('Парфюм', 'Табак / Парфюм', 3)) c(category, product, o)
     join lateral (select x.id from public.ingredients x
                    where x.account_id = p.account_id and x.name = c.product and x.kind = 'ingredient' and x.archived_at is null
                    order by x.external_id limit 1) i on true
@@ -661,7 +660,7 @@ with place as (
 insert into public.stock_store_rules (account_id, venue_id, processing_templates)
 select account_id, venue_id, jsonb_build_array(jsonb_build_object('id', gen_random_uuid(), 'name', 'Табак: Сейф → Зал',
          'fromStore', from_store, 'toStore', to_store, 'rules', rules))
-  from result where n = 4
+  from result where n = 3
 on conflict (venue_id) do update set processing_templates = excluded.processing_templates;
 
 insert into public.role_permissions (role_id, permission_id, granted)

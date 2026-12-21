@@ -15,7 +15,8 @@ import hallSwapStatus from "./2026-12-20-hall-swap-status.ts";
 import mergeRecords from "./2026-12-20-merge-records.ts";
 import writeOff from "./2026-12-22-write-off.ts";
 import cooking from "./2026-12-23-cooking.ts";
+import actsSplit from "./2026-12-21-acts-split.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */
-export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus, mergeRecords, writeOff, cooking];
+export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus, mergeRecords, writeOff, cooking, actsSplit];

@@ -14,6 +14,8 @@ import {
   stationPinsTitle,
   stockActsOldestDetail,
   stockActsTitle,
+  unassignedWriteoffsDetail,
+  unassignedWriteoffsTitle,
   unassignedShiftsTitle,
 } from "./attention-text.ts";
 
@@ -86,9 +88,9 @@ test("ПИН для рабочей станции: число и имена", ()
 });
 
 test("акты Sheerly: сколько не проведено и самый старый", () => {
-  assert.equal(stockActsTitle(1), "Не проведено актов: 1");
-  assert.equal(stockActsTitle(5), "Не проведено актов: 5");
-  assert.equal(nb(stockActsTitle(1200)), "Не проведено актов: 1 200");
+  assert.equal(stockActsTitle(1, "writeoff"), "Не проведено списаний: 1");
+  assert.equal(stockActsTitle(5, "cooking"), "Не проведено приготовлений: 5");
+  assert.equal(nb(stockActsTitle(1200, "writeoff")), "Не проведено списаний: 1 200");
   const now = new Date("2026-12-20T09:00:00Z"); // 12:00 по Москве
   // Вчера 23:10 по Москве = 20:10 UTC.
   assert.equal(stockActsOldestDetail("2026-12-19T20:10:00Z", now, "Europe/Moscow"), "Самый старый — вчера, 23:10");
@@ -97,4 +99,15 @@ test("акты Sheerly: сколько не проведено и самый с�
   assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый — 17 декабря, 00:30");
   assert.equal(stockActsOldestDetail(null, now, "Europe/Moscow"), null);
   assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
+});
+
+test("неразнесённые списания: сколько всего и по месяцам", () => {
+  assert.equal(unassignedWriteoffsTitle(104), "Не разнесено списаний: 104");
+  assert.equal(
+    unassignedWriteoffsDetail([
+      { month: "2026-11", count: 67 },
+      { month: "2026-12", count: 37 },
+    ]),
+    "67 за ноябрь, 37 за декабрь. Выберите, кто платит: без этого удержание не посчитать",
+  );
 });

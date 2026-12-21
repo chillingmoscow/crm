@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 /** Скелетон по форме страницы: заголовок с кнопкой, подзаголовок, карточки актов. */
 export default function Loading() {
   return (
-    <PageFrame className="space-y-6" role="status" aria-label="Загружаем списания" aria-busy>
+    <PageFrame className="space-y-6" role="status" aria-label="Загружаем приготовления" aria-busy>
       <div className="flex items-center justify-between gap-3">
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-9 w-28" />

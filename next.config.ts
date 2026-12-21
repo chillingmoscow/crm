@@ -178,6 +178,8 @@ const nextConfig: NextConfig = {
       // Рабочий экран «Зарплаты» жил под адресом прототипа. Query (?month,
       // ?entry из уведомлений) переносится автоматически.
       { source: "/payroll-concept",          destination: "/people/payroll", permanent: true },
+      // Списание и приготовление разошлись по своим разделам «Документов».
+      { source: "/stock/acts",               destination: "/documents/writeoffs", permanent: true },
       { source: "/staff",                    destination: "/people/staff",  permanent: true },
       { source: "/staff/:path*",             destination: "/people/staff/:path*", permanent: true },
       { source: "/settings/roles",           destination: "/people/roles",  permanent: true },

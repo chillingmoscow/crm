@@ -108,7 +108,6 @@ export default async function DashboardPage({
         greeting={greeting}
         date={date}
         compare={showWeek ? mode : null}
-        canWriteOff={perms.has("stock.create_acts")}
       />
 
       <Suspense fallback={null}>

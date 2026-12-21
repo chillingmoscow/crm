@@ -23,11 +23,13 @@ import {
   CalendarPlus,
   ClipboardList,
   CirclePlus,
+  CookingPot,
   CornerDownLeft,
   FileBadge2,
   House,
   Keyboard,
   Moon,
+  PackageMinus,
   Receipt,
   Search,
   Sun,
@@ -287,6 +289,10 @@ function Palette({
       list.push({ id: "act:reservation", title: "Новый резерв", hint: "Резервы", icon: CalendarPlus, keywords: "бронь стол гость резерв", href: "/crm/hall?create=reservation", run: () => go("/crm/hall?create=reservation") });
     if (can("guest"))
       list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", href: "/crm/guests?create=1", run: () => go("/crm/guests?create=1") });
+    if (can("writeoff"))
+      list.push({ id: "act:writeoff", title: "Оформить списание", hint: "Акты списаний", icon: PackageMinus, keywords: "списать списание акт бой брак порча", href: "/documents/writeoffs?create=1", run: () => go("/documents/writeoffs?create=1") });
+    if (can("cooking"))
+      list.push({ id: "act:cooking", title: "Оформить приготовление", hint: "Акты приготовлений", icon: CookingPot, keywords: "приготовить приготовление акт заготовка полуфабрикат техкарта", href: "/documents/cooking?create=1", run: () => go("/documents/cooking?create=1") });
     if (can("casual"))
       list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", href: "/people/staff?add=casual", run: () => go("/people/staff?add=casual") });
     if (can("payrollPayment"))

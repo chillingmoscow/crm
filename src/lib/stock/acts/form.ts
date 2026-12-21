@@ -32,6 +32,30 @@ export type ActFormLine = {
 /** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
 export type ActKind = "writeoff" | "cooking";
 export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+/** Раздел «Документы» каждого вида: названия и подписи. */
+export const ACT_SECTION: Record<
+  ActKind,
+  { title: string; href: string; create: string; createShort: string; noAccess: string; queueEmpty: string; mineEmpty: string }
+> = {
+  writeoff: {
+    title: "Акты списаний",
+    href: "/documents/writeoffs",
+    create: "Оформить списание",
+    createShort: "Списать",
+    noAccess: "Нет доступа к актам списаний",
+    queueEmpty: "Новые списания сотрудников появятся здесь",
+    mineEmpty: "Здесь будут ваши списания за последние 30 дней",
+  },
+  cooking: {
+    title: "Акты приготовлений",
+    href: "/documents/cooking",
+    create: "Оформить приготовление",
+    createShort: "Приготовить",
+    noAccess: "Нет доступа к актам приготовлений",
+    queueEmpty: "Новые приготовления сотрудников появятся здесь",
+    mineEmpty: "Здесь будут ваши приготовления за последние 30 дней",
+  },
+};
 /** Подписи всех видов акта из базы (`stock_acts.kind`), включая «переработку» без формы. */
 const STORED_KIND_LABEL: Record<string, string> = { ...ACT_KIND_LABEL, processing: "Переработка" };
 /** Вид акта из базы: подпись или «Акт», если вид незнакомый. */

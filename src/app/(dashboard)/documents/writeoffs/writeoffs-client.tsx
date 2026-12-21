@@ -101,14 +101,9 @@ import { ActsQueue, type QueueState } from "./_components/acts-queue";
 import { ActCard } from "./_components/act-card";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import { unwrapAction } from "@/lib/actions/result";
+import { isPendingAct, type PendingActs } from "@/lib/stock/acts/pending";
 
 type WriteoffsTab = "journal" | "pending" | "mine";
-type PendingActs = { count: number; oldestAt: string | null };
-/**
- * Статусы, которые считает плашка (как `stock_acts_pending`): и «Проводится» — проведение,
- * прерванное сбоем Quick Resto, не закончено, пока его не повторят или не доведёт сверка.
- */
-const PENDING_STATUSES = new Set(["saved", "send_failed", "send_unknown", "pending", "posting"]);
 type MyActsState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 
 const definitions = [
@@ -261,7 +256,8 @@ export function WriteoffsClient({
   const [data, setData] = useState(initial),
     [month, setMonth] = useState(start.month),
     [kind, setKind] = useState(""),
-    [pool, setPool] = useState<WriteoffPoolFilter | "">(""),
+    // `?pool=unassigned` — кнопка «Разнести» на главной.
+    [pool, setPool] = useState<WriteoffPoolFilter | "">(params.get("pool") === "unassigned" ? "unassigned" : ""),
     [detail, setDetail] = useState<WriteoffRow | null>(start.detail),
     [busy, setBusy] = useState(false),
     [exporting, setExporting] = useState(false),
@@ -292,7 +288,7 @@ export function WriteoffsClient({
   const canSettings = data.permissions.includes("org.manage_venues");
   // Акты, оформленные в Sheerly: кнопка «Оформить списание» и вкладка «Мои акты».
   const canCreateActs = data.permissions.includes("stock.create_acts");
-  // Очередь «Ждут проведения» и плашка «Не проведено актов» — у того, кто проводит.
+  // Очередь «Ждут проведения» и плашка «Не проведено списаний» — у того, кто проводит.
   const canPostActs = data.permissions.includes("stock.post_acts");
   const [tab, setTab] = useState<WriteoffsTab>(() => {
     const wanted = params.get("tab");
@@ -306,7 +302,7 @@ export function WriteoffsClient({
   const reloadMyActs = useCallback(async () => {
     setMyActsState((s) => (s.kind === "error" ? { kind: "loading" } : s));
     try {
-      setMyActs(unwrapAction(await loadMyStockActs(initial.venueId)));
+      setMyActs(unwrapAction(await loadMyStockActs(initial.venueId, "writeoff")));
       setMyActsState({ kind: "ready" });
     } catch (e) {
       setMyActsState({
@@ -328,12 +324,12 @@ export function WriteoffsClient({
     setQueueState((s) => (s.kind === "error" ? { kind: "loading" } : s));
     try {
       const [waiting, posted] = await Promise.all([
-        loadStockActsQueue(initial.venueId).then(unwrapAction),
-        loadPostedStockActs(initial.venueId).then(unwrapAction),
+        loadStockActsQueue(initial.venueId, "writeoff").then(unwrapAction),
+        loadPostedStockActs(initial.venueId, "writeoff").then(unwrapAction),
       ]);
       setQueue(waiting);
       setPostedActs(posted);
-      const counted = waiting.filter((a) => PENDING_STATUSES.has(a.status));
+      const counted = waiting.filter((a) => isPendingAct(a.status));
       setPendingActs({
         count: counted.length,
         oldestAt: counted.map((a) => a.occurredAt).sort()[0] ?? null,
@@ -357,6 +353,7 @@ export function WriteoffsClient({
   const editFromQueue = useRef(false);
   const actSheet = useStockActSheet({
     venueId: initial.venueId,
+    kind: "writeoff",
     onSaved: async () => {
       if (editFromQueue.current) {
         editFromQueue.current = false;
@@ -368,10 +365,18 @@ export function WriteoffsClient({
       if (canPostActs) await reloadQueue();
     },
   });
-  const openNewAct = () => {
+  const openSheet = actSheet.openNew;
+  const openNewAct = useCallback(() => {
     editFromQueue.current = false;
-    actSheet.openNew();
-  };
+    openSheet();
+  }, [openSheet]);
+  // `?create=1` (быстрое действие в поиске) открывает форму один раз и убирается из адреса.
+  const createRequested = params.get("create") === "1";
+  useEffect(() => {
+    if (!createRequested) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (canCreateActs) openNewAct();
+  }, [createRequested, canCreateActs, openNewAct]);
   /** После действия в карточке: очередь, «Мои акты» (если открывались) и журнал месяца. */
   const afterActChange = async () => {
     await Promise.all([
@@ -812,7 +817,7 @@ export function WriteoffsClient({
   const journal = tab === "journal";
   const header = (
     <TablePageHeader
-      title="Списания"
+      title="Акты списаний"
       count={
         !journal
           ? undefined
@@ -1017,7 +1022,7 @@ export function WriteoffsClient({
           className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
         >
           <p>
-            {stockActsTitle(pendingActs.count)}.{pendingDetail ? ` ${pendingDetail}.` : ""}
+            {stockActsTitle(pendingActs.count, "writeoff")}.{pendingDetail ? ` ${pendingDetail}.` : ""}
           </p>
           <Button
             variant="outline"
@@ -1248,7 +1253,7 @@ export function WriteoffsClient({
     <PageFrame
       className={cn("space-y-4", selectedRows.length > 0 && "pb-28 md:pb-24")}
     >
-      <Breadcrumbs items={[{ label: "Документы" }, { label: "Списания" }]} />
+      <Breadcrumbs items={[{ label: "Документы" }, { label: "Акты списаний" }]} />
       {header}
       {canCreateActs || canPostActs ? (
         <Tabs
@@ -1261,7 +1266,7 @@ export function WriteoffsClient({
         >
           <TabsRow
             tabs={
-              <TabsList aria-label="Списания">
+              <TabsList aria-label="Акты списаний">
                 <TabsTrigger value="journal">Журнал</TabsTrigger>
                 {canPostActs && (
                   <TabsTrigger value="pending">
@@ -1295,6 +1300,7 @@ export function WriteoffsClient({
           {canCreateActs && (
             <TabsContent value="mine" className="!mt-0">
               <MyActs
+                kind="writeoff"
                 acts={myActs ?? []}
                 state={myActs === null && myActsState.kind === "ready" ? { kind: "loading" } : myActsState}
                 onRetryLoad={() => void reloadMyActs()}

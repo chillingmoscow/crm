@@ -271,6 +271,31 @@ Content-Type: application/json; charset=utf-8
 | Отменить проведение | `warehouse.documents.cooking/action` | POST | то же тело с `actionName:"unprocess"`. Ответ 200 (`version:3`); первый же `read` — уже `processed:false`, `UNPROCESSED`, `version:4` (состояния `CANCELLING` не застали). Строки и расход не тронуты |
 | Удалить акт | `warehouse.documents.cooking/remove` | **DELETE с телом** | query `mode=previous30Days`, `contextModule=warehouse.documents.items.cooking` + общие; тело — шапка из свежего back-office `read`. Ответ 200 — `deleted:true`; back-office `read` — `deleted:true`, `version:5`. Public `read` удалённый акт отдаёт по-прежнему и без поля `deleted` — как у списания |
 
+### Операции над актом переработки (backoffice)
+
+Проверено 2026-12-21, тестовый акт АП1168 (id 11082, комментарий `Sheerly:test-processing`):
+1 г «Стандарт / Sebero / Vanilla» (SingleProduct 2376) со склада 16 «Кальяны / Сейф» в
+«Табак / Стандарт» (417) на складе 2 «Кальяны / Зал» — создан, проведён, распроведён, удалён.
+Класс акта — `ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice`
+(далее `…ProcessingInvoice`), что ушло — `…documents.items.processing.components.ProcessingComponent`,
+что получилось — `…documents.items.processing.ProcessingInvoiceItem`. Общие query записи — те же,
+что у списания. Тела строит `src/lib/stock/acts/qr-body.ts`.
+
+| Операция | Путь | Метод | Особенности (проверено 2026-12-21, тестовый акт АП1168) |
+| --- | --- | --- | --- |
+| Номер нового акта | `warehouse.documents.processing/preinit?className=…ProcessingInvoice` | GET | «АП1168», не резервирует: после удаления акта отдал тот же номер |
+| Создать акт | `warehouse.documents.processing/create` | POST | тело как у приготовления, плюс `extraExpenses:0`; `fromStore` — откуда, `store` — куда. С `timeZone=-180` дата сохранилась ровно как прислана (n8n слал `timeZone=0`, и его акты стоят на 3 часа раньше) |
+| Добавить строку | `warehouse.documents.items.processing.components/create` | POST | **и для того, что ушло, и для результата** — отличается только `className`. Тело `{className, product, measureUnit, actualAmount, effectiveAmount}` (оба количества одинаковые), у результата ещё `percentCostPriceSum:100`. Ответ несёт `storeQuantity`: у компонента — остаток на складе «откуда», у результата — на складе «куда» |
+| Прочитать акт | `warehouse.documents.processing/read?id=&className=…` | GET | шапка; строк нет. `totalSum` — себестоимость компонентов |
+| Строки | `warehouse.documents.items.processing.components/select` (ушло) и `warehouse.documents.items.processing/select` (получилось) с `ownerContextId` / `ownerContextClassName` | GET | у каждой строки `product`, `actualAmount`, `storeQuantity` |
+| Найти по метке | `warehouse.documents.processing/select?mode=previous30Days…`; для старых дат — публичный `list` | GET | оба отдают `comment`, `fromStore`, `store`; удалённых актов в них нет |
+| Провести / отменить | `warehouse.documents.processing/action` | POST | как у приготовления: первый `read` сразу `PROCESSED` / `UNPROCESSED`. Остатки обоих складов двигаются и возвращаются сразу |
+| Удалить акт | `warehouse.documents.processing/remove` | **DELETE с телом** | `contextModule=warehouse.documents.items.processing`, тело — свежий `read` |
+
+**Остатки склада одним запросом** — `warehouse.store.products/select?ownerContextId=<id склада>&ownerContextClassName=…store.Store&start=0&count=1000`
+(GET, 331 позиция сейфа за 0,8 с). Строка: `productId`, `productQuantityMU` — остаток в единице
+позиции (`measureUnitName`), `dtype`. Позиции с нулевой историей на складе в ответ не попадают.
+
 ### Техкарта: где взять состав
 
 Проверено 2026-12-20 (чтение; тестовый акт ПР799 и 12 настоящих актов приготовления за
@@ -304,7 +329,8 @@ Content-Type: application/json; charset=utf-8
   (`warehouse.nomenclature.{dish,semiproduct,mods}/read?id=&className=`), публичный `list` его не
   отдаёт, а в `cardProduct` строки техкарты оно ненастоящее (у всех `BYROUTING`). Проверено
   21.12.2026: акт АС2488, блюдо «Сироп / Сахар» с третьим методом и остатком 0 списало 0,01 л
-  сиропа, остаток блюда остался 0. `BYNULL` в акте списания вживую не проверяли. Расчёт —
+  сиропа, остаток блюда остался 0. `BYNULL` проверен вживую
+  21.12.2026: акт списания провёлся, со склада ничего не ушло. Расчёт —
   `src/lib/stock/acts/withdraw.ts`.
 - **`storeQuantity` в `routecard/select` — в килограммах**, а не в единицах компонента: делить на
   `cardProductEffectiveRatio` (0,50986 кг сиропа = 0,56651 л).

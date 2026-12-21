@@ -90,6 +90,8 @@ export type ProcessingProduct = ActProductOption & { stock: number | null };
 export type ProcessingProducts = { products: ProcessingProduct[]; stockError: string | null };
 
 const MY_ACTS_DAYS = 30;
+/** Дольше форма переработки остатков не ждёт: без них позиции уже можно искать и отправлять. */
+const STOCK_WAIT_MS = 6_000;
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
 /** У каждого вида свой раздел: он читает только свои акты. */
@@ -787,8 +789,8 @@ async function templateViews(accountId: string, templates: ProcessingTemplate[])
 
 /**
  * Позиции шаблона переработки сразу списком — поиск по ним идёт на устройстве, без запроса на
- * каждую букву. Остаток склада «откуда» — из Quick Resto одним запросом; не ответил — позиции
- * всё равно есть, без остатков (`stockError`).
+ * каждую букву. Остаток склада «откуда» — из Quick Resto одним запросом; не ответил за
+ * `STOCK_WAIT_MS` — позиции всё равно есть, без остатков (`stockError`).
  */
 export async function loadProcessingProducts(venueId: string, templateId: string) {
   return actionResult(async (): Promise<ProcessingProducts> => {
@@ -804,10 +806,15 @@ export async function loadProcessingProducts(venueId: string, templateId: string
     const template = parseProcessingTemplates(settings.data?.processing_templates).find((t) => t.id === templateId);
     if (!template) throw new Error("Шаблон переработки изменился — откройте форму заново");
     const admin = asLooseDb(createAdminClient());
-    const stockRead = readStoreStock({ accountId: s.accountId, venueId: s.venueId, storeExternalId: template.fromStore }).then(
-      (stock) => ({ stock, error: null }),
-      (error: unknown) => ({ stock: null, error: qrErrorText(error) }),
-    );
+    const stockRead = Promise.race([
+      readStoreStock({ accountId: s.accountId, venueId: s.venueId, storeExternalId: template.fromStore }).then(
+        (stock) => ({ stock, error: null }),
+        (error: unknown) => ({ stock: null, error: qrErrorText(error) }),
+      ),
+      new Promise<{ stock: null; error: string }>((resolve) =>
+        setTimeout(() => resolve({ stock: null, error: "Quick Resto не ответил вовремя" }), STOCK_WAIT_MS),
+      ),
+    ]);
     const rows = (
       await fetchAllRows<ProductRow & { external_id: string }>(() =>
         admin

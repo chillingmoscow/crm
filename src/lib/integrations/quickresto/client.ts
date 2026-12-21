@@ -2371,37 +2371,28 @@ const STORE_PRODUCTS_MODULE = "warehouse.store.products";
 
 /**
  * Остатки склада одним запросом: id товара Quick Resto → остаток в единице товара. Позиции,
- * которых на складе никогда не было, в ответ не попадают.
+ * которых на складе никогда не было, в ответ не попадают. Листать нельзя: раздел не смотрит на
+ * `start` и на любую «страницу» отдаёт весь список (проверено на проде 21.12.2026).
  */
 export async function listStoreStockBackOffice(
   input: BackOfficeAuth & { storeExternalId: number },
 ): Promise<Map<number, number>> {
-  const pageSize = 1000;
-  const { rows, stopped } = await scanPages<Record<string, unknown>>(
-    async (start) => {
-      const response = await callQuickRestoBackOfficeData<
-        QuickRestoBackOfficeSelectResponse<Record<string, unknown>>
-      >({
-        layerName: input.layerName,
-        baseUrl: input.baseUrl,
-        authorization: input.authorization,
-        path: `${STORE_PRODUCTS_MODULE}/select`,
-        query: {
-          start,
-          count: pageSize,
-          ownerContextId: input.storeExternalId,
-          ownerContextClassName: STORE_CLASS,
-          businessDayOffsetInMs: 32_400_000,
-          timeZone: input.timeZoneOffset,
-        },
-      });
-      return backOfficeSelectRows(response).rows;
+  const response = await callQuickRestoBackOfficeData<QuickRestoBackOfficeSelectResponse<Record<string, unknown>>>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${STORE_PRODUCTS_MODULE}/select`,
+    query: {
+      start: 0,
+      count: 5000,
+      ownerContextId: input.storeExternalId,
+      ownerContextClassName: STORE_CLASS,
+      businessDayOffsetInMs: 32_400_000,
+      timeZone: input.timeZoneOffset,
     },
-    { pageSize, maxPages: 20 },
-  );
-  if (stopped === "cap") throw new Error("Не удалось прочитать остатки склада Quick Resto до конца");
+  });
   const stock = new Map<number, number>();
-  for (const row of rows)
+  for (const row of backOfficeSelectRows(response).rows)
     if (typeof row.productId === "number" && typeof row.productQuantityMU === "number")
       stock.set(row.productId, row.productQuantityMU);
   return stock;

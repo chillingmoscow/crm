@@ -294,7 +294,8 @@ Content-Type: application/json; charset=utf-8
 
 **Остатки склада одним запросом** — `warehouse.store.products/select?ownerContextId=<id склада>&ownerContextClassName=…store.Store&start=0&count=1000`
 (GET, 331 позиция сейфа за 0,8 с). Строка: `productId`, `productQuantityMU` — остаток в единице
-позиции (`measureUnitName`), `dtype`. Позиции с нулевой историей на складе в ответ не попадают.
+позиции (`measureUnitName`), `dtype`. **Листать нельзя**: `start` раздел не учитывает и на `start=1000`
+отдаёт тот же полный список (проверено 21.12.2026), поэтому запрос один. Позиции с нулевой историей на складе в ответ не попадают.
 
 ### Техкарта: где взять состав
 

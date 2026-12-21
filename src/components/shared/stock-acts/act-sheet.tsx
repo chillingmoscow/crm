@@ -222,6 +222,19 @@ export function useStockActSheet({
     if (open && reasons.kind === "idle") loadReasons();
   }, [open, reasons.kind, loadReasons]);
 
+  // Шаблоны переработки могли поменять, пока страница открыта (экран станции — весь день):
+  // перечитываем при каждом открытии формы. Не вышло — работаем с теми, что есть.
+  useEffect(() => {
+    if (!open || kind !== "processing") return;
+    let active = true;
+    loadActFormOptions(venueId, kind)
+      .then((r) => active && r.ok && setReasons({ kind: "ready", setup: r.data }))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, kind, venueId]);
+
   // Переработка: позиции шаблона с остатком склада — сразу все, поиск по ним на устройстве.
   // Читаются при каждом открытии формы: остаток мог измениться.
   const template =

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { StockActCard } from "./acts/card.ts";
-import { actsViewRows, actSummary, lineAmounts, mergeActs } from "./writeoff-acts.ts";
+import { actsViewOptions, actsViewRows, lineAmounts, mergeActs } from "./writeoff-acts.ts";
 import type { WriteoffRow } from "./writeoff-view.ts";
 
 const row = (name: string, over: Partial<WriteoffRow> = {}): WriteoffRow => ({
@@ -75,8 +75,12 @@ test("быстрые фильтры: все, ждут проведения, мо
   assert.deepEqual(actsViewRows(rows, "mine", null), []);
 });
 
-test("краткое описание акта", () => {
-  assert.equal(actSummary(act("a")), "Анна · Молоко, Сироп и ещё 1");
+test("фильтр «Акты»: варианты по правам, ноль не пишем", () => {
+  assert.deepEqual(
+    actsViewOptions({ canPost: true, canCreate: true, pending: 2, mine: 0 }).map((o) => o.label),
+    ["Все акты", "Ждут проведения · 2", "Мои акты"],
+  );
+  assert.deepEqual(actsViewOptions({ canPost: false, canCreate: true, pending: 2, mine: 1 }).map((o) => o.value), ["", "mine"]);
 });
 
 test("суммы позиций сходятся с суммой акта, если разница — доли копейки", () => {

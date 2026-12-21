@@ -18,7 +18,7 @@ import { MyActsSection, StockActsSection } from "./stock-acts-section";
 /**
  * Раздел актов одного вида: «Акты приготовлений» целиком и «Акты списаний» у того, кому журнал
  * Quick Resto не открыт (сотрудник на телефоне и на станции). Кто оформляет, видит свои акты;
- * кто проводит — все акты месяца и быстрые фильтры.
+ * кто проводит — все акты месяца и фильтр по ним.
  */
 export async function StockActsPage({ kind }: { kind: ActKind }) {
   if (!(await getCachedUser())) redirect("/login");

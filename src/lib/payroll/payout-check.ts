@@ -11,7 +11,7 @@ import { carryAlert, kpiAlert, reconcileAlert, rub, salesPlanAlert, transferAler
 import { permissionRecipients } from "@/lib/notifications/recipients";
 import { KPI_START } from "./kpi";
 import { kpiMonthPeople, reviewNeedsRecount, termsWithPlan } from "./kpi-month";
-import { carryItems, carryWaiting, lateCarryItems, lateCarryTarget } from "./payout-carry";
+import { carryItems, carryWaiting, lateCarryTarget } from "./payout-carry";
 import {
   buildContext,
   cashPlan,
@@ -406,23 +406,23 @@ async function carryLate(s: VenueHandle, _data: PayoutSourceData, _today: string
   const names = new Map(data.employees.map((e) => [e.id, e.name]));
   for (const p of plans.data ?? []) {
     const rows = await planRows(s, p.id);
-    const { items, held } = lateCarryItems(data, p.month, target, rows.map((row) => row.employee_id));
-    let reasons = held.map((h) => ({ employee_id: h.employee_id as string | null, reason: h.hold }));
+    const { items, held } = carryItems(data, p.month, rows.map((row) => row.employee_id), target);
+    let reasons: { employee_id: string | null; reason: string }[] = [];
     let carried: CarryResponse["carried"] = [];
-    if (items.length) {
+    if (items.length || held.length) {
       const r = await s.admin.rpc("payroll_payout_carry_late_system", {
         p_account: s.accountId,
         p_venue: s.venueId,
         p_plan: p.id,
         p_to: target,
-        p_items: items,
+        p_items: [...items, ...held],
       });
       if (r.error) {
         reasons = [{ employee_id: null, reason: errorText(r.error, "перенос не удался, повторим завтра") }];
       } else {
         const response = r.data as Omit<CarryResponse, "done">;
         carried = response.carried;
-        reasons.push(...response.blocked.map((b) => ({ employee_id: b.employee_id, reason: errorText({ message: b.reason }, "перенос не удался, повторим завтра") })));
+        reasons = response.blocked.map((b) => ({ employee_id: b.employee_id, reason: errorText({ message: b.reason }, "перенос не удался, повторим завтра") }));
       }
     }
     if (carried.length) {

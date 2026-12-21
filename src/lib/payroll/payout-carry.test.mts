@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { carryItems, carryWaiting, lateCarryItems, lateCarryTarget } from "./payout-carry.ts";
+import { carryItems, carryWaiting, lateCarryTarget } from "./payout-carry.ts";
 import type { Accrual, Allocation, OfficialExpected, PayEmployee, Payment, PayrollTransfer } from "./types.ts";
 
 const MONTH = "2026-11-01";
@@ -99,9 +99,9 @@ function transfer(employee_id: string, amount: number, over: Partial<PayrollTran
 
 test("поздняя поправка: переносится только разница, сразу в месяц без выплат", () => {
   // Остаток 3000 перенесли, потом поставили удержание на 1200.
-  const { items, held } = lateCarryItems(
+  const { items, held } = carryItems(
     data({ accruals: [accrual("gamlet", 98800)], paid: [paid("gamlet", 97000)], transfers: [transfer("gamlet", 3000)] }),
-    MONTH, "2027-01-01", ["gamlet"],
+    MONTH, ["gamlet"], "2027-01-01",
   );
   assert.deepEqual(held, []);
   assert.deepEqual(items, [
@@ -110,25 +110,14 @@ test("поздняя поправка: переносится только ра�
 });
 
 test("поздняя поправка: после неё переносить снова нечего", () => {
-  const { items } = lateCarryItems(
+  const { items } = carryItems(
     data({
       accruals: [accrual("gamlet", 98800)], paid: [paid("gamlet", 97000)],
       transfers: [transfer("gamlet", 3000), transfer("gamlet", -1200, { to_month: "2027-01-01", created_at: "2026-12-21T07:00:00Z" })],
     }),
-    MONTH, "2027-01-01", ["gamlet"],
+    MONTH, ["gamlet"], "2027-01-01",
   );
   assert.deepEqual(items, []);
-});
-
-test("поздняя поправка: отменённый вручную перенос сами не возвращаем", () => {
-  const input = (transfers: PayrollTransfer[]) =>
-    lateCarryItems(data({ accruals: [accrual("gamlet", 100000)], paid: [paid("gamlet", 97000)], transfers }), MONTH, "2026-12-01", ["gamlet"]).items.length;
-  assert.equal(input([transfer("gamlet", 3000, { state: "cancelled" })]), 0);
-  // После отмены перенесли снова часть — дальше работает как обычно.
-  assert.equal(input([
-    transfer("gamlet", 3000, { state: "cancelled" }),
-    transfer("gamlet", 1000, { created_at: "2026-12-18T07:00:00Z" }),
-  ]), 1);
 });
 
 test("поздняя поправка: цель — месяц после последнего перенесённого", () => {

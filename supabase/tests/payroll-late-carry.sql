@@ -110,4 +110,48 @@ begin
   perform pg_temp.check(not has_function_privilege('authenticated', 'public.payroll_payout_carry_late_system(uuid, uuid, uuid, date, jsonb)', 'execute'), 'команда только для сервера');
 end $$;
 
+-- ── 7. Отменённый вручную перенос не возвращается ──────────
+do $$
+declare r jsonb; anna uuid := pg_temp.fx('anna');
+begin
+  -- now() внутри транзакции один на всех: расставляем время переносов сами.
+  update public.payroll_transfers t set created_at = now() - interval '1 hour' * (10 - x.n)
+    from (select id, row_number() over (order by amount desc) n from public.payroll_transfers where employee_id = anna) x
+   where x.id = t.id;
+  -- Отменили первый перенос (+1000), поправки после него остались.
+  update public.payroll_transfers set state = 'cancelled', cancelled_at = now() where employee_id = anna and amount = 1000;
+  r := pg_temp.late('2027-01-01', 1000);
+  perform pg_temp.check(r->'carried' = '[]'::jsonb and r->'blocked' = '[]'::jsonb and pg_temp.balance('2026-11-01') = 1000,
+    'отменили первый перенос из трёх — остаток остаётся в месяце, карточки нет');
+  -- Человек сам перенёс часть после отмены — автоматика снова работает.
+  insert into public.payroll_transfers(account_id, venue_id, employee_id, from_month, to_month, amount, reason, request_key, input_snapshot, created_by, created_at)
+  select account_id, venue_id, employee_id, from_month, to_month, 400, 'Вручную', gen_random_uuid(), '{}', created_by, now() + interval '1 minute'
+    from public.payroll_transfers where employee_id = anna and amount = 1000;
+  r := pg_temp.late('2027-01-01', 600);
+  perform pg_temp.check(jsonb_array_length(r->'carried') = 1 and pg_temp.balance('2026-11-01') = 0, 'после ручного переноса поправки снова идут сами');
+end $$;
+
+-- ── 8. План ждёт одного — поправки остальных не стоят ──────
+do $$
+declare r jsonb; anna uuid := pg_temp.fx('anna'); oleg uuid := pg_temp.fx('oleg'); items jsonb;
+begin
+  delete from public.payroll_transfers where employee_id = anna;
+  update public.payroll_payout_plans set carried_at = null where id = pg_temp.fx('plan');
+  insert into public.payroll_payout_rows(account_id, venue_id, plan_id, employee_id, amount) values (pg_temp.fx('a'), pg_temp.fx('v'), pg_temp.fx('plan'), oleg, 0);
+  update public.payroll_accruals set salary = 1000 where employee_id = anna and business_date = '2026-11-10';
+  items := jsonb_build_array(jsonb_build_object('employee_id', oleg, 'hold', 'выход на проверке'));
+  r := public.payroll_payout_carry_system(pg_temp.fx('a'), pg_temp.fx('v'), pg_temp.fx('plan'), items || jsonb_build_object('employee_id', anna, 'amount', 1000));
+  perform pg_temp.check(jsonb_array_length(r->'carried') = 1 and not (r->>'done')::boolean, 'Анну перенесли, план ждёт Олега');
+  update public.payroll_accruals set salary = 700 where employee_id = anna and business_date = '2026-11-10';
+  r := public.payroll_payout_carry_system(pg_temp.fx('a'), pg_temp.fx('v'), pg_temp.fx('plan'), items || jsonb_build_object('employee_id', anna, 'amount', -300));
+  perform pg_temp.check(jsonb_array_length(r->'carried') = 1 and jsonb_array_length(r->'blocked') = 1
+    and pg_temp.balance('2026-11-01') = 0 and pg_temp.balance('2026-12-01') = 700, 'позднее удержание Анны перенеслось, хотя Олег ещё ждёт');
+  r := public.payroll_payout_carry_system(pg_temp.fx('a'), pg_temp.fx('v'), pg_temp.fx('plan'), items || jsonb_build_object('employee_id', anna, 'amount', -300));
+  perform pg_temp.check(jsonb_array_length(r->'carried') = 0 and pg_temp.balance('2026-12-01') = 700, 'повтор не задваивает');
+  -- Перенос Анны отменили вручную: план завершается, остаток не возвращается.
+  update public.payroll_transfers set state = 'cancelled', cancelled_at = now() + interval '1 minute' where employee_id = anna and amount = 1000;
+  r := public.payroll_payout_carry_system(pg_temp.fx('a'), pg_temp.fx('v'), pg_temp.fx('plan'), jsonb_build_array(jsonb_build_object('employee_id', anna, 'amount', 1000)));
+  perform pg_temp.check((r->>'done')::boolean and r->'carried' = '[]'::jsonb and pg_temp.balance('2026-11-01') = 1000, 'отменённый вручную перенос план не держит и не возвращается');
+end $$;
+
 rollback;

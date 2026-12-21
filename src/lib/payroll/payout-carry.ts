@@ -9,11 +9,13 @@
 //
 // Месяц после этого не закрывается: списание разнесли позже, поправили смену,
 // премию или KPI, внесли либо отменили выплату — остаток M снова не ноль.
-// Такую поправку довозит поздний перенос (`lateCarryItems`).
+// Такую поправку довозит поздний перенос: тот же `carryItems`, но в месяц
+// `lateCarryTarget`. Отменённые вручную переносы пропускает база
+// (`private.payroll_transfer_kept`, 530) — одно правило для обоих переносов.
 
 import { round, statementRows, transferableBalance } from "./calculate.ts";
 import { transferReason } from "./transfer-reason.ts";
-import type { PayrollData, PayrollTransfer } from "./types.ts";
+import type { PayrollData } from "./types.ts";
 
 export type CarryRow = { employee_id: string; amount: number; issued: number; state: string };
 export type CarryWaiting = { employee_id: string; remainder: number };
@@ -82,26 +84,4 @@ export function carryItems(
 export function lateCarryTarget(carriedMonths: string[]): string | null {
   const last = [...carriedMonths].sort().at(-1);
   return last ? nextMonth(last) : null;
-}
-
-/** Последний перенос из месяца человек отменил: остаток оставлен там намеренно, сами его не трогаем. */
-function keptByHand(transfers: PayrollTransfer[], employeeId: string, month: string): boolean {
-  const last = transfers
-    .filter((t) => t.employee_id === employeeId && t.from_month === month)
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    .at(-1);
-  return last?.state === "cancelled";
-}
-
-/**
- * Поправки месяца, остаток которого уже перенесён: то же, что `carryItems`, но в
- * `target` и без тех, у кого перенос из этого месяца отменили вручную.
- */
-export function lateCarryItems(
-  data: Parameters<typeof carryItems>[0],
-  month: string,
-  target: string,
-  employeeIds: string[],
-): { items: CarryItem[]; held: CarryHold[] } {
-  return carryItems(data, month, employeeIds.filter((id) => !keptByHand(data.transfers, id, month)), target);
 }

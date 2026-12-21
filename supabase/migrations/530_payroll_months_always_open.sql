@@ -9,7 +9,9 @@
 -- 2. public.payroll_kpi_save (последнее тело — 491, на проде совпадает) — без отказов
 --    «период зафиксирован» и «остаток уже перенесён»: поправку KPI довезёт п. 3.
 -- 3. public.payroll_payout_carry_late_system — перенос того, что изменилось в месяце
---    уже после автопереноса остатка (409 переносит один раз на план).
+--    уже после автопереноса остатка (409 переносит один раз на план), и
+--    public.payroll_payout_carry_system (последнее тело — 409) — то же для уже
+--    перенесённых сотрудников, пока план ждёт кого-то другого.
 --
 -- Без своих begin/commit: применять одной транзакцией (psql -1).
 
@@ -233,6 +235,91 @@ grant execute on function public.payroll_kpi_save(jsonb) to authenticated;
 -- переносим его в p_to, месяц, который ещё не рассчитан. Сумму считает приложение (она
 -- знает об ожидаемой официальной части), а payroll_transfer_core не даёт перенести
 -- больше остатка: повтор и параллельный запуск получают отказ, а не второй перенос.
+
+-- Человек отменил перенос из месяца и сам больше ничего не переносил: остаток оставлен
+-- намеренно, автоматика его не возвращает. Смотрим на время отмены, а не создания:
+-- отменить могут и первый перенос, когда после него уже была поправка.
+create or replace function private.payroll_transfer_kept(p_employee uuid, p_month date)
+returns boolean language sql stable security definer set search_path = public, pg_catalog as $$
+  select exists (
+    select 1 from public.payroll_transfers c
+    where c.employee_id = p_employee and c.from_month = p_month and c.state = 'cancelled'
+      and not exists (
+        select 1 from public.payroll_transfers t
+        where t.employee_id = c.employee_id and t.from_month = c.from_month and t.state = 'posted'
+          and t.created_at > coalesce(c.cancelled_at, c.created_at))
+  )
+$$;
+revoke all on function private.payroll_transfer_kept(uuid, date) from public, anon, authenticated;
+
+-- Поздних переносов у сотрудника за месяц бывает несколько: ключ — по их счёту.
+create or replace function private.payroll_late_carry_key(p_plan uuid, p_employee uuid, p_month date)
+returns uuid language sql stable security definer set search_path = public, pg_catalog as $$
+  select md5('payout-carry-late:' || p_plan::text || ':' || p_employee::text || ':' || count(*))::uuid
+    from public.payroll_transfers where employee_id = p_employee and from_month = p_month
+$$;
+revoke all on function private.payroll_late_carry_key(uuid, uuid, date) from public, anon, authenticated;
+
+create or replace function public.payroll_payout_carry_system(p_account uuid, p_venue uuid, p_plan uuid, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public, pg_catalog as $$
+declare
+  plan public.payroll_payout_plans;
+  item jsonb;
+  emp uuid;
+  amount numeric;
+  k uuid;
+  x uuid;
+  carried jsonb := '[]'::jsonb;
+  blocked jsonb := '[]'::jsonb;
+begin
+  if jsonb_typeof(p_items) <> 'array' then raise exception 'Нет списка переноса';end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_venue::text,0));
+  select * into plan from public.payroll_payout_plans
+   where id = p_plan and account_id = p_account and venue_id = p_venue for update;
+  if plan.id is null then raise exception 'План недоступен';end if;
+  if plan.state <> 'approved' or plan.payout_no <> 2 then raise exception 'Переносится только утверждённый план второй выплаты';end if;
+  if plan.approved_by is null then raise exception 'У плана нет утвердившего';end if;
+  if plan.carried_at is not null then return jsonb_build_object('carried', carried, 'blocked', blocked, 'done', true);end if;
+  for item in select * from jsonb_array_elements(p_items) loop
+    emp := (item->>'employee_id')::uuid;
+    amount := (item->>'amount')::numeric;
+    if coalesce(trim(item->>'hold'), '') <> '' then
+      blocked := blocked || jsonb_build_object('employee_id', emp, 'reason', trim(item->>'hold'));
+      continue;
+    end if;
+    if not exists (select 1 from public.payroll_payout_rows where plan_id = plan.id and employee_id = emp) then
+      blocked := blocked || jsonb_build_object('employee_id', emp, 'reason', 'Сотрудника нет в плане');
+      continue;
+    end if;
+    k := md5('payout-carry:' || plan.id::text || ':' || emp::text)::uuid;
+    -- Уже переносили, а план ждёт кого-то другого: переносим появившуюся разницу, как
+    -- поздний перенос. Отменили вручную — остаток оставлен намеренно, план он не держит.
+    if exists (select 1 from public.payroll_transfers where venue_id = p_venue and request_key = k) then
+      if private.payroll_transfer_kept(emp, plan.month) then continue; end if;
+      k := private.payroll_late_carry_key(plan.id, emp, plan.month);
+    end if;
+    begin
+      x := private.payroll_transfer_core(jsonb_build_object(
+        'request_key', k,
+        'employee_id', emp,
+        'from_month', plan.month,
+        'to_month', (plan.month + interval '1 month')::date,
+        'amount', amount,
+        'reason', coalesce(nullif(trim(item->>'reason'), ''), 'Остаток после второй выплаты')
+      ), p_account, p_venue, plan.approved_by);
+      carried := carried || jsonb_build_object('employee_id', emp, 'amount', amount, 'transfer_id', x);
+    exception when others then
+      blocked := blocked || jsonb_build_object('employee_id', emp, 'reason', sqlerrm);
+    end;
+  end loop;
+  if jsonb_array_length(blocked) = 0 then
+    update public.payroll_payout_plans set carried_at = now() where id = plan.id;
+  end if;
+  return jsonb_build_object('carried', carried, 'blocked', blocked, 'done', jsonb_array_length(blocked) = 0);
+end $$;
+revoke all on function public.payroll_payout_carry_system(uuid, uuid, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.payroll_payout_carry_system(uuid, uuid, uuid, jsonb) to service_role;
+
 create or replace function public.payroll_payout_carry_late_system(p_account uuid, p_venue uuid, p_plan uuid, p_to date, p_items jsonb)
 returns jsonb language plpgsql security definer set search_path = public, pg_catalog as $$
 declare
@@ -240,7 +327,6 @@ declare
   item jsonb;
   emp uuid;
   amount numeric;
-  n integer;
   x uuid;
   carried jsonb := '[]'::jsonb;
   blocked jsonb := '[]'::jsonb;
@@ -262,11 +348,14 @@ begin
       blocked := blocked || jsonb_build_object('employee_id', emp, 'reason', 'Сотрудника нет в плане');
       continue;
     end if;
-    -- Поздних переносов у сотрудника за месяц бывает несколько: ключ — по их счёту.
-    select count(*) into n from public.payroll_transfers where employee_id = emp and from_month = plan.month;
+    if private.payroll_transfer_kept(emp, plan.month) then continue; end if;
+    if coalesce(trim(item->>'hold'), '') <> '' then
+      blocked := blocked || jsonb_build_object('employee_id', emp, 'reason', trim(item->>'hold'));
+      continue;
+    end if;
     begin
       x := private.payroll_transfer_core(jsonb_build_object(
-        'request_key', md5('payout-carry-late:' || plan.id::text || ':' || emp::text || ':' || n)::uuid,
+        'request_key', private.payroll_late_carry_key(plan.id, emp, plan.month),
         'employee_id', emp,
         'from_month', plan.month,
         'to_month', p_to,
@@ -289,6 +378,11 @@ begin
   if has_function_privilege('anon', 'public.payroll_payout_carry_late_system(uuid, uuid, uuid, date, jsonb)', 'execute')
      or has_function_privilege('authenticated', 'public.payroll_payout_carry_late_system(uuid, uuid, uuid, date, jsonb)', 'execute')
      or not has_function_privilege('service_role', 'public.payroll_payout_carry_late_system(uuid, uuid, uuid, date, jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.payroll_payout_carry_system(uuid, uuid, uuid, jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.payroll_payout_carry_system(uuid, uuid, uuid, jsonb)', 'execute')
+     or not has_function_privilege('service_role', 'public.payroll_payout_carry_system(uuid, uuid, uuid, jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'private.payroll_transfer_kept(uuid, date)', 'execute')
+     or has_function_privilege('authenticated', 'private.payroll_late_carry_key(uuid, uuid, date)', 'execute')
      or has_function_privilege('anon', 'public.payroll_kpi_save(jsonb)', 'execute')
      or not has_function_privilege('authenticated', 'public.payroll_kpi_save(jsonb)', 'execute') then
     raise exception 'Права на функции выставлены не так — применяйте от supabase_admin';

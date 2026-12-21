@@ -1,4 +1,4 @@
--- Financial regressions for explicit transfers and the single close-month workflow.
+-- Financial regressions for explicit transfers; months never close (530).
 -- Fixtures and all finance operations are rolled back.
 begin;
 do $$
@@ -42,9 +42,10 @@ begin
  perform public.payroll_cancel_payment(paid_target);perform public.payroll_cancel_transfer(t);
  if private.payroll_month_balance(e,'2025-01-01')<>600 or private.payroll_month_balance(e,'2025-02-01')<>0 then raise exception 'Payment cancellation failed to restore transferred debt';end if;
  perform public.payroll_cancel_payment(payment);
- -- One close action, with POS fact but no Sheerly schedule, locks the month.
- perform public.payroll_command('period',jsonb_build_object('id',p,'version',1,'status','closed'));
- if (select status from public.payroll_periods where id=p)<>'closed' or (select status from public.payroll_accruals where id=ac)<>'approved' then raise exception 'Direct close did not freeze accruals';end if;
+ -- Months stay open (530): neither the old command nor a direct write can close one.
+ begin perform public.payroll_command('period',jsonb_build_object('id',p,'version',1,'status','closed'));raise exception 'month-closed';exception when others then if sqlerrm='month-closed' then raise;end if;end;
+ begin update public.payroll_periods set status='closed' where id=p;raise exception 'month-closed';exception when check_violation then null;end;
+ if (select status from public.payroll_periods where id=p)<>'draft' or (select status from public.payroll_accruals where id=ac)<>'ready' then raise exception 'Month was closed';end if;
  -- A payroll reviewer cannot make duplicate recipients bypass the period balance.
  payload:=jsonb_build_object('request_key',gen_random_uuid(),'kind','salary','amount',1200,'bank_account_id',bank,'category_id',cat,'date',now(),'allocations',jsonb_build_array(jsonb_build_object('employee_id',e,'month','2025-01-01','amount',600,'settled_amount',600),jsonb_build_object('employee_id',e,'month','2025-01-01','amount',600,'settled_amount',600)));
  select count(*) into n from public.transactions;
@@ -59,7 +60,7 @@ begin
  perform set_config('payroll.test.transfer.employee',e::text,true);perform set_config('payroll.test.transfer.other',other_e::text,true);
  perform set_config('request.jwt.claim.sub',w::text,true);perform set_config('app.ctx_ready','0',true);perform private.pgrst_pre_request();
  begin perform public.payroll_transfer(payload);raise exception 'employee-can-transfer';exception when others then if sqlerrm='employee-can-transfer' then raise;end if;end;
- raise notice 'PASS: draft payment, manual debt/prepayment transfers, conserved debt, idempotency, overtransfer cap, cancellation, spent transfer guard, no finance expense, direct close, duplicate allocation rejection';
+ raise notice 'PASS: draft payment, manual debt/prepayment transfers, conserved debt, idempotency, overtransfer cap, cancellation, spent transfer guard, no finance expense, month never closes, duplicate allocation rejection';
 end $$;
 set local role authenticated;
 do $$ begin

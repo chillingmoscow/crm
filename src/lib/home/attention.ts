@@ -172,7 +172,7 @@ const SOURCES: Record<AttentionKind, Source> = {
 
   attendance: async (ctx) => {
     const month = ctx.businessDay.slice(0, 7);
-    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его.
+    // В начале месяца мог остаться хвост прошлого — смотрим и его.
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
     // Отметки станции без смены — отдельный пункт «Отметка без смены», здесь их не считаем.
     const result = await loadAttendanceAttention([previous, month], { home: true });
@@ -197,28 +197,20 @@ const SOURCES: Record<AttentionKind, Source> = {
   shiftless_marks: async (ctx) => {
     const db = asLooseDb(await createClient());
     const month = ctx.businessDay.slice(0, 7);
-    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его (как «Сверка отметок»).
+    // В начале месяца могли остаться отметки прошлого — смотрим и его (как «Сверка отметок»).
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
-    const [rows, periods] = await Promise.all([
-      fetchAllRows<ShiftlessMarkRow>(() =>
-        db
-          .from<ShiftlessMarkRow[]>("payroll_attendance")
-          .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
-          .eq("venue_id", ctx.venueId)
-          .eq("source", "workstation")
-          .eq("status", "unplanned")
-          .is("shift_id", null)
-          .is("reviewed_by", null)
-          .gte("business_date", `${previous}-01`)
-          .lte("business_date", ctx.businessDay),
-      ),
+    const rows = await fetchAllRows<ShiftlessMarkRow>(() =>
       db
-        .from<{ month: string; status: string }[]>("payroll_periods")
-        .select("month,status")
+        .from<ShiftlessMarkRow[]>("payroll_attendance")
+        .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
         .eq("venue_id", ctx.venueId)
-        .in("month", [`${previous}-01`, `${month}-01`]),
-    ]);
-    if (periods.error) throw new Error(periods.error.message);
+        .eq("source", "workstation")
+        .eq("status", "unplanned")
+        .is("shift_id", null)
+        .is("reviewed_by", null)
+        .gte("business_date", `${previous}-01`)
+        .lte("business_date", ctx.businessDay),
+    );
     if (!rows.length) return null;
     const ids = [...new Set(rows.flatMap((r) => (r.employee_id ? [r.employee_id] : [])))];
     const people = ids.length
@@ -226,7 +218,6 @@ const SOURCES: Record<AttentionKind, Source> = {
       : { data: [], error: null };
     if (people.error) throw new Error(people.error.message);
     const marks = pickShiftlessMarks(rows, new Map((people.data ?? []).map((p) => [p.id, p.name])), {
-      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
       businessDay: ctx.businessDay,
     });
     const text = shiftlessMarksText(marks, ctx.businessDay, ctx.timezone);
@@ -302,7 +293,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     const month = ctx.businessDay.slice(0, 7);
     let from = `${month}-01`;
     for (let i = 1; i < UNASSIGNED_MONTHS; i++) from = `${addDaysIso(from, -1).slice(0, 7)}-01`;
-    const [docs, marks, targets, periods] = await Promise.all([
+    const [docs, marks, targets] = await Promise.all([
       fetchAllRows<UnassignedDocRow>(() =>
         db
           .from<UnassignedDocRow[]>("stock_writeoff_documents")
@@ -319,18 +310,11 @@ const SOURCES: Record<AttentionKind, Source> = {
           .eq("venue_id", ctx.venueId),
       ),
       db.rpc("writeoff_pool_targets"),
-      db
-        .from<{ month: string; status: string }[]>("payroll_periods")
-        .select("month,status")
-        .eq("venue_id", ctx.venueId)
-        .gte("month", from),
     ]);
     if (targets.error) throw new Error(targets.error.message);
-    if (periods.error) throw new Error(periods.error.message);
     const departments = (targets.data as { departments?: { id: string; archived: boolean }[] } | null)?.departments ?? [];
     const months = unassignedByMonth(docs, marks, {
       activeDepartments: new Set(departments.filter((d) => !d.archived).map((d) => d.id)),
-      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
     });
     if (!months.length) return null;
     const count = months.reduce((sum, m) => sum + m.count, 0);

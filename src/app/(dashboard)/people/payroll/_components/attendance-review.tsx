@@ -137,10 +137,7 @@ export function AttendanceReview({
   // Строки, по которым решение уже отправлено: убираем их из очереди сразу,
   // не дожидаясь перезагрузки всей зарплаты. Не прошедшие возвращаются.
   const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set());
-  const period = data.periods.find((period) => period.month === `${month}-01`);
-  const canReview =
-    data.permissions.includes("payroll.review") &&
-    (!period || period.status === "draft");
+  const canReview = data.permissions.includes("payroll.review");
   const ctx = useMemo(
     () => ({ canReviewSchedule: data.permissions.includes("schedule.view_all") }),
     [data.permissions],

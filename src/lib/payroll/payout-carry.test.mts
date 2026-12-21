@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { carryItems, carryWaiting } from "./payout-carry.ts";
-import type { Accrual, Allocation, OfficialExpected, PayEmployee, Payment } from "./types.ts";
+import { carryItems, carryWaiting, lateCarryTarget } from "./payout-carry.ts";
+import type { Accrual, Allocation, OfficialExpected, PayEmployee, Payment, PayrollTransfer } from "./types.ts";
 
 const MONTH = "2026-11-01";
 
@@ -26,14 +26,14 @@ function paid(employee_id: string, amount: number): { payment: Payment; allocati
     allocation: { employee_id, payment_id: id, accrual_id: null, month: MONTH, amount, settled_amount: amount },
   };
 }
-function data(o: { accruals: Accrual[]; paid?: ReturnType<typeof paid>[]; official?: OfficialExpected[] }) {
+function data(o: { accruals: Accrual[]; paid?: ReturnType<typeof paid>[]; official?: OfficialExpected[]; transfers?: PayrollTransfer[] }) {
   return {
     employees: [employee("gamlet"), employee("anna"), employee("olga")],
     accruals: o.accruals,
     adjustments: [],
     payments: (o.paid ?? []).map((p) => p.payment),
     allocations: (o.paid ?? []).map((p) => p.allocation),
-    transfers: [],
+    transfers: o.transfers ?? [],
     settings: { starts_on: "2026-09-01" } as never,
     officialExpected: o.official ?? [],
   };
@@ -88,4 +88,39 @@ test("перенос ждёт строку, если невыданное по �
   assert.deepEqual(carryWaiting(rows, new Map([["gamlet", 20000]])), [{ employee_id: "gamlet", remainder: 20000 }]);
   // Остаток выплатили вручную — свежий расчёт меньше невыданного, строка закрыта.
   assert.deepEqual(carryWaiting(rows, new Map([["gamlet", 0]])), []);
+});
+
+function transfer(employee_id: string, amount: number, over: Partial<PayrollTransfer> = {}): PayrollTransfer {
+  return {
+    id: `t-${employee_id}-${amount}-${over.created_at ?? ""}`, employee_id, from_month: MONTH, to_month: "2026-12-01",
+    amount, reason: "Остаток", state: "posted", created_at: "2026-12-17T07:00:00Z", ...over,
+  };
+}
+
+test("поздняя поправка: переносится только разница, сразу в месяц без выплат", () => {
+  // Остаток 3000 перенесли, потом поставили удержание на 1200.
+  const { items, held } = carryItems(
+    data({ accruals: [accrual("gamlet", 98800)], paid: [paid("gamlet", 97000)], transfers: [transfer("gamlet", 3000)] }),
+    MONTH, ["gamlet"], "2027-01-01",
+  );
+  assert.deepEqual(held, []);
+  assert.deepEqual(items, [
+    { employee_id: "gamlet", amount: -1200, reason: "Переплата за ноябрь 2026: удерживается из выплаты за январь 2027" },
+  ]);
+});
+
+test("поздняя поправка: после неё переносить снова нечего", () => {
+  const { items } = carryItems(
+    data({
+      accruals: [accrual("gamlet", 98800)], paid: [paid("gamlet", 97000)],
+      transfers: [transfer("gamlet", 3000), transfer("gamlet", -1200, { to_month: "2027-01-01", created_at: "2026-12-21T07:00:00Z" })],
+    }),
+    MONTH, ["gamlet"], "2027-01-01",
+  );
+  assert.deepEqual(items, []);
+});
+
+test("поздняя поправка: цель — месяц после последнего перенесённого", () => {
+  assert.equal(lateCarryTarget([]), null);
+  assert.equal(lateCarryTarget(["2026-12-01", "2026-11-01"]), "2027-01-01");
 });

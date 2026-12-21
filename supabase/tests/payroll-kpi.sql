@@ -1,6 +1,6 @@
 -- ============================================================
 -- payroll-kpi.sql — KPI старших (415): одна премия на итог, повтор запроса,
--- защита премии от ручной правки, закрытый период, перенесённый остаток,
+-- защита премии от ручной правки, правка после переноса остатка (530),
 -- права, план алкоголя в строке плана месяца, условия после итогов.
 --
 -- Прогон внутри одной откатываемой транзакции (reset базы не нужен):
@@ -156,23 +156,18 @@ begin
     'id', pg_temp.fx('adj'), 'reason', 'Удаляю руками')), '%итог KPI%', 'удаление премии KPI через журнал отклонено');
 end $$;
 
--- ── f. Закрытый период ────────────────────────────────────
+-- ── g. Остаток месяца уже перенесён — итоги всё равно правятся ──
 do $$
-begin
-  update public.payroll_periods set status = 'checked' where venue_id = pg_temp.fx('v') and month = '2026-11-01';
-  perform pg_temp.expect_error(format('select pg_temp.save(%L, 5000)', gen_random_uuid()), '%Период зафиксирован%', 'закрытый период — отказ');
-  update public.payroll_periods set status = 'draft' where venue_id = pg_temp.fx('v') and month = '2026-11-01';
-end $$;
-
--- ── g. Остаток месяца уже перенесён ───────────────────────
-do $$
-declare p uuid;
+declare p uuid; before numeric;
 begin
   insert into public.payroll_payout_plans(account_id, venue_id, schedule, month, payout_no, window_from, window_to, state, carried_at)
   values (pg_temp.fx('a'), pg_temp.fx('v'), 'main', '2026-11-01', 2, '2026-12-10', '2026-12-16', 'approved', now()) returning id into p;
   insert into public.payroll_payout_rows(account_id, venue_id, plan_id, employee_id, amount)
   values (pg_temp.fx('a'), pg_temp.fx('v'), p, pg_temp.fx('senior'), 0);
-  perform pg_temp.expect_error(format('select pg_temp.save(%L, 5000)', gen_random_uuid()), '%ноябрь 2026 уже перенесён%декабрь 2026%', 'после переноса остатка — отказ');
+  before := (select total from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01');
+  perform pg_temp.save(gen_random_uuid(), 5000);
+  perform pg_temp.check((select amount from public.payroll_adjustments where id = pg_temp.fx('adj')) = 5000, 'после переноса остатка итог правится');
+  perform pg_temp.save(gen_random_uuid(), before);
   delete from public.payroll_payout_rows where plan_id = p;
   delete from public.payroll_payout_plans where id = p;
 end $$;

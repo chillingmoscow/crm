@@ -109,7 +109,7 @@ export type PostDeps = {
   /**
    * Сторно всех живых строк месяца без замены. Нужно, когда правила месяца выключены:
    * заведение покрывает недостачу целиком, и прежние строки не должны остаться в ведомости.
-   * Ошибка (например, зафиксированный период) пробрасывается: её нельзя проглотить.
+   * Ошибка пробрасывается: её нельзя проглотить.
    */
   reverse: (args: { venueId: string; month: string; reason: string }) => Promise<{ reversed: number }>;
   notifyAnomaly: (info: {
@@ -294,7 +294,7 @@ export function describePostOutcome(out: PostOutcome): string {
   );
   if (r.reversed > 0) parts.push(`Прежних строк сторнировано: ${r.reversed}.`);
   if (r.displaced && r.targetMonth)
-    parts.push(`Период ${label} зафиксирован, строки перенесены в ${monthLabel(r.targetMonth)}.`);
+    parts.push(`За ${label} учёт зарплаты ещё не вёлся, строки поставлены в ${monthLabel(r.targetMonth)}.`);
   if (r.inactive.length > 0)
     parts.push(`Внимание, строка поставлена уволенному сотруднику: ${r.inactive.map((i) => i.name).join(", ")}.`);
   if (out.anomaly?.kind === "anomaly")

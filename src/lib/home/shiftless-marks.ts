@@ -24,13 +24,13 @@ export type ShiftlessMarkRow = {
 export type ShiftlessMark = { name: string; date: string; startsAt: string };
 
 /**
- * Отметки станции без смены, по которым ещё нет решения, в открытых месяцах
- * до текущего рабочего дня включительно; по времени отметки.
+ * Отметки станции без смены, по которым ещё нет решения, до текущего
+ * рабочего дня включительно; по времени отметки.
  */
 export function pickShiftlessMarks(
   rows: readonly ShiftlessMarkRow[],
   names: ReadonlyMap<string, string>,
-  { closedMonths, businessDay }: { closedMonths: ReadonlySet<string>; businessDay: string },
+  { businessDay }: { businessDay: string },
 ): ShiftlessMark[] {
   return rows
     .filter(
@@ -39,8 +39,7 @@ export function pickShiftlessMarks(
         r.status === "unplanned" &&
         !r.shift_id &&
         !r.reviewed_by &&
-        r.business_date <= businessDay &&
-        !closedMonths.has(r.business_date.slice(0, 7)),
+        r.business_date <= businessDay,
     )
     .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
     .map((r) => ({

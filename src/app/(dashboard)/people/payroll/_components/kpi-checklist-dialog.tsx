@@ -198,7 +198,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       return { lines: [], total: 0, error: e instanceof Error ? e.message : "Проверьте ответы" };
     }
   }, [person.items, answers, view.plan, overrides]);
-  const blocked = view.blocked ?? person.blocked;
+  const blocked = view.blocked;
   const readOnly = !view.canSave || Boolean(blocked);
   const line = (id: string) => result.lines.find((l) => l.id === id);
   const inventoryItem = person.items.find((i) => i.type === "done" && /инвентар/i.test(i.label));
@@ -231,7 +231,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       open={open}
       onOpenChange={(v) => { if (!busy) onOpenChange(v); }}
       title={`Итоги KPI за ${transferMonthLabel(view.month)}`}
-      description="Отметьте, что выполнено. Сумму пункта и зачёт плана можно изменить вручную. Итог уйдёт надбавкой во вторую выплату"
+      description={`Отметьте, что выполнено. Сумму пункта и зачёт плана можно изменить вручную. Итог уйдёт надбавкой ${person.note ? "в следующую выплату" : "во вторую выплату"}`}
       employee={{ name: person.name, role: person.since ? `${person.roleName} с ${dayLabel(person.since)}` : person.roleName, avatarUrl: person.avatarUrl }}
       amount={<Money value={result.total} />}
       amountLabel="Итог KPI"
@@ -246,9 +246,11 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
         </div>
       }
     >
-      {blocked && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
+      {(blocked ?? (readOnly ? null : person.note)) && (
+        <p role="status" className="mb-4 rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">{blocked ?? person.note}</p>
+      )}
       {person.manual.length > 0 && (
-        <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+        <p role="alert" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
           Уже начислено вручную: {person.manual.map((m) => `${formatRub(m.amount)} «${m.reason}»`).join(", ")} — проверьте, чтобы не заплатить дважды
         </p>
       )}

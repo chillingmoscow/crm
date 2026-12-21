@@ -6,7 +6,7 @@ import "server-only";
 //
 // Что меняется, решают чистые planApply/planRemove (src/lib/inventory/
 // exclusion-retro.ts); здесь — чтение строк и актов, определение
-// зафиксированных месяцев, запись, журнал актов и пересчёт удержания.
+// защищённых месяцев, запись, журнал актов и пересчёт удержания.
 
 import type { LooseDb, LooseQuery } from "@/lib/supabase/loose";
 import {
@@ -205,35 +205,22 @@ async function loadDocuments(admin: LooseDb, accountId: string, documentIds: str
 /**
  * Бизнес-месяц каждого акта (YYYY-MM-01) и множество защищённых актов, которые
  * ретро-проход не меняет:
- *   - месяц зафиксирован: есть зарплатный период заведения акта за этот месяц
- *     не в статусе черновика;
  *   - месяц раньше границы заведения «Исключения меняют акты начиная с»
  *     (venues.inventory_exclusions_from);
  *   - месяц не определить (нет заведения, нет даты, дата не читается,
- *     заведение не найдено) — защищаем: ни фиксацию, ни границу не проверить.
+ *     заведение не найдено) — защищаем: границу не проверить.
  */
 async function resolveMonths(admin: LooseDb, accountId: string, documents: Map<string, DocumentRow>) {
   const venueIds = [...new Set([...documents.values()].map((d) => d.venue_id).filter((v): v is string => !!v))];
   const venueById = new Map<string, { timezone: string | null; inventory_exclusions_from: string | null }>();
-  const lockedKeys = new Set<string>();
   for (const part of chunks(venueIds)) {
-    const [venues, periods] = await Promise.all([
-      admin
-        .from<Array<{ id: string; timezone: string | null; inventory_exclusions_from: string | null }>>("venues")
-        .select("id, timezone, inventory_exclusions_from")
-        .eq("account_id", accountId)
-        .in("id", part),
-      admin
-        .from<Array<{ venue_id: string; month: string }>>("payroll_periods")
-        .select("venue_id, month")
-        .eq("account_id", accountId)
-        .neq("status", "draft")
-        .in("venue_id", part),
-    ]);
+    const venues = await admin
+      .from<Array<{ id: string; timezone: string | null; inventory_exclusions_from: string | null }>>("venues")
+      .select("id, timezone, inventory_exclusions_from")
+      .eq("account_id", accountId)
+      .in("id", part);
     if (venues.error) throw new Error(venues.error.message);
-    if (periods.error) throw new Error(periods.error.message);
     for (const v of venues.data ?? []) venueById.set(v.id, v);
-    for (const p of periods.data ?? []) lockedKeys.add(`${p.venue_id}|${p.month.slice(0, 7)}-01`);
   }
 
   const monthByDocument = new Map<string, RetroMonth>();
@@ -244,7 +231,7 @@ async function resolveMonths(admin: LooseDb, accountId: string, documents: Map<s
       locked.add(d.id);
       continue;
     }
-    // Пояс не задан — берём пояс по умолчанию, а не пропускаем проверку фиксации.
+    // Пояс не задан — берём пояс по умолчанию, а не пропускаем проверку границы.
     const tz = venue.timezone || DEFAULT_VENUE_TIMEZONE;
     let month: string;
     try {
@@ -254,7 +241,7 @@ async function resolveMonths(admin: LooseDb, accountId: string, documents: Map<s
       continue;
     }
     monthByDocument.set(d.id, { venueId: d.venue_id, month });
-    if (lockedKeys.has(`${d.venue_id}|${month}`) || isProtectedMonth(month, venue.inventory_exclusions_from)) {
+    if (isProtectedMonth(month, venue.inventory_exclusions_from)) {
       locked.add(d.id);
     }
   }
@@ -412,7 +399,7 @@ export async function recalculateRetroMonths(months: RetroMonth[]): Promise<stri
 /**
  * Применить правило ко всем актам незащищённых месяцев (`apply`) или снять его
  * оттуда (`remove`). Ручные решения по строке не перезаписываются, акты
- * защищённых месяцев (зафиксированных в зарплате или раньше границы заведения,
+ * защищённых месяцев (раньше границы заведения или без даты,
  * см. resolveMonths) не меняются.
  *
  * `skipEventDocumentIds` — акты, журнал которых ведёт вызывающий (действие в
@@ -659,8 +646,8 @@ export async function applyExclusionRuleRetro(input: {
  * Незавершённые удаления: удалённые правила на товар/группу без отметки
  * metadata.retro_removed_at, на которые ещё ссылаются строки незащищённых
  * актов (снятие оборвалось или строки были в активном пересорте). Остальные
- * удалённые правила (строк нет или все — в защищённых актах: зафиксированный
- * месяц, раньше границы заведения, архивный акт) получают отметку сразу:
+ * удалённые правила (строк нет или все — в защищённых актах: месяц
+ * раньше границы заведения, архивный акт) получают отметку сразу:
  * снимать больше нечего, и больше они не проверяются.
  */
 export async function loadPendingRemovalRuleIds(admin: LooseDb, accountId: string): Promise<string[]> {

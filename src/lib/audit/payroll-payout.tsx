@@ -156,12 +156,17 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
   "payroll.payout_plan.carried": {
     icon: ArrowRightLeft,
     iconClass: INFO,
-    buildHeadline: () => <>перенесён остаток месяца после второй выплаты</>,
+    buildHeadline: (e) => (
+      <>{e.details.late === true ? "перенесена поправка месяца, внесённая после выплат" : "перенесён остаток месяца после второй выплаты"}</>
+    ),
     buildDetails: (e) => {
       const lines = Array.isArray(e.details.lines) ? (e.details.lines as { name?: string; amount?: number }[]) : [];
       return (
         <div className="space-y-0.5 text-xs text-muted-foreground">
-          <p>За {monthName(e.details.month)} · {money(e.details.total)}</p>
+          <p>
+            За {monthName(e.details.month)}
+            {e.details.to_month ? <> → к выплате за {monthName(e.details.to_month)}</> : null} · {money(e.details.total)}
+          </p>
           {lines.length > 0 && <p>{lines.map((l) => `${l.name ?? "Сотрудник"} ${money(l.amount)}`).join(", ")}</p>}
         </div>
       );

@@ -752,8 +752,8 @@ export async function reopenInventoryResults(input: {
     });
 
     // Переоткрытый акт больше не фиксирует итоги, на которых посчитано удержание:
-    // строки месяца сторнируются (если стоят в зафиксированном периоде - явное
-    // пояснение, итоги при этом уже переоткрыты).
+    // строки месяца сторнируются (не вышло - явное пояснение, итоги при этом уже
+    // переоткрыты).
     let notice: string | undefined;
     try {
       const reverted = await reverseInventoryDeductionForDocument({

@@ -20,13 +20,12 @@ export type UnassignedMarkRow = {
 
 /**
  * Сколько проведённых списаний без плательщика в каждом месяце, старые месяцы сверху. Считает
- * тем же правилом, что журнал и расчёт удержания; закрытые месяцы зарплаты пропускаются — там
- * удержание уже не пересчитать.
+ * тем же правилом, что журнал и расчёт удержания.
  */
 export function unassignedByMonth(
   docs: readonly UnassignedDocRow[],
   marks: readonly UnassignedMarkRow[],
-  opts: { activeDepartments: ReadonlySet<string>; closedMonths: ReadonlySet<string> },
+  opts: { activeDepartments: ReadonlySet<string> },
 ): Array<{ month: string; count: number }> {
   const byAct = new Map(
     marks.map((m) => [
@@ -42,7 +41,6 @@ export function unassignedByMonth(
   const counts = new Map<string, number>();
   for (const d of docs) {
     const month = d.business_date.slice(0, 7);
-    if (opts.closedMonths.has(month)) continue;
     const external_id = Number(d.external_id);
     const state = writeoffPoolState(
       {

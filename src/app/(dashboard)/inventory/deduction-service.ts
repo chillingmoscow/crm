@@ -305,8 +305,7 @@ export async function recalculateInventoryDeductionForDocument(input: {
 
 /**
  * Сторно строк месяца акта без замены: итоги акта переоткрыты, расчёт больше не
- * соответствует действительности. Если строк нет - ничего не делает. Строки в
- * зафиксированном периоде не сторнируются: возвращается явная ошибка.
+ * соответствует действительности. Если строк нет - ничего не делает.
  */
 export async function reverseInventoryDeductionForDocument(input: {
   documentId: string;

@@ -113,12 +113,12 @@ test("правила выключены, строк не было - сторно
   assert.doesNotMatch(describePostOutcome(out), /сторнировано/);
 });
 
-test("правила выключены, а строка в зафиксированном периоде - ошибка сторно видна, не глотается", async () => {
+test("правила выключены, а сторно не прошло - ошибка видна, не глотается", async () => {
   const { d } = deps(snap({ config: cfg({ enabled: false }) }));
   d.reverse = async () => {
-    throw new Error("Период зафиксирован");
+    throw new Error("Сторно не прошло");
   };
-  await assert.rejects(postMonthlyDeduction(d), /Период зафиксирован/);
+  await assert.rejects(postMonthlyDeduction(d), /Сторно не прошло/);
 });
 
 test("ready: строки положительные, по одной на сотрудника, сумма сходится с итогом", async () => {
@@ -222,7 +222,7 @@ test("описание неполного месяца называет прич
   assert.match(text, /Проблем данных вне месяца: 1/);
 });
 
-test("описание постановки: перенос периода и уволенный сотрудник видны", async () => {
+test("описание постановки: месяц до начала учёта и уволенный сотрудник видны", async () => {
   const { d } = deps(snap());
   d.post = async (a) => ({
     posted: true, unchanged: false, replayed: false, snapshotId: a.snapshot.id, reversed: 2,
@@ -233,7 +233,7 @@ test("описание постановки: перенос периода и у
   const text = describePostOutcome(await postMonthlyDeduction(d));
   assert.match(text, /поставлено в ведомость/);
   assert.match(text, /сторнировано: 2/);
-  assert.match(text, /перенесены в ноябрь 2026/);
+  assert.match(text, /поставлены в ноябрь 2026/);
   assert.match(text, /уволенному сотруднику: Иван/);
 });
 

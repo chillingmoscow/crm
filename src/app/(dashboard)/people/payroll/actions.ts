@@ -31,7 +31,7 @@ async function loadEmployeePayrollImpl(userId: string): Promise<PayrollData> {
  * Сколько выходов ждут проверки по месяцам — для уведомлений в «Расписании»
  * и «Зарплате». Тот же расчёт, что список «На проверке» в «Сверке отметок»
  * (`attendanceReviewRows`), но читаются только нужные месяцы, а не вся
- * история. Закрытый месяц не считается: решения в нём уже не принять.
+ * история.
  */
 async function loadAttendanceAttentionImpl(
   months: string[],
@@ -45,7 +45,7 @@ async function loadAttendanceAttentionImpl(
   const to = addDays(`${addDays(`${last}-28`, 4).slice(0, 7)}-01`, -1);
   const between = <Q extends { gte: (c: string, v: string) => Q; lte: (c: string, v: string) => Q }>(q: Q) =>
     q.gte("business_date", from).lte("business_date", to);
-  const [hours, venue, attendance, shifts, sources, reviews, periods] = await Promise.all([
+  const [hours, venue, attendance, shifts, sources, reviews] = await Promise.all([
     s.admin.from<{ day_start_hour: number }>("sales_settings")
       .select("day_start_hour").eq("account_id", s.accountId).eq("venue_id", s.venueId).maybeSingle(),
     s.client.from("venues").select("timezone").eq("id", s.venueId).single(),
@@ -63,10 +63,8 @@ async function loadAttendanceAttentionImpl(
       .select("business_date,state,error,synced_at,missing_shifts:source->missing_shifts")
       .eq("account_id", s.accountId).eq("venue_id", s.venueId)),
     between(s.db.from<PayrollData["scheduleReviews"]>("payroll_schedule_reviews").select("*").eq("venue_id", s.venueId)),
-    s.db.from<{ month: string; status: string }[]>("payroll_periods").select("month,status")
-      .eq("venue_id", s.venueId).in("month", list.map((m) => `${m}-01`)),
   ]);
-  for (const r of [hours, venue, attendance, shifts, sources, reviews, periods])
+  for (const r of [hours, venue, attendance, shifts, sources, reviews])
     if (r.error) throw new Error(r.error.message);
   // Счётчик считает без карточек сотрудников (`employees: []`): источник в подписи «нет отметки» —
   // по дате перехода заведения, а должность, которая не отмечает приход, подпись не меняет —
@@ -80,10 +78,9 @@ async function loadAttendanceAttentionImpl(
     timezone: venue.data?.timezone ?? "Europe/Moscow",
     dayStartHour: hours.data?.day_start_hour ?? 9,
   };
-  const closed = new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7)));
   return list.map((month) => ({
     month,
-    count: closed.has(month) ? 0 : attendanceReviewRows(input, month)
+    count: attendanceReviewRows(input, month)
       // Главная показывает отметки станции без смены отдельным пунктом — там их не считаем
       // второй раз; уведомления «Расписания» и «Зарплаты» совпадают со списком «На проверке».
       .filter(home ? countsInAttendanceAttention : needsAttendanceReview).length,
@@ -146,7 +143,6 @@ const EMPLOYEE_SKIPPED_TABLES = new Set([
   "scheduleReviews",
   "plannedShifts",
   "attendance",
-  "periods",
   "cashbox",
   "events",
   "payments", // читаются ниже по выплатам самого сотрудника
@@ -215,7 +211,6 @@ async function loadPayrollData(
     rules: "payroll_rule_versions",
     attendance: "payroll_attendance",
     accruals: "payroll_accruals",
-    periods: "payroll_periods",
     adjustments: "payroll_adjustments",
     cashbox: "payroll_cashbox",
     payments: "payroll_payments",
@@ -239,7 +234,6 @@ async function loadPayrollData(
           "plannedShifts",
           "models",
           "rules",
-          "periods",
           "cashbox",
           "payments",
           "adeskSync",
@@ -543,7 +537,6 @@ async function payrollCommandImpl(
     missing_shift: "payroll.review",
     adjustment: "payroll.review",
     approve_adjustment: "payroll.approve",
-    period: "payroll.approve",
   };
   if (!permissions[action]) throw new Error("Неизвестное действие");
   const s = await scope(permissions[action]);
@@ -565,20 +558,13 @@ async function payrollCommandImpl(
       "new_employee",
     ].includes(action)
   ) {
-    const [days, periods] = await Promise.all([
-      s.admin
-        .from<{ business_date: string }[]>("payroll_source_days")
-        .select("business_date")
-        .eq("venue_id", s.venueId)
-        .eq("account_id", s.accountId)
-        .eq("state", "complete"),
-      s.admin
-        .from<{ month: string; status: string }[]>("payroll_periods")
-        .select("month,status")
-        .eq("venue_id", s.venueId)
-        .eq("account_id", s.accountId),
-    ]);
-    if (days.error || periods.error)
+    const days = await s.admin
+      .from<{ business_date: string }[]>("payroll_source_days")
+      .select("business_date")
+      .eq("venue_id", s.venueId)
+      .eq("account_id", s.accountId)
+      .eq("state", "complete");
+    if (days.error)
       throw new Error(
         "Изменение сохранено, но пересчёт не поставлен в очередь. Обновите период вручную.",
       );
@@ -609,12 +595,7 @@ async function payrollCommandImpl(
             d.business_date === target ||
             (action === "attendance" &&
               d.business_date === addDays(target, 1))) &&
-          (!cutoff || d.business_date >= cutoff) &&
-          !(periods.data ?? []).some(
-            (p) =>
-              p.status !== "draft" &&
-              p.month.slice(0, 7) === d.business_date.slice(0, 7),
-          ),
+          (!cutoff || d.business_date >= cutoff),
       )
       .map((d) => d.business_date);
     await queuePayroll(s.accountId, s.venueId, dates);
@@ -743,29 +724,15 @@ async function queueDecidedDays(
     }
   }
   if (!touched.size) return;
-  const [days, periods] = await Promise.all([
-    s.admin
-      .from<{ business_date: string }[]>("payroll_source_days")
-      .select("business_date")
-      .eq("venue_id", s.venueId)
-      .eq("account_id", s.accountId)
-      .eq("state", "complete")
-      .in("business_date", [...touched]),
-    s.admin
-      .from<{ month: string; status: string }[]>("payroll_periods")
-      .select("month,status")
-      .eq("venue_id", s.venueId)
-      .eq("account_id", s.accountId),
-  ]);
-  if (days.error || periods.error) throw new Error((days.error ?? periods.error)!.message);
-  const dates = (days.data ?? [])
-    .map((day) => day.business_date)
-    .filter(
-      (date) =>
-        !(periods.data ?? []).some(
-          (period) => period.status !== "draft" && period.month.slice(0, 7) === date.slice(0, 7),
-        ),
-    );
+  const days = await s.admin
+    .from<{ business_date: string }[]>("payroll_source_days")
+    .select("business_date")
+    .eq("venue_id", s.venueId)
+    .eq("account_id", s.accountId)
+    .eq("state", "complete")
+    .in("business_date", [...touched]);
+  if (days.error) throw new Error(days.error.message);
+  const dates = (days.data ?? []).map((day) => day.business_date);
   if (dates.length) await queuePayroll(s.accountId, s.venueId, dates);
 }
 /**
@@ -1157,7 +1124,6 @@ async function loadPayrollRulesImpl(): Promise<PayrollData> {
     accruals: [],
     transfers: [],
     adjustments: [],
-    periods: [],
     payments: [],
     legacyPayments: [],
     allocations: [],
@@ -1221,11 +1187,9 @@ async function loadPayrollTransactionDetailsImpl(id: string) {
 }
 
 async function queueChangedConditions(s:Awaited<ReturnType<typeof scope>>,from:string) {
- const [days,periods]=await Promise.all([
- s.admin.from<{business_date:string}[]>("payroll_source_days").select("business_date").eq("account_id",s.accountId).eq("venue_id",s.venueId).eq("state","complete"),
- s.admin.from<{month:string;status:string}[]>("payroll_periods").select("month,status").eq("account_id",s.accountId).eq("venue_id",s.venueId)]);
- if(days.error||periods.error) throw new Error("Условия сохранены. Не удалось запланировать пересчёт: обновите период вручную.");
- await queuePayroll(s.accountId,s.venueId,(days.data??[]).filter(d=>d.business_date>=from&&!(periods.data??[]).some(p=>p.status!=="draft"&&p.month.slice(0,7)===d.business_date.slice(0,7))).map(d=>d.business_date));
+ const days=await s.admin.from<{business_date:string}[]>("payroll_source_days").select("business_date").eq("account_id",s.accountId).eq("venue_id",s.venueId).eq("state","complete");
+ if(days.error) throw new Error("Условия сохранены. Не удалось запланировать пересчёт: обновите период вручную.");
+ await queuePayroll(s.accountId,s.venueId,(days.data??[]).filter(d=>d.business_date>=from).map(d=>d.business_date));
 }
 async function saveRoleCompensationImpl(roleId:string,input:Record<string,unknown>,expectedRuleId:string|null) {
  const s=await scope("payroll.configure");

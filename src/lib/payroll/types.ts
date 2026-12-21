@@ -139,12 +139,6 @@ export type Accrual = {
   calculation_snapshot: Record<string, unknown>;
   updated_at: string;
 };
-export type PayPeriod = {
-  id: string;
-  month: string;
-  status: "draft" | "checked" | "closed";
-  version: number;
-};
 export type Adjustment = {
   medium?: "money" | "bonus" | "none";
   managed?: boolean;
@@ -361,7 +355,6 @@ export type PayrollData = {
   plannedShifts: import("@/lib/schedule/types").Shift[];
   attendance: Attendance[];
   accruals: Accrual[];
-  periods: PayPeriod[];
   adjustments: Adjustment[];
   cashbox: Cashbox[];
   payments: Payment[];

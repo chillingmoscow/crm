@@ -5,9 +5,10 @@ import { Check, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandInput, CommandList, CommandEmpty, CommandItem } from "@/components/ui/command";
+import { sortEmployees } from "@/lib/people/employee-order";
 import { PayrollEmployeeCell } from "./payroll-employee-cell";
 
-type EmployeeOption = { id: string; name: string; role_name?: string | null; avatar_url?: string | null; on_shift?: boolean };
+type EmployeeOption = { id: string; name: string; role_name?: string | null; avatar_url?: string | null; on_shift?: boolean; active?: boolean };
 
 /** Shared single/multiple employee selection; callers retain eligibility rules. */
 export function PayrollEmployeePicker({ id, employees, selectedIds, onChange, multiple = false, disabled = false, aside }: {
@@ -39,7 +40,7 @@ export function PayrollEmployeePicker({ id, employees, selectedIds, onChange, mu
         <CommandInput ref={input} value={search} onValueChange={setSearch} placeholder="Имя или должность"/>
         <CommandList className="max-h-[min(320px,50dvh)] overscroll-contain touch-pan-y [scrollbar-width:thin]">
           <CommandEmpty>Сотрудник не найден</CommandEmpty>
-          {[...employees].sort((a, b) => a.name.localeCompare(b.name, "ru")).map((e) => <CommandItem key={e.id} value={`${e.name} ${e.role_name ?? ""} ${e.id}`} className="gap-3 px-3 py-2.5"
+          {sortEmployees(employees).map((e) => <CommandItem key={e.id} value={`${e.name} ${e.role_name ?? ""} ${e.id}`} className="gap-3 px-3 py-2.5"
             onSelect={() => {
               onChange(multiple ? selectedIds.includes(e.id) ? selectedIds.filter((id) => id !== e.id) : [...selectedIds, e.id] : [e.id]);
               if (!multiple) setOpen(false);

@@ -13,6 +13,7 @@ import type { Appointment, CandidateStatus, AppointmentOptions } from "@/lib/can
 import { saveCandidateAppointment } from "../actions";
 import { Field, FieldSelect, localTimeToISO, wallTime, safeLink } from "./fields";
 import { unwrapAction } from "@/lib/actions/result";
+import { sortEmployees } from "@/lib/people/employee-order";
 
 type Draft = { source: string; place: string; link: string; date: string; time: string; interviewer: string };
 export function CandidateAppointmentDrawer({ open = true, candidateId, appointment: a, initialKind, canScheduleTrial, options, onClose, onSaved,
@@ -72,7 +73,7 @@ export function CandidateAppointmentDrawer({ open = true, candidateId, appointme
             ...(a?.location && form.place === "__legacy__" ? [{ value: "__legacy__", label: a.location }] : [])]} />
         {form.place === "__link__" && <Field label="Ссылка на собеседование *"><Input type="url" value={form.link} disabled={busy} onChange={(event) => change("link", event.target.value)} maxLength={1000} placeholder="https://…" /></Field>}
         {kind === "interview" && <FieldSelect label="Интервьюер" value={form.interviewer} onChange={(value) => change("interviewer", value)} disabled={busy}
-          options={[{ value: "", label: "Не назначен" }, ...options.members.map((member) => ({ value: member.id, label: member.name }))]} />}
+          options={[{ value: "", label: "Не назначен" }, ...sortEmployees(options.members).map((member) => ({ value: member.id, label: member.name }))]} />}
       </>}
   </EditDrawer>;
 }

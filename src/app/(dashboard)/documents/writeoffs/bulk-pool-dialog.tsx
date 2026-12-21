@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { countRu } from "@/lib/format/plural";
+import { sortEmployees } from "@/lib/people/employee-order";
 import type { WriteoffPoolAssignment } from "@/lib/stock/writeoff-pools";
 import type { WriteoffPoolTargets } from "./actions";
 import { poolNames } from "./pool-section";
@@ -48,7 +49,7 @@ export function BulkPoolDialog({
   const complete =
     noKey || ((pool === "department" || pool === "personal") && !!key);
   const departments = targets.departments.filter((d) => !d.archived);
-  const employees = targets.employees.filter((e) => e.active);
+  const employees = sortEmployees(targets.employees.filter((e) => e.active));
 
   function close(next: boolean) {
     if (busy) return;

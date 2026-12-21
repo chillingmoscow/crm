@@ -18,6 +18,7 @@ import { CASUAL_RECENT_DAYS, splitCasualEmployees } from "@/lib/schedule/casual-
 import type { ScheduleData } from "@/lib/schedule/types";
 import { personInitials } from "@/lib/format/initials";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
+import { sortEmployees } from "@/lib/people/employee-order";
 
 type Option = {
   value: string;
@@ -80,10 +81,11 @@ export function employeeOptions(
       disabledHint: busy(key) ? "уже в расписании" : undefined,
     };
   };
+  // Внутри каждой группы — по алфавиту; «бывшие разовые» и так отдельной группой внизу.
   return {
-    staff,
-    recent: split.recent.map(toOption),
-    former: split.former.map(toOption),
+    staff: sortEmployees(staff),
+    recent: sortEmployees(split.recent.map(toOption)),
+    former: sortEmployees(split.former.map(toOption)),
   };
 }
 

@@ -12,6 +12,7 @@ import {
   type WriteoffPoolAssignment,
 } from "@/lib/stock/writeoff-pools";
 import type { WriteoffKind } from "@/lib/stock/writeoffs";
+import { sortEmployees } from "@/lib/people/employee-order";
 import type { WriteoffData, WriteoffPoolTargets } from "./actions";
 
 type Pool = WriteoffPoolAssignment["pool"];
@@ -214,7 +215,7 @@ export function PayerFields({
   onKeyChange: (key: string) => void;
 }) {
   const departments = targets.departments.filter((d) => !d.archived || d.id === keepKey);
-  const employees = targets.employees.filter((e) => e.active || e.id === keepKey);
+  const employees = sortEmployees(targets.employees.filter((e) => e.active || e.id === keepKey));
   const payer = (control: FieldControlProps & { "aria-label"?: string }) => (
     <OptionSelect
       {...control}

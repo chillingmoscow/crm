@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Money, formatRub } from "@/components/shared/money";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatDayMonth } from "@/lib/format/date";
+import { NOBODY_DUE } from "@/lib/payroll/payout-issue";
 import { issuePayoutToday, previewPayoutToday, type IssuePreview } from "../payout-actions";
 import { PayrollDetailDialog } from "./payroll-detail-dialog";
 import formStyle from "./payroll-payment-form.module.css";
@@ -29,15 +31,30 @@ export function PayoutIssueDialog({ open = true, planId, onClose, onDone }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [unsent, setUnsent] = useState<string | null>(null);
+  // Кому выдаём раньше дня по плану: выбирает человек, по умолчанию никому.
+  const [earlyIds, setEarlyIds] = useState<string[]>([]);
 
-  const load = async () => {
+  // Номер последней проверки: ответ на устаревшую (человек уже кликнул дальше) не показываем.
+  const seq = useRef(0);
+  const [checking, setChecking] = useState(false);
+  const load = async (ids: string[] = earlyIds, keep = false) => {
+    const mine = ++seq.current;
     setError("");
-    setPreview(null);
+    setChecking(true);
+    if (!keep) setPreview(null);
     try {
-      setPreview(unwrapAction(await previewPayoutToday(planId)));
+      const next = unwrapAction(await previewPayoutToday(planId, ids));
+      if (mine === seq.current) setPreview(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось проверить наличные");
+      if (mine === seq.current) setError(e instanceof Error ? e.message : "Не удалось проверить наличные");
+    } finally {
+      if (mine === seq.current) setChecking(false);
     }
+  };
+  /** Выбор «раньше срока» меняет и суммы, и сообщение: проверяем заново, не гася окно. */
+  const chooseEarly = (ids: string[]) => {
+    setEarlyIds(ids);
+    void load(ids, true);
   };
   useEffect(() => {
     void load();
@@ -48,7 +65,7 @@ export function PayoutIssueDialog({ open = true, planId, onClose, onDone }: {
     if (!preview) return;
     setBusy(true);
     try {
-      const result = unwrapAction(await issuePayoutToday(planId, preview.requestKey, preview.lines));
+      const result = unwrapAction(await issuePayoutToday(planId, preview.requestKey, preview.lines, preview.earlyIds));
       await onDone();
       const sum = formatRub(preview.lines.reduce((s, l) => s + l.amount, 0));
       if (result.notMoved.length)
@@ -90,7 +107,7 @@ export function PayoutIssueDialog({ open = true, planId, onClose, onDone }: {
           <>
             <Button variant="outline" disabled={busy} onClick={onClose}>Отмена</Button>
             {preview && !preview.problem && (
-              <Button disabled={busy} onClick={() => void submit()}>
+              <Button disabled={busy || checking} onClick={() => void submit()}>
                 {busy ? "Проводим…" : "Провести и отправить"}
               </Button>
             )}
@@ -146,7 +163,65 @@ export function PayoutIssueDialog({ open = true, planId, onClose, onDone }: {
               </li>
             </ul>
 
-            {preview.problem && (
+            {preview.early.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-medium">Выдать раньше срока</p>
+                  {preview.early.some((r) => r.on_shift && !earlyIds.includes(r.row_id)) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => chooseEarly([...new Set([...earlyIds, ...preview.early.filter((r) => r.on_shift).map((r) => r.row_id)])])}
+                    >
+                      Отметить тех, кто на смене
+                    </Button>
+                  )}
+                </div>
+                <ul className="divide-y rounded-xl border px-3 text-sm">
+                  {preview.early.map((r) => {
+                    const on = earlyIds.includes(r.row_id);
+                    return (
+                      <li key={r.row_id}>
+                        <label className="flex cursor-pointer items-start gap-3 py-2">
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={on}
+                            disabled={busy}
+                            onCheckedChange={(v) => chooseEarly(v === true ? [...earlyIds, r.row_id] : earlyIds.filter((id) => id !== r.row_id))}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-2">
+                              {r.name}
+                              {r.on_shift && (
+                                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                                  <span className="size-2 rounded-full bg-green-500" aria-hidden />
+                                  на смене
+                                </span>
+                              )}
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                              {r.pay_date ? `по плану ${formatDayMonth(r.pay_date) ?? r.pay_date}` : "день в плане не выбран"}
+                              {on && ", остальное — в свой день"}
+                            </span>
+                          </span>
+                          <Money value={r.due} />
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="text-xs text-muted-foreground">
+                  Выдаём заработанное на сегодня, не больше суммы по плану. Остаток по строке ждёт своего дня.
+                </p>
+              </div>
+            )}
+
+            {preview.problem === NOBODY_DUE && preview.early.length > 0 && preview.earlyIds.length === 0 ? (
+              <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+                На сегодня по плану выплат нет. Отметьте, кому выдать раньше срока.
+              </p>
+            ) : preview.problem && (
               <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                 {preview.problem}. Ничего не проведено.
               </div>

@@ -56,6 +56,8 @@ export type PayoutRowView = PlannedRow & {
   name: string;
   role: string;
   avatarUrl: string | null;
+  /** Сейчас на смене: точка на аватаре, чтобы выдавать деньги тому, кто в зале. */
+  onShift: boolean;
   issued: number;
   state: "planned" | "partial" | "issued";
   /**
@@ -162,7 +164,7 @@ async function planView(s: PayrollScope, schedule: PayoutScheduleCode, firstCtx:
   const employees = new Map(ctx.data.employees.map((e) => [e.id, e]));
   const person = (id: string) => {
     const e = employees.get(id);
-    return { name: e?.name ?? "Сотрудник", role: e?.role_name ?? "", avatarUrl: e?.avatar_url ?? null };
+    return { name: e?.name ?? "Сотрудник", role: e?.role_name ?? "", avatarUrl: e?.avatar_url ?? null, onShift: e?.on_shift ?? false };
   };
   const rows: PayoutRowView[] = saved
     ? (await planRows(s, saved.id)).map((row) => {
@@ -341,10 +343,12 @@ async function setPayoutPlanStateImpl(planId: string, state: "approved" | "cance
   return planView(s, current.schedule, await context(s, null));
 }
 
-async function previewPayoutTodayImpl(planId: string): Promise<IssuePreview> {
+const earlySchema = z.array(z.string().uuid()).max(500);
+async function previewPayoutTodayImpl(planId: string, earlyRowIds: string[]): Promise<IssuePreview> {
   z.string().uuid().parse(planId);
+  const early = earlySchema.parse(earlyRowIds);
   const s = await payScope();
-  const { ctx: _ctx, plan: _plan, ...preview } = await buildPreview(s, await userData(), planId);
+  const { ctx: _ctx, plan: _plan, ...preview } = await buildPreview(s, await userData(), planId, early);
   void _ctx;
   void _plan;
   return preview;
@@ -358,8 +362,9 @@ const lineSchema = z.object({
   next_pay_date: z.string().nullable(),
   close: z.boolean(),
 });
-async function issuePayoutTodayImpl(planId: string, requestKey: string, expected: IssueLine[]) {
+async function issuePayoutTodayImpl(planId: string, requestKey: string, expected: IssueLine[], earlyRowIds: string[]) {
   z.string().uuid().parse(planId);
+  const early = earlySchema.parse(earlyRowIds);
   z.string().uuid().parse(requestKey);
   const wanted = z.array(lineSchema).min(1).max(500).parse(expected);
   const s = await payScope();
@@ -378,7 +383,7 @@ async function issuePayoutTodayImpl(planId: string, requestKey: string, expected
     return { issueId: existing.data.id, messageState: sent, message: existing.data.message ?? "", notMoved: [] as string[] };
   }
 
-  const preview = await buildPreview(s, await userData(), planId);
+  const preview = await buildPreview(s, await userData(), planId, early);
   if (preview.problem) throw new Error(preview.problem);
   const key = (l: { row_id: string; amount: number }) => `${l.row_id}:${money(l.amount)}`;
   const same =
@@ -506,11 +511,11 @@ export async function updatePayoutRow(rowId: string, amount: number, payDate: st
 export async function setPayoutPlanState(planId: string, state: "approved" | "cancelled") {
   return actionResult(() => setPayoutPlanStateImpl(planId, state), "Не удалось изменить план выплат");
 }
-export async function previewPayoutToday(planId: string) {
-  return actionResult(() => previewPayoutTodayImpl(planId), "Не удалось проверить наличные в кассах");
+export async function previewPayoutToday(planId: string, earlyRowIds: string[] = []) {
+  return actionResult(() => previewPayoutTodayImpl(planId, earlyRowIds), "Не удалось проверить наличные в кассах");
 }
-export async function issuePayoutToday(planId: string, requestKey: string, expected: IssueLine[]) {
-  return actionResult(() => issuePayoutTodayImpl(planId, requestKey, expected), "Не удалось провести выдачу");
+export async function issuePayoutToday(planId: string, requestKey: string, expected: IssueLine[], earlyRowIds: string[] = []) {
+  return actionResult(() => issuePayoutTodayImpl(planId, requestKey, expected, earlyRowIds), "Не удалось провести выдачу");
 }
 export async function savePayoutSettings(input: PayoutSettingsInput) {
   return actionResult(() => savePayoutSettingsImpl(input), "Не удалось сохранить график выплат");

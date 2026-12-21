@@ -1,5 +1,6 @@
 "use server";
 import { chunk } from "@/lib/supabase/fetch-all";
+import { loadOnShift } from "@/lib/people/staff-presence-server";
 import { payrollMonthRange } from "@/lib/payroll/month-range";
 import { slimOverviewAccrual } from "@/lib/payroll/accrual-slim";
 import { queuePayroll } from "@/lib/payroll/sync";
@@ -191,12 +192,20 @@ async function loadPayrollData(
       has_quickresto_pin: Boolean(pins.get(e.id)),
       quickresto_pin: showPins ? (pins.get(e.id) ?? null) : null,
     }));
+    // «Сейчас на смене» — точка на аватаре, как в «Сотрудниках». Только тому, кто видит
+    // всю зарплату: свою карточку сотрудник и так знает. Ошибка чтения даёт пустоту.
+    const presence = manager && !single ? await loadOnShift(s.venueId) : null;
+    const onShift = presence
+      ? (e: { id: string; local_user_id: string | null }) =>
+          presence.employeeIds.includes(e.id) ||
+          (e.local_user_id !== null && presence.userIds.includes(e.local_user_id))
+      : () => false;
     const profileIds = [...new Set(employees.flatMap((e) => e.local_user_id ? [e.local_user_id] : []))];
-    if (!profileIds.length) return employees;
+    if (!profileIds.length) return employees.map((e) => ({ ...e, on_shift: onShift(e) }));
     const photos = await s.client.from("profiles").select("id,avatar_url").in("id", profileIds);
     if (photos.error) throw new Error(photos.error.message);
     const avatars = new Map((photos.data ?? []).map((p) => [p.id, p.avatar_url]));
-    return employees.map((e) => ({ ...e, avatar_url: avatars.get(e.local_user_id ?? "") ?? null }));
+    return employees.map((e) => ({ ...e, avatar_url: avatars.get(e.local_user_id ?? "") ?? null, on_shift: onShift(e) }));
   })();
 
   const tables = {

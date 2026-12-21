@@ -92,6 +92,19 @@ export type PayoutSettingsView = {
   /** true — настройки ещё не сохранялись, показаны значения по умолчанию. */
   defaults: boolean;
 };
+/** Строка плана, которую можно выдать раньше её дня: сколько заработано и выдадим сейчас. */
+export type EarlyRow = {
+  row_id: string;
+  employee_id: string;
+  name: string;
+  /** Сколько можно выдать сейчас: сумма плана, срезанная заработанным на сегодня. */
+  due: number;
+  /** День по плану; null — день ещё не выбран. */
+  pay_date: string | null;
+  /** Сотрудник сейчас на смене (график и отметки). */
+  on_shift: boolean;
+};
+
 export type IssuePreview = {
   requestKey: string;
   registers: RegisterCash[];
@@ -107,6 +120,10 @@ export type IssuePreview = {
   warning: string | null;
   /** Переведены на другой график после утверждения — по этому плану не выдаём. */
   movedSchedule: string[];
+  /** Кому можно выдать раньше дня по плану. */
+  early: EarlyRow[];
+  /** Какие из них вошли в выдачу (выбрал человек). */
+  earlyIds: string[];
 };
 
 export function mergeSettings(row: SettingsRecord | null, data: Pick<PayrollData, "banks">): PayoutSettingsView {
@@ -337,6 +354,7 @@ export async function buildPreview(
   s: VenueHandle,
   data: PayoutSourceData,
   planId: string,
+  earlyRowIds: string[] = [],
 ): Promise<IssuePreview & { ctx: Context; plan: PlanRecord }> {
   const current = await planById(s, planId);
   if (current.state !== "approved") throw new Error("Сначала утвердите план");
@@ -348,7 +366,8 @@ export async function buildPreview(
   const window = { from: current.window_from, to: current.window_to };
   // Свежий потолок: ручные выплаты и штрафы после утверждения. Саму сумму плана не пересчитываем.
   const fresh = new Map(cashPlan(ctx, current.schedule, current.month, current.payout_no).map((r) => [r.employee_id, r.breakdown]));
-  const todays = (await planRows(s, planId)).filter((row) => row.state !== "issued" && row.pay_date === ctx.today);
+  const openRows = (await planRows(s, planId)).filter((row) => row.state !== "issued");
+  const todays = openRows.filter((row) => row.pay_date === ctx.today);
   const employeeOf = (id: string) => ctx.data.employees.find((e) => e.id === id);
   // Сотрудника перевели на другой график после утверждения — по этому плану не выдаём.
   const moved = todays.filter((row) => !inPlan(employeeOf(row.employee_id)?.payout_schedule, current.schedule));
@@ -375,14 +394,41 @@ export async function buildPreview(
       };
     })
     .filter((row) => row.due > 0);
+  // Раньше срока: строки с другим днём (позже или пропущенным) тем, кто всё ещё на этом графике.
+  // Выдаём заработанное на сегодня, строку не закрываем: остаток ждёт своего дня.
+  const early: (EarlyRow & { next_pay_date: string | null })[] = openRows
+    .filter((row) => row.pay_date !== ctx.today && inPlan(employeeOf(row.employee_id)?.payout_schedule, current.schedule))
+    .flatMap((row) => {
+      const b = fresh.get(row.employee_id);
+      const { due } = recheckDue(row, b ? issueCap(b, row.manual) : 0, schedule.step);
+      const e = employeeOf(row.employee_id);
+      return due > 0
+        ? [{
+            row_id: row.id,
+            employee_id: row.employee_id,
+            name: e?.name ?? "Сотрудник",
+            due: money(due),
+            pay_date: row.pay_date,
+            on_shift: e?.on_shift ?? false,
+            next_pay_date: row.pay_date,
+          }]
+        : [];
+    })
+    .sort((a, b) => Number(b.on_shift) - Number(a.on_shift) || a.name.localeCompare(b.name, "ru"));
+  const earlyChosen = early.filter((row) => earlyRowIds.includes(row.row_id));
   const registers = await readRegisterCash(s.accountId, s.venueId, ctx.today);
   const minimum = ctx.settings.min_cash;
   const already = await issuedToday(s, ctx.today);
   const available = registers ? cashAvailable(registers, minimum, already) : 0;
-  const { lines, short } = distributeCash(due, available, schedule.step);
+  const today = distributeCash(due, available, schedule.step);
+  const short = today.short;
+  // Сегодняшним — первым, раннее делит то, что осталось в кассах.
+  const left = money(available - today.lines.reduce((sum, l) => sum + l.amount, 0));
+  const earlyLines = earlyChosen.length ? distributeCash(earlyChosen, left, schedule.step).lines : [];
+  const lines = [...today.lines, ...earlyLines];
   const problem = !ctx.settings.bank_account_id
     ? "Выберите кассу для выдачи в настройках графика выплат"
-    : !due.length
+    : !due.length && !earlyChosen.length
       ? NOBODY_DUE
       : !registers
         ? "Нет данных о наличных в кассах"
@@ -406,6 +452,15 @@ export async function buildPreview(
         : null,
     ].filter(Boolean).join(". ") || null,
     movedSchedule: moved.map((r) => employeeOf(r.employee_id)?.name ?? "Сотрудник"),
+    early: early.map((row) => ({
+      row_id: row.row_id,
+      employee_id: row.employee_id,
+      name: row.name,
+      due: row.due,
+      pay_date: row.pay_date,
+      on_shift: row.on_shift,
+    })),
+    earlyIds: earlyChosen.map((row) => row.row_id),
     ctx,
     plan: current,
   };

@@ -105,6 +105,25 @@ export function distributeCash(
   }
   return { lines, short };
 }
+/**
+ * Выдача дня вместе с выдачей раньше срока. Строкам сегодняшнего дня наличные
+ * достаются первыми; отмеченные «раньше срока» делят остаток. Такие строки не
+ * закрываются и в `short` не попадают: нехватка касс для них не причина
+ * переносить день или поднимать тревогу, остаток просто ждёт своего дня.
+ */
+export function distributeWithEarly(
+  today: DueRow[],
+  early: DueRow[],
+  available: number,
+  step: number,
+): { lines: IssueLine[]; short: DueRow[] } {
+  const first = distributeCash(today, available, step);
+  if (!early.length) return first;
+  const left = Math.round((available - first.lines.reduce((sum, l) => sum + l.amount, 0)) * 100) / 100;
+  const second = distributeCash(early.map((row) => ({ ...row, capped: false })), left, step);
+  return { lines: [...first.lines, ...second.lines], short: first.short };
+}
+
 const line = (row: DueRow, amount: number, close: boolean): IssueLine => ({
   row_id: row.row_id, employee_id: row.employee_id, name: row.name, amount, next_pay_date: row.next_pay_date, close,
 });

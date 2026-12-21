@@ -9,11 +9,14 @@ export function EmployeeIdentity({
   name,
   role,
   avatarUrl,
+  onShift = false,
   href,
 }: {
   name: string;
   role?: string | null;
   avatarUrl?: string | null;
+  /** Сейчас на смене: зелёная точка на аватаре. */
+  onShift?: boolean;
   /**
    * Куда ведёт имя. Правило дизайн-системы «Кликабельное имя»: имя — ссылка,
    * при наведении синеет (text-brand), аватар и должность не меняются.
@@ -24,7 +27,7 @@ export function EmployeeIdentity({
   return (
     <span className="flex min-w-0 items-center gap-3">
       {/* Строка таблицы сама кликабельна — тихий аватар без карточки фото. */}
-      <PersonAvatar src={avatarUrl ?? null} name={name} interactive={false} />
+      <PersonAvatar src={avatarUrl ?? null} name={name} interactive={false} onShift={onShift} />
       <span className="flex min-w-0 flex-col gap-1">
         {href ? (
           <Link

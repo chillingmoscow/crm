@@ -7,7 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandInput, CommandList, CommandEmpty, CommandItem } from "@/components/ui/command";
 import { PayrollEmployeeCell } from "./payroll-employee-cell";
 
-type EmployeeOption = { id: string; name: string; role_name?: string | null; avatar_url?: string | null };
+type EmployeeOption = { id: string; name: string; role_name?: string | null; avatar_url?: string | null; on_shift?: boolean };
 
 /** Shared single/multiple employee selection; callers retain eligibility rules. */
 export function PayrollEmployeePicker({ id, employees, selectedIds, onChange, multiple = false, disabled = false, aside }: {
@@ -29,7 +29,7 @@ export function PayrollEmployeePicker({ id, employees, selectedIds, onChange, mu
     <PopoverTrigger asChild>
       <Button id={id} ref={trigger} type="button" variant="outline" role="combobox" aria-expanded={open} aria-label={multiple ? "Выбрать сотрудников" : "Выбрать сотрудника"}
         disabled={disabled} className="h-auto min-h-12 w-full justify-between gap-3 px-3 py-2 text-left font-normal">
-        {!multiple && employee ? <PayrollEmployeeCell name={employee.name} role={employee.role_name} avatarUrl={employee.avatar_url}/> : <span className="text-[13px]">{multiple ? selectedIds.length ? `Добавить сотрудника · выбрано ${selectedIds.length}` : "Выберите сотрудников" : "Выберите сотрудника"}</span>}
+        {!multiple && employee ? <PayrollEmployeeCell name={employee.name} role={employee.role_name} avatarUrl={employee.avatar_url} onShift={employee.on_shift}/> : <span className="text-[13px]">{multiple ? selectedIds.length ? `Добавить сотрудника · выбрано ${selectedIds.length}` : "Выберите сотрудников" : "Выберите сотрудника"}</span>}
         <ChevronDown size={16} className="shrink-0 text-muted-foreground"/>
       </Button>
     </PopoverTrigger>
@@ -47,7 +47,7 @@ export function PayrollEmployeePicker({ id, employees, selectedIds, onChange, mu
               // остаётся в поиске — следующего сотрудника набирают сразу.
               else { setSearch(""); input.current?.focus(); }
             }}>
-            <PayrollEmployeeCell name={e.name} role={e.role_name} avatarUrl={e.avatar_url}/>
+            <PayrollEmployeeCell name={e.name} role={e.role_name} avatarUrl={e.avatar_url} onShift={e.on_shift}/>
             {aside && <span className="ml-auto shrink-0 text-right text-[13px]">{aside(e)}</span>}
             {/* Место под галочку держим и у невыбранных: суммы справа стоят ровным столбцом. */}
             {aside

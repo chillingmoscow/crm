@@ -1,11 +1,14 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { sortEmployees } from "@/lib/people/employee-order";
 
 export interface AuditStaffOption {
   id: string;
   name: string;
   avatar_url: string | null;
+  /** Работает сейчас хотя бы в одном заведении аккаунта; нужен только для порядка в списке. */
+  active: boolean;
 }
 
 /** Глобальный поиск по сущностям, которые могут попасть в общий журнал.
@@ -120,8 +123,9 @@ export async function searchAuditEntities(q: string): Promise<{
  *  RLS). Включает активных и уволенных — журнал может показывать
  *  события и тех, кто уже не работает.
  *
- *  Возвращает упорядоченный по имени список без дубликатов (один
- *  юзер может иметь несколько UVR-строк в разных venue). */
+ *  Возвращает список без дубликатов (один юзер может иметь несколько
+ *  UVR-строк в разных venue): сначала действующие, потом бывшие, внутри
+ *  каждой группы — по алфавиту. */
 export async function listAccountStaff(): Promise<AuditStaffOption[]> {
   const supabase = await createClient();
   const { data: accountId } = await supabase.rpc("get_active_account_id");
@@ -138,12 +142,15 @@ export async function listAccountStaff(): Promise<AuditStaffOption[]> {
   // Шаг 1: все user_id с UVR в любом venue этого аккаунта.
   const { data: uvrRows, error: uvrError } = await supabase
     .from("user_venue_roles")
-    .select("user_id")
+    .select("user_id, status")
     .in("venue_id", venueIds);
   if (uvrError || !uvrRows || uvrRows.length === 0) return [];
 
   const userIds = Array.from(
     new Set(uvrRows.map((r) => r.user_id as string)),
+  );
+  const activeIds = new Set(
+    uvrRows.filter((r) => r.status === "active").map((r) => r.user_id as string),
   );
 
   // Шаг 2: подтянуть профили этих user_id одним батчем.
@@ -153,7 +160,7 @@ export async function listAccountStaff(): Promise<AuditStaffOption[]> {
     .in("id", userIds);
   if (profilesError || !profileRows) return [];
 
-  return profileRows
+  const options = profileRows
     .map((p) => {
       const name =
         [p.first_name as string | null, p.last_name as string | null]
@@ -164,7 +171,8 @@ export async function listAccountStaff(): Promise<AuditStaffOption[]> {
         id: p.id as string,
         name,
         avatar_url: (p.avatar_url as string | null) ?? null,
+        active: activeIds.has(p.id as string),
       };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    });
+  return sortEmployees(options);
 }

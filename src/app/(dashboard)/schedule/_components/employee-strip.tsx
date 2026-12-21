@@ -4,6 +4,7 @@ import { DrawerAvatar } from "@/components/ui/drawer-blocks";
 import { cn } from "@/lib/utils";
 import { shiftAssignee, type ScheduleData } from "@/lib/schedule/types";
 import { dateInZone } from "@/lib/schedule/utils";
+import { sortEmployees } from "@/lib/people/employee-order";
 import { employeeOptions } from "./employee-picker";
 
 type Person = ReturnType<typeof employeeOptions>["staff"][number];
@@ -56,7 +57,7 @@ export function EmployeeStrip({
       const key = staffDepartment.get(person.value) ?? casualDepartment.get(person.value) ?? null;
       byDepartment.set(key, [...(byDepartment.get(key) ?? []), person]);
     }
-    const sort = (list: Person[]) => list.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    const sort = (list: Person[]) => sortEmployees(list);
     const named = data.departments
       .filter((d) => byDepartment.has(d.id))
       .map((d) => ({ key: d.id, label: d.name, people: sort(byDepartment.get(d.id)!) }));

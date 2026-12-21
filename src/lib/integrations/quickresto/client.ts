@@ -2248,13 +2248,35 @@ export async function readCookingInvoiceBackOffice(
   const [header, items, components] = await Promise.all([
     readHeaderBackOffice(input, COOKING_MODULE, COOKING_INVOICE_CLASS),
     listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, COOKING_ITEMS_MODULE, COOKING_INVOICE_CLASS),
-    listOwnedRowsBackOffice<QuickRestoCookingComponent>(
-      input,
-      COOKING_COMPONENTS_MODULE,
-      COOKING_INVOICE_CLASS,
-    ),
+    listCookingComponentsBackOffice(input),
   ]);
   return { ...header, invoiceItems: items, components };
+}
+
+/**
+ * Расход акта приготовления одним запросом. Листать нельзя: Quick Resto считает эти строки
+ * на лету (у всех `id: 0`), не смотрит на `start` и на любую «страницу» отдаёт весь расход
+ * заново. Постраничное чтение шло до потолка в 100 страниц: 100 запросов на каждое чтение
+ * акта и расход ×100 в карточке и проверке нехватки (проверено на проде 22.12.2026, ПР799).
+ */
+async function listCookingComponentsBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoCookingComponent[]> {
+  const response = await callQuickRestoBackOfficeData<QuickRestoBackOfficeSelectResponse<QuickRestoCookingComponent>>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${COOKING_COMPONENTS_MODULE}/select`,
+    query: {
+      start: 0,
+      count: 1000,
+      ownerContextId: input.documentId,
+      ownerContextClassName: COOKING_INVOICE_CLASS,
+      businessDayOffsetInMs: 32_400_000,
+      timeZone: input.timeZoneOffset,
+    },
+  });
+  return backOfficeSelectRows(response).rows;
 }
 
 /** Найти свои акты приготовления по метке в `comment` (как `findDiscardsByMarkerBackOffice`; на потолке страниц бросает). */

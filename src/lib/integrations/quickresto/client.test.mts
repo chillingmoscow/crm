@@ -317,3 +317,25 @@ test("остатки склада читаются одним запросом: 
     globalThis.fetch = real;
   }
 });
+
+test("расход приготовления читается одним запросом: Quick Resto не листает его и отдаёт заново на любой start", async (t) => {
+  const { readCookingInvoiceBackOffice } = await import("./client.ts");
+  const component = { product: { id: 7 }, productName: "Сахар / Песок", actualAmount: 0.08889, storeQuantity: 2.79975 };
+  const calls: Array<{ path: string; start: string | null }> = [];
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    const u = new URL(url);
+    const start = u.searchParams.get("start");
+    calls.push({ path: u.pathname, start });
+    if (u.pathname.endsWith("/read")) return Promise.resolve(Response.json({ id: 11084, documentNumber: "ПР799" }));
+    if (u.pathname.includes("items.cooking.components/select"))
+      return Promise.resolve(Response.json({ ds: [{ object: { ...component, id: 0 } }] }));
+    return Promise.resolve(Response.json({ ds: start === "0" ? [{ object: { id: 1, actualAmount: 0.1 } }] : [] }));
+  });
+  const doc = await readCookingInvoiceBackOffice({
+    layerName: "cooking-components", authorization: "Bearer hidden", timeZoneOffset: -180, documentId: 11084,
+  });
+  assert.equal(doc.components.length, 1);
+  assert.equal(doc.components[0].actualAmount, 0.08889);
+  assert.equal(calls.filter((c) => c.path.includes("items.cooking.components/select")).length, 1);
+  assert.equal(doc.invoiceItems.length, 1);
+});

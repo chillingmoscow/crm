@@ -21,7 +21,7 @@ import {
   cashAvailable,
   splitShortfall,
   shortfallRows,
-  distributeCash,
+  distributeWithEarly,
   payoutMessage,
   type DueRow,
   type IssueLine,
@@ -420,12 +420,7 @@ export async function buildPreview(
   const minimum = ctx.settings.min_cash;
   const already = await issuedToday(s, ctx.today);
   const available = registers ? cashAvailable(registers, minimum, already) : 0;
-  const today = distributeCash(due, available, schedule.step);
-  const short = today.short;
-  // Сегодняшним — первым, раннее делит то, что осталось в кассах.
-  const left = money(available - today.lines.reduce((sum, l) => sum + l.amount, 0));
-  const earlyLines = earlyChosen.length ? distributeCash(earlyChosen, left, schedule.step).lines : [];
-  const lines = [...today.lines, ...earlyLines];
+  const { lines, short } = distributeWithEarly(due, earlyChosen, available, schedule.step);
   const problem = !ctx.settings.bank_account_id
     ? "Выберите кассу для выдачи в настройках графика выплат"
     : !due.length && !earlyChosen.length

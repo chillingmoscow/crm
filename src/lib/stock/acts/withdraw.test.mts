@@ -49,7 +49,10 @@ test("«Не списывать», незнакомый метод и пуста
   const kind = (p: WithdrawProduct) => withdrawals([line(DISH, 1, 0)], new Map([[DISH, p]]))[0].kind;
   assert.equal(kind(product("BYNULL")), "none");
   assert.equal(kind(product(null)), "unknown");
-  assert.equal(kind(product("BYROUTING")), "unknown");
+  assert.equal(kind(product("BYROUTING")), "noCard");
+  // Готовых нет и техкарта пустая — в минус уходит само блюдо.
+  const [bare] = withdrawals([line(DISH, 2, 1)], new Map([[DISH, product("FIRST_ONESELF_THEN_BYROUTING")]]));
+  assert.deepEqual(bare.moves.map((m) => [m.own, m.quantity, m.before, m.after]), [[true, 2, 1, -1]]);
 });
 
 test("полуфабрикат в составе сам раскладывается по техкарте; круг в техкартах не зацикливает", () => {

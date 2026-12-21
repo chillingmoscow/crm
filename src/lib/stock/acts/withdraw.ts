@@ -49,8 +49,11 @@ export type WithdrawMove = {
 
 export type WithdrawResult = {
   lineId: string;
-  /** `none` — метод «Не списывать»; `unknown` — не удалось понять, что спишется. */
-  kind: "moves" | "none" | "unknown";
+  /**
+   * `none` — метод «Не списывать»; `noCard` — метод «По тех. карте», а она пустая: списать нечего;
+   * `unknown` — не удалось понять, что спишется.
+   */
+  kind: "moves" | "none" | "noCard" | "unknown";
   moves: WithdrawMove[];
 };
 
@@ -173,7 +176,11 @@ export function withdrawals(lines: WithdrawLine[], products: Map<number, Withdra
       rest = round5(rest - ready);
       if (rest <= 0) return true;
     }
-    if (product.card.length === 0) return false;
+    if (product.card.length === 0) {
+      // Готовых нет и готовить не из чего: сам товар уходит в минус (так у блюд с продажами).
+      if (product.method === "FIRST_ONESELF_THEN_BYROUTING") itself(rest);
+      return true;
+    }
     return cookingComponents(product.card, rest)
       .map((c) =>
         take(
@@ -202,12 +209,13 @@ export function withdrawals(lines: WithdrawLine[], products: Map<number, Withdra
       [],
       moves,
     );
-    return { lineId: l.id, clear, moves };
+    const product = products.get(l.productExternalId);
+    return { lineId: l.id, clear, emptyCard: usesCard(product?.method ?? null) && product?.card.length === 0, moves };
   });
 
-  return planned.map(({ lineId, clear, moves }) => ({
+  return planned.map(({ lineId, clear, emptyCard, moves }) => ({
     lineId,
-    kind: !clear ? "unknown" : moves.length === 0 ? "none" : "moves",
+    kind: !clear ? "unknown" : moves.length > 0 ? "moves" : emptyCard ? "noCard" : "none",
     moves: !clear
       ? []
       : moves.map(({ key, ...m }) => {

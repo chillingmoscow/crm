@@ -60,6 +60,8 @@ type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
 function LineStock({ result, unitName }: { result: WithdrawResult; unitName: string | null }) {
   const muted = "text-[13px] text-muted-foreground";
   if (result.kind === "none") return <p className={muted}>Со склада не списывается: так настроено в Quick Resto</p>;
+  if (result.kind === "noCard")
+    return <p className={muted}>Техкарта в Quick Resto пустая: продукты не спишутся</p>;
   if (result.kind === "unknown") return <p className={muted}>Не удалось узнать, что спишется со склада</p>;
 
   const tone = (m: WithdrawMove) =>

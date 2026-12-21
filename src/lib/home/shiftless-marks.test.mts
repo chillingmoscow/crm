@@ -15,7 +15,7 @@ const row = (over: Partial<ShiftlessMarkRow> = {}): ShiftlessMarkRow => ({
   ...over,
 });
 const names = new Map([["e1", "Иван Петров"], ["e2", "Анна"]]);
-const opts = { closedMonths: new Set<string>(), businessDay: "2026-11-30" };
+const opts = { businessDay: "2026-11-30" };
 
 test("одна отметка без смены: имя и время по поясу заведения", () => {
   const marks = pickShiftlessMarks([row()], names, opts);
@@ -25,7 +25,7 @@ test("одна отметка без смены: имя и время по по�
   });
 });
 
-test("в пункт попадают только нерешённые отметки станции без смены в открытых месяцах", () => {
+test("в пункт попадают только нерешённые отметки станции без смены", () => {
   const rows = [
     row(),
     // Смену поставили позже — пересчёт дня привязал отметку к ней.
@@ -36,10 +36,8 @@ test("в пункт попадают только нерешённые отме�
     row({ reviewed_by: "u1", status: "ignored" }),
     // Повторный ввод ПИНа.
     row({ status: "ignored" }),
-    // Закрытый месяц.
-    row({ business_date: "2026-10-31", starts_at: "2026-10-31T17:00:00Z" }),
   ];
-  const marks = pickShiftlessMarks(rows, names, { ...opts, closedMonths: new Set(["2026-10"]) });
+  const marks = pickShiftlessMarks(rows, names, opts);
   assert.equal(marks.length, 1);
   assert.equal(marks[0].date, "2026-11-30");
 });

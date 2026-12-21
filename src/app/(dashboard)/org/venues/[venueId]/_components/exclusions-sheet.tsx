@@ -289,7 +289,7 @@ export function ExclusionsRow({
                   setFromDraft(v === "from" ? (savedFrom ?? defaultMonth) : null)
                 }
                 options={[
-                  { value: "all", label: "Всех незакрытых месяцев" },
+                  { value: "all", label: "Всех месяцев" },
                   { value: "from", label: "Начиная с месяца" },
                 ]}
               />
@@ -311,10 +311,11 @@ export function ExclusionsRow({
             </Field>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">
-          Акты более ранних месяцев не меняются, даже если зарплата за них не
-          зафиксирована.
-        </p>
+        {fromDraft && (
+          <p className="text-xs text-muted-foreground">
+            Акты более ранних месяцев не меняются.
+          </p>
+        )}
       </div>
       {saveBar}
 
@@ -563,8 +564,8 @@ export function ExclusionsRow({
         title="Применить исключения к прошлым актам?"
         description={
           data
-            ? `${countRu(data.pendingRetro, "изменение", "изменения", "изменений")} исключений. Акты незакрытых месяцев будут пересчитаны.`
-            : "Акты незакрытых месяцев будут пересчитаны."
+            ? `${countRu(data.pendingRetro, "изменение", "изменения", "изменений")} исключений. Прошлые акты будут пересчитаны.`
+            : "Прошлые акты будут пересчитаны."
         }
         confirmLabel="Применить исключения"
         pendingLabel="Применяем…"

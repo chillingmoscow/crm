@@ -21,7 +21,7 @@ const mark = (external_id: number, over: Partial<UnassignedMarkRow> = {}): Unass
   employee_id: null,
   ...over,
 });
-const opts = { activeDepartments: new Set(["d1"]), closedMonths: new Set<string>() };
+const opts = { activeDepartments: new Set(["d1"]) };
 
 test("считает проведённые акты без плательщика по месяцам, старые сверху", () => {
   assert.deepEqual(
@@ -54,11 +54,7 @@ test("архивное подразделение и неизвестная су
   assert.deepEqual(unassignedByMonth(docs, marks, opts), [{ month: "2026-12", count: 2 }]);
 });
 
-test("закрытый месяц зарплаты и чужая пометка", () => {
-  const docs = [doc(1, "2026-10-10"), doc(2, "2026-11-10")];
-  const got = unassignedByMonth(docs, [mark(2, { venue_id: "другое" })], {
-    ...opts,
-    closedMonths: new Set(["2026-10"]),
-  });
+test("пометка другого заведения не в счёт", () => {
+  const got = unassignedByMonth([doc(2, "2026-11-10")], [mark(2, { venue_id: "другое" })], opts);
   assert.deepEqual(got, [{ month: "2026-11", count: 1 }]);
 });

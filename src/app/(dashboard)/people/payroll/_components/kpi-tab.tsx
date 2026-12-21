@@ -33,7 +33,7 @@ function progress(person: KpiMonthPerson, view: KpiMonthView): { done: number; t
 
 function PersonCard({ person, view, onOpen }: { person: KpiMonthPerson; view: KpiMonthView; onOpen: () => void }) {
   const p = progress(person, view);
-  const editable = view.canSave && !view.blocked && !person.blocked;
+  const editable = view.canSave && !view.blocked;
   // Пока месяц идёт, отмеченные итоги — нормальное состояние: план досчитаем после конца месяца.
   const waiting = person.review?.needsRecount && view.inProgress;
   const status = waiting

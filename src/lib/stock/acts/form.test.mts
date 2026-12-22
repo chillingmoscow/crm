@@ -329,25 +329,39 @@ test("финальное ревью II п. 5: отказ расчёта и от�
   );
 });
 
-test("финальное ревью II п. 6: расход компонента — до 5 знаков, малое не превращается в 0", () => {
-  assert.equal(formatComponentQuantity(0.0004, "кг"), "0,0004 кг");
-  assert.equal(formatComponentQuantity(0.00778, "кг"), "0,00778 кг");
-  assert.equal(formatComponentQuantity(0.35, "л"), "0,35 л");
+test("финальное ревью II п. 6: расход компонента — точность Quick Resto, малое не превращается в 0", () => {
+  assert.equal(formatComponentQuantity(0.0004, "кг"), "0,4 г");
+  assert.equal(formatComponentQuantity(0.00778, "кг"), "7,78 г");
+  assert.equal(formatComponentQuantity(0.35, "л"), "350 мл");
   assert.equal(formatComponentQuantity(2, null), "2 ед.");
-  assert.equal(formatComponentQuantity(0, "кг"), "0 кг");
-  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
-  assert.equal(formatComponentQuantity(-0.00278, "кг"), "-0,00278 кг");
+  assert.equal(formatComponentQuantity(1.33333, "шт"), "1,33333 шт");
+  assert.equal(formatComponentQuantity(0, "кг"), "0 г");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,01 г");
+  assert.equal(formatComponentQuantity(0.000001, "шт"), "< 0,00001 шт");
+  assert.equal(formatComponentQuantity(-0.00278, "кг"), "-2,78 г");
   assert.equal(formatComponentQuantity(null, "кг"), "—");
 });
 
+test("состав в граммах и миллилитрах: остаток склада и расход техкарты", () => {
+  const nb = (t: string) => t.replace(/\u00a0/g, " ");
+  assert.equal(nb(formatComponentQuantity(2.79975, "кг")), "2 799,75 г");
+  assert.equal(formatComponentQuantity(0.00167, "л"), "1,67 мл");
+  assert.equal(formatComponentQuantity(0.08889, "Кг."), "88,89 г");
+  // Шум плавающей точки после умножения не вылезает хвостом.
+  assert.equal(nb(formatComponentQuantity(2.79975 - 0.08889, "кг")), "2 710,86 г");
+});
+
 test("бэклог II: крошечные значения — без «-< 0,00001», нехватка с точностью Quick Resto", () => {
-  // Отрицательное, которое округляется в ноль (шум вычитания), — «0», не «-< 0,00001».
-  assert.equal(formatComponentQuantity(-0.000001, "кг"), "0 кг");
-  assert.equal(formatComponentQuantity(0.3 - 0.300001, "кг"), "0 кг");
-  assert.equal(formatComponentQuantity(-0.00001, "кг"), "-0,00001 кг");
+  // Отрицательное, которое округляется в ноль (шум вычитания), — «0», не «-< 0,01».
+  assert.equal(formatComponentQuantity(-0.000001, "кг"), "0 г");
+  assert.equal(formatComponentQuantity(0.3 - 0.300001, "кг"), "0 г");
+  assert.equal(formatComponentQuantity(-0.000001, "шт"), "0 шт");
+  assert.equal(formatComponentQuantity(-0.00001, "кг"), "-0,01 г");
+  assert.equal(formatComponentQuantity(-0.00001, "шт"), "-0,00001 шт");
   // Половина — от нуля, шум плавающей точки не мешает.
-  assert.equal(formatComponentQuantity(0.000015, "кг"), "0,00002 кг");
-  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
+  assert.equal(formatComponentQuantity(0.000015, "кг"), "0,02 г");
+  assert.equal(formatComponentQuantity(0.000015, "шт"), "0,00002 шт");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,01 г");
   // Нехватка, которая округляется в ноль, — не нехватка.
   const c = (quantity: number, storeQuantity: number | null) => ({ name: "Сахар", unitName: "кг", quantity, storeQuantity });
   assert.equal(componentShort(c(0.30001, 0.300006)), false);

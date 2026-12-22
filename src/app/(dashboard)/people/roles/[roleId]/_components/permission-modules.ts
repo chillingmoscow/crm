@@ -343,7 +343,7 @@ const DOCUMENTS: PermissionGroupDef = {
         },
         {
           id: "work",
-          description: "Ведёт все акты: назначает, пересчитывает, правит итоги, синхронизирует Quick Resto",
+          description: "Ведёт все акты: назначает, пересчитывает, правит итоги, синхронизирует Quick Resto, решает, кто платит за списания",
           add: [
             "inventory.view_documents",
             "inventory.manage_documents",
@@ -362,7 +362,25 @@ const DOCUMENTS: PermissionGroupDef = {
       ),
     },
     { id: "supplies", label: "Приходные накладные", levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
-    { id: "writeoffs", label: "Акты списаний", levels: [], note: "Журнал открывается правом «Акты инвентаризации: Своё»" },
+    {
+      // Один подраздел на два пункта меню: право оформлять у списания и приготовления общее.
+      id: "writeoffs",
+      label: "Акты списаний и приготовлений",
+      note: "Журнал списаний открывается правом «Акты инвентаризации: Своё»",
+      levels: levels(
+        { id: "own", description: "Оформляет свои акты, до проведения меняет и удаляет их", add: ["stock.create_acts"] },
+        {
+          id: "full",
+          description: "Проводит, отклоняет и отменяет акты всей команды, включая переработку",
+          add: ["stock.post_acts"],
+        },
+      ),
+    },
+    {
+      id: "processing",
+      label: "Акты переработки",
+      levels: levels({ id: "own", description: "Оформляет переработку: свои акты проводятся сразу", add: ["stock.create_processing"] }),
+    },
   ],
 };
 

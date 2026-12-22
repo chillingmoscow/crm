@@ -42,6 +42,15 @@ test("«Хостес» = «Сотрудник» + резервы, гости и 
   for (const c of ["crm.manage_reservations", "crm.manage_guests", "workstation.access"]) assert.ok(hostess.has(c), c);
 });
 
+test("акты: оформлять списания может каждый шаблон, проводить — только «Управляющий»", () => {
+  for (const t of PERMISSION_TEMPLATES) {
+    const codes = templateCodes(t.id, ALL);
+    assert.ok(codes.has("stock.create_acts"), t.label);
+    assert.equal(codes.has("stock.post_acts"), t.id === "manager", t.label);
+    assert.equal(codes.has("stock.create_processing"), t.id === "manager", t.label);
+  }
+});
+
 test("шаблон без права в БД применяется без него и без ошибки", () => {
   const available = new Set([...ALL].filter((c) => c !== "workstation.access"));
   const codes = templateCodes("hostess", available);

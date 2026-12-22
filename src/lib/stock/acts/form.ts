@@ -398,19 +398,23 @@ export function currentCookingPreview(form: ActForm, preview: CookingPreviewStat
 }
 
 /**
- * Количество компонента с единицей: расход по техкарте бывает в десятитысячных («0,0004 кг»),
- * поэтому до 5 знаков (как считает Quick Resto, `round5`), лишние нули отбрасываются.
- * Положительное меньше 0,00001 — «< 0,00001», не «0»; отрицательное, которое округляется в
- * ноль, — «0» (меньше точности Quick Resto — не нехватка).
+ * Количество компонента с единицей. Вес и объём — в граммах и миллилитрах, как вводят в
+ * переработке («1,67 мл», «2 799,75 г»), остальное — в своей единице. Округление — до 5 знаков
+ * исходной единицы (как считает Quick Resto, `round5`): у кг и л это сотые доли грамма и
+ * миллилитра, лишние нули отбрасываются. Положительное меньше точности — «< 0,01 г», не «0»;
+ * отрицательное, которое округляется в ноль, — «0» (меньше точности Quick Resto — не нехватка).
  */
 export function formatComponentQuantity(value: number | null | undefined, unitName: string | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-  const unit = unitName ?? "ед.";
+  const small = smallUnit(unitName ?? null);
+  const unit = small?.label ?? unitName ?? "ед.";
+  const digits = small ? 2 : 5;
+  const scale = (n: number) => (small ? Math.round(n * small.factor * 100) / 100 : n);
   const format = (n: number) =>
-    new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 5 }).format(n);
-  const shown = round5(value);
-  if (shown === 0 && value > 0) return `< ${format(0.00001)} ${unit}`;
-  return `${format(shown)} ${unit}`;
+    new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: digits }).format(n);
+  const shown = scale(round5(value));
+  if (shown === 0 && value > 0) return `< ${format(10 ** -digits)} ${unit}`;
+  return `${format(shown === 0 ? 0 : shown)} ${unit}`;
 }
 
 /** Отказ строки по посчитанному составу (и когда Quick Resto не ответил, но отказ известен без него). */

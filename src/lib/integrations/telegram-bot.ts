@@ -84,6 +84,25 @@ export type TelegramBot = {
   ) => Promise<TelegramApiResult<{ message_id?: number } | { message_id?: number }[]>>;
 };
 
+/** One Bot API method with a JSON body; a failed connection is retried (see telegram-transport). */
+export async function callTelegram<T>(
+  token: string,
+  method: string,
+  payload: Record<string, unknown>,
+): Promise<TelegramApiResult<T>> {
+  const response = await fetchTelegram(
+    async () =>
+      (await undiciFetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        dispatcher: telegramAgent,
+        signal: AbortSignal.timeout(12000),
+      })) as unknown as Response,
+  );
+  return readTelegramResponse<T>(response);
+}
+
 /** Loads the organization's bot; null when Telegram is not configured for the account. */
 export async function loadTelegramBot(
   db: LooseDb,
@@ -97,22 +116,8 @@ export async function loadTelegramBot(
   if (row.error) throw new Error(row.error.message);
   if (!row.data?.secret) return null;
   const token = decryptSecret(row.data.secret);
-  const call = async <T>(
-    method: string,
-    payload: Record<string, unknown>,
-  ): Promise<TelegramApiResult<T>> => {
-    const response = await fetchTelegram(
-      async () =>
-        (await undiciFetch(`https://api.telegram.org/bot${token}/${method}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          dispatcher: telegramAgent,
-          signal: AbortSignal.timeout(12000),
-        })) as unknown as Response,
-    );
-    return readTelegramResponse<T>(response);
-  };
+  const call = <T>(method: string, payload: Record<string, unknown>) =>
+    callTelegram<T>(token, method, payload);
   const upload = async <T>(method: string, form: FormData): Promise<TelegramApiResult<T>> => {
     // undici принимает FormData из глобального fetch (проверено на 6.29).
     const response = await fetchTelegram(

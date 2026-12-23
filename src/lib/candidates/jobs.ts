@@ -4,6 +4,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { decryptSecret } from "@/lib/integrations/crypto";
 import { telegramDestination } from "@/lib/integrations/telegram-destination";
+import { callTelegram } from "@/lib/integrations/telegram-bot";
+import { TelegramUnconfirmedError, deliverOnce } from "./telegram-delivery";
 import { PARTIAL_FROM_ATTEMPT, sendChatInvites } from "@/lib/people/chat-invites";
 import { hiresMissingInvites, recoveryCutoff } from "./chat-invites-recovery";
 import { allowedPhotoURL } from "./schema";
@@ -22,6 +24,8 @@ export async function enqueueChatInvites(db: ReturnType<typeof asLooseDb>, h: { 
     payload: { user_id: h.target_user_id, role_id: h.input.role_id, name: `${h.input.first_name ?? ""} ${h.input.last_name ?? ""}`.trim(), event_key: `hire:${h.id}` },
   }, { onConflict: "candidate_id,kind", ignoreDuplicates: true }));
 }
+/** Столько попыток выдаёт `candidate_claim_job`. */
+const MAX_ATTEMPTS = 10;
 const check = <T>(r: { data: T | null; error: { message: string } | null }) => {
   if (r.error) throw new Error(r.error.message);
   return r.data as T;
@@ -97,11 +101,9 @@ export async function processCandidateJobs(limit = 5) {
         if (job.kind === "hired" && (!connection?.telegram_chat_id || !connection.telegram_secret))
           throw new Error("Настройте Telegram-бота и чат для уведомления о найме");
         if (connection?.telegram_chat_id && connection.telegram_secret) {
-          if (job.payload.telegram === "started")
-            throw new Error(
-              "Отправка в Telegram не подтверждена. Проверьте чат перед повтором",
-            );
-          if (job.payload.telegram !== "done") {
+          // Всё, что может упасть без сети, готовим до отметки «начал отправлять».
+          let message: Record<string, unknown> | null = null;
+          if (!job.payload.telegram) {
             const candidate = check(
               await db
                 .from<NotifyCandidate>("candidates")
@@ -110,46 +112,26 @@ export async function processCandidateJobs(limit = 5) {
                 .eq("account_id", job.account_id)
                 .single(),
             );
-            job.payload.telegram = "started";
-            check(
-              await db
-                .from("candidate_jobs")
-                .update({ payload: job.payload })
-                .eq("id", job.id),
-            );
             const origin = process.env.NEXT_PUBLIC_SITE_URL;
             if (!origin)
               throw new Error(
                 "Настройте адрес приложения NEXT_PUBLIC_SITE_URL",
               );
-            const token = decryptSecret(connection.telegram_secret);
-            const response = await fetch(
-              `https://api.telegram.org/bot${token}/sendMessage`,
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  chat_id: connection.telegram_chat_id,
-                  text: job.kind === "hired"
-                    ? `👤 В нашей команде появился новый ${String(job.payload.role_name ?? "сотрудник")} — ${String(job.payload.name ?? candidate.full_name)}\n${new URL(`/people/staff/${job.payload.user_id}`, origin)}`
-                    : candidateNotifyMessage(candidate, String(new URL(`/people/candidates/${job.candidate_id}`, origin))),
-                  ...(job.kind === "notify" ? { parse_mode: "HTML" } : {}),
-                  link_preview_options: { is_disabled: true },
-                }),
-                signal: AbortSignal.timeout(12000),
-              },
-            );
-            const body = (await response.json()) as { ok?: boolean };
-            if (!response.ok || !body.ok)
-              throw new Error("Telegram не подтвердил отправку уведомления");
-            job.payload.telegram = "done";
-            check(
-              await db
-                .from("candidate_jobs")
-                .update({ payload: job.payload })
-                .eq("id", job.id),
-            );
+            message = {
+              chat_id: connection.telegram_chat_id,
+              text: job.kind === "hired"
+                ? `👤 В нашей команде появился новый ${String(job.payload.role_name ?? "сотрудник")} — ${String(job.payload.name ?? candidate.full_name)}\n${new URL(`/people/staff/${job.payload.user_id}`, origin)}`
+                : candidateNotifyMessage(candidate, String(new URL(`/people/candidates/${job.candidate_id}`, origin))),
+              ...(job.kind === "notify" ? { parse_mode: "HTML" } : {}),
+              link_preview_options: { is_disabled: true },
+            };
           }
+          const token = decryptSecret(connection.telegram_secret);
+          await deliverOnce(
+            job.payload,
+            async () => check(await db.from("candidate_jobs").update({ payload: job.payload }).eq("id", job.id)),
+            () => callTelegram(token, "sendMessage", message!),
+          );
         }
       }
       check(
@@ -167,6 +149,8 @@ export async function processCandidateJobs(limit = 5) {
           state: "error",
           lease_until: null,
           error: e instanceof Error ? e.message : "Ошибка обработки",
+          // Сами такое не повторяем: лишние проходы только затёрли бы причину.
+          ...(e instanceof TelegramUnconfirmedError ? { attempts: MAX_ATTEMPTS } : {}),
           available_at: new Date(
             Date.now() + Math.min(3600000, 30000 * 2 ** job.attempts),
           ).toISOString(),

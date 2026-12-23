@@ -2,11 +2,12 @@
 -- пользовательской сессии не меняется.
 \set ON_ERROR_STOP on
 begin;
--- 1 — владелец A, 2 — управляющий A, 3 — сотрудник A, 4 — владелец B (без входа).
+-- 1 — владелец A, 2 — управляющий A, 3 — сотрудник A, 4 — владелец B (без входа),
+-- 5 — сотрудник A без действующего членства и без записанного ID.
 insert into auth.users(id,aud,role,email,email_confirmed_at,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
 select ('c5360000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'authenticated','authenticated',
  'tg-login-qa-'||n||'@example.com',now(),'{}'::jsonb,'{}'::jsonb,now(),now()
-from generate_series(1,4)n;
+from generate_series(1,5)n;
 insert into public.accounts(id,name,owner_id) values
  ('c5360000-0000-4000-8001-000000000001','TG login A','c5360000-0000-4000-8000-000000000001'),
  ('c5360000-0000-4000-8001-000000000002','TG login B','c5360000-0000-4000-8000-000000000004');
@@ -24,11 +25,13 @@ on conflict (role_id,permission_id) do update set granted=true;
 insert into public.user_venue_roles(user_id,venue_id,role_id,status) values
  ('c5360000-0000-4000-8000-000000000002','c5360000-0000-4000-8002-000000000001','c5360000-0000-4000-8003-000000000001','active'),
  ('c5360000-0000-4000-8000-000000000003','c5360000-0000-4000-8002-000000000001','c5360000-0000-4000-8003-000000000002','active'),
- ('c5360000-0000-4000-8000-000000000004','c5360000-0000-4000-8002-000000000002','c5360000-0000-4000-8003-000000000003','active');
+ ('c5360000-0000-4000-8000-000000000004','c5360000-0000-4000-8002-000000000002','c5360000-0000-4000-8003-000000000003','active'),
+ ('c5360000-0000-4000-8000-000000000005','c5360000-0000-4000-8002-000000000001','c5360000-0000-4000-8003-000000000002','fired');
 update public.profiles set telegram_id='100',
  active_venue_id=case when id='c5360000-0000-4000-8000-000000000004'
    then 'c5360000-0000-4000-8002-000000000002'::uuid else 'c5360000-0000-4000-8002-000000000001'::uuid end
 where id::text like 'c5360000-0000-4000-8000-%';
+update public.profiles set telegram_id=null where id='c5360000-0000-4000-8000-000000000005';
 insert into public.organization_telegram_settings(account_id,secret,login_client_id) values
  ('c5360000-0000-4000-8001-000000000001','{}','1000001'),
  ('c5360000-0000-4000-8001-000000000002','{}',null);
@@ -61,6 +64,44 @@ begin
     get diagnostics n=row_count;
     if n<>1 then raise exception 'Unchanged telegram_id must save for %',person; end if;
   end loop;
+end $$;
+
+-- Upsert своей строки (ON CONFLICT DO UPDATE) идёт через тот же запрет.
+select set_config('request.jwt.claim.sub','c5360000-0000-4000-8000-000000000003',true);
+do $$begin
+ begin
+  insert into public.profiles(id,telegram_id) values('c5360000-0000-4000-8000-000000000003','200')
+  on conflict (id) do update set telegram_id='200';
+  raise exception 'Own telegram_id changed by upsert';
+ exception when raise_exception then
+  if sqlerrm <> 'Telegram подключается кнопкой «Подключить Telegram»' then raise; end if;
+ end;
+end $$;
+
+-- Первая запись (NULL → значение) у действующего сотрудника тоже отклоняется.
+set local role service_role;
+select set_config('request.jwt.claim.sub','',true);
+update public.profiles set telegram_id=null where id='c5360000-0000-4000-8000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claim.sub','c5360000-0000-4000-8000-000000000003',true);
+do $$begin
+ begin
+  update public.profiles set telegram_id='200' where id='c5360000-0000-4000-8000-000000000003';
+  raise exception 'First own telegram_id write accepted';
+ exception when raise_exception then
+  if sqlerrm <> 'Telegram подключается кнопкой «Подключить Telegram»' then raise; end if;
+ end;
+end $$;
+
+-- Принятая граница: без действующего членства организации у человека нет,
+-- запись проходит (по дизайну ранее вписанные ID засчитываются).
+select set_config('request.jwt.claim.sub','c5360000-0000-4000-8000-000000000005',true);
+do $$
+declare n int;
+begin
+  update public.profiles set telegram_id='600' where id='c5360000-0000-4000-8000-000000000005';
+  get diagnostics n=row_count;
+  if n<>1 then raise exception 'Person without active membership must write telegram_id'; end if;
 end $$;
 
 -- Управляющий меняет чужую карточку.

@@ -24,7 +24,7 @@ function token(
   return `${head}.${body}.${signature}`;
 }
 
-const verify = (value: string) => verifyTelegramToken(value, { clientId: CLIENT_ID, keys, now: NOW });
+const verify = (value: string) => verifyTelegramToken(value, { clientId: CLIENT_ID, keys, nowSeconds: NOW });
 
 test("верный токен отдаёт числовой id строкой", () => {
   assert.deepEqual(verify(token()), { id: "987654321" });
@@ -54,7 +54,7 @@ test("aud другого бота", () => {
 });
 
 test("пустой Client ID не совпадает ни с чем", () => {
-  assert.equal(verifyTelegramToken(token({ aud: "" }), { clientId: "", keys, now: NOW }), null);
+  assert.equal(verifyTelegramToken(token({ aud: "" }), { clientId: "", keys, nowSeconds: NOW }), null);
 });
 
 test("чужой issuer", () => {
@@ -90,5 +90,16 @@ test("мусор вместо токена или ключа", () => {
     assert.equal(verify(value), null, value);
   }
   const broken = [{ kty: "RSA", kid: "k1" } as JsonWebKey];
-  assert.equal(verifyTelegramToken(token(), { clientId: CLIENT_ID, keys: broken, now: NOW }), null);
+  assert.equal(verifyTelegramToken(token(), { clientId: CLIENT_ID, keys: broken, nowSeconds: NOW }), null);
+});
+
+test("токен не строкой даёт null, а не исключение", () => {
+  for (const value of [undefined, null, 1, {}, [token()]]) {
+    assert.equal(verify(value as unknown as string), null, String(value));
+  }
+});
+
+test("aud массивом не принимается", () => {
+  assert.equal(verify(token({ aud: [CLIENT_ID] })), null);
+  assert.equal(verify(token({ aud: [Number(CLIENT_ID)] })), null);
 });

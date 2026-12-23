@@ -62,10 +62,10 @@ PR 0 — задача 1 (проба). Дальше только после её 
 - Delete: `public/telegram-login-test.html`
 
 **Interfaces:**
-- Produces: `verifyTelegramToken(token: string, opts: { clientId: string; keys: JsonWebKey[]; now: number }): { id: string } | null`
+- Produces: `verifyTelegramToken(token: string, opts: { clientId: string; keys: JsonWebKey[]; nowSeconds: number }): { id: string } | null`
 - Produces: колонки `organization_telegram_settings.login_client_id text`, `require_telegram boolean not null default false`
 
-- [ ] **Step 1:** тест. Ключи — `generateKeyPairSync("rsa")`, токен подписывается в тесте. Случаи: верный → `{ id: "987654321" }` (числовое `id` приводится к строке); чужая подпись, `aud` ≠ `clientId`, `iss` ≠ `https://oauth.telegram.org`, `exp` ≤ `now`, `alg: "none"`, нет `id`, `id` длиннее 15 цифр → `null`.
+- [ ] **Step 1:** тест. Ключи — `generateKeyPairSync("rsa")`, токен подписывается в тесте. Случаи: верный → `{ id: "987654321" }` (числовое `id` приводится к строке); чужая подпись, `aud` ≠ `clientId`, `iss` ≠ `https://oauth.telegram.org`, `exp` ≤ `nowSeconds`, `alg: "none"`, нет `id`, `id` длиннее 15 цифр → `null`.
 - [ ] **Step 2:** `node --test --experimental-strip-types src/lib/telegram-login/verify.test.mts` → FAIL.
 - [ ] **Step 3:** реализовать: только `RS256`, ключ по `kid`, `createPublicKey({ key, format: "jwk" })`.
 - [ ] **Step 4:** тест → PASS.

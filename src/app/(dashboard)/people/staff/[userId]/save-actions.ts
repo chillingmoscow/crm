@@ -8,7 +8,9 @@ import {
   createClient,
   getCachedActiveAccountId,
   getCachedPermissionChecker,
+  getCachedUser,
 } from "@/lib/supabase/server";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { updateStaffAccountDetails, updateStaffRole } from "../actions";
 
 /**
@@ -87,6 +89,18 @@ async function save(input: StaffCardChanges): Promise<SaveStaffCardResult> {
   if (!can("people.edit_staff")) return { error: "Нет права редактировать сотрудников" };
   if (!accountId) return { error: "Выберите заведение" };
 
+  // Свой Telegram ID там, где вход настроен, база из браузера не принимает и отклонила бы
+  // все поля профиля разом (536): остальное сохраняем, про Telegram говорим отдельно.
+  const errors: string[] = [];
+  if (
+    changes.profile?.telegram_id !== undefined &&
+    (await getCachedUser())?.id === changes.userId &&
+    (await loadTelegramLogin(changes.userId, accountId))
+  ) {
+    delete changes.profile.telegram_id;
+    errors.push("Свой Telegram подключают кнопкой в профиле");
+  }
+
   const profile = changes.profile && Object.keys(changes.profile).length > 0 ? changes.profile : null;
   const details =
     changes.accountDetails && Object.keys(changes.accountDetails).length > 0
@@ -128,12 +142,13 @@ async function save(input: StaffCardChanges): Promise<SaveStaffCardResult> {
   ]);
 
   const attempted = results.filter((r) => r !== null);
-  const errors = attempted.map((r) => r.error).filter((e): e is string => Boolean(e));
+  const failed = attempted.map((r) => r.error).filter((e): e is string => Boolean(e));
+  errors.push(...failed);
   const roleResult = results[3];
   const notices = roleResult?.notice ? [roleResult.notice] : [];
 
   // Одна перерисовка карточки и списка, если хоть что-то записалось.
-  if (attempted.length > errors.length) revalidatePath("/people/staff", "layout");
+  if (attempted.length > failed.length) revalidatePath("/people/staff", "layout");
 
   return errors.length > 0
     ? { error: errors.join(" · "), notices }

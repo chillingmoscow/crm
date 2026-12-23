@@ -19,7 +19,7 @@ function token(
   privateKey: KeyObject = pair.privateKey,
 ) {
   const head = encode({ alg: "RS256", typ: "JWT", kid: "k1", ...header });
-  const body = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, exp: NOW + 60, id: 987654321, ...claims });
+  const body = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 987654321, ...claims });
   const signature = sign("RSA-SHA256", Buffer.from(`${head}.${body}`), privateKey).toString("base64url");
   return `${head}.${body}.${signature}`;
 }
@@ -44,7 +44,7 @@ test("чужая подпись", () => {
 
 test("подменённые после подписи данные", () => {
   const [head, , signature] = token().split(".");
-  const forged = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, exp: NOW + 60, id: 1 });
+  const forged = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 1 });
   assert.equal(verify(`${head}.${forged}.${signature}`), null);
 });
 
@@ -66,6 +66,13 @@ test("просроченный или без срока", () => {
   assert.equal(verify(token({ exp: NOW - 1 })), null);
   assert.equal(verify(token({ exp: undefined })), null);
   assert.equal(verify(token({ exp: String(NOW + 60) })), null);
+});
+
+test("выдан больше 10 минут назад или без времени выдачи", () => {
+  assert.deepEqual(verify(token({ iat: NOW - 600 })), { id: "987654321" });
+  assert.equal(verify(token({ iat: NOW - 601 })), null);
+  assert.equal(verify(token({ iat: undefined })), null);
+  assert.equal(verify(token({ iat: String(NOW) })), null);
 });
 
 test("alg none и любой алгоритм кроме RS256", () => {

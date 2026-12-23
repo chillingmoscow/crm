@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import { decryptSecret, encryptSecret } from "@/lib/integrations/crypto";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { genderSchema } from "@/lib/people/gender";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { resolveDefaultVenueId } from "@/lib/inventory/default-venue";
 import { storeVenueBindingPatch } from "@/lib/inventory/store-venue-binding";
 import { isQuickRestoLogin, QUICK_RESTO_LOGIN_ERROR } from "@/lib/integrations/quickresto/login";
@@ -363,7 +364,8 @@ export async function saveProfile(data: {
   gender:     string;
   birthDate:  string;
   phone:      string;
-  telegramId: string;
+  /** null — не менять: ID подключают кнопкой (`connectTelegram`). */
+  telegramId: string | null;
   address:    string;
   photoUrl:   string | null;
 }): Promise<{ error: string | null }> {
@@ -374,6 +376,9 @@ export async function saveProfile(data: {
   const gender = genderSchema.safeParse(data.gender);
   if (!gender.success) return { error: gender.error.issues[0].message };
 
+  // Где вход через Telegram настроен, свой ID из браузера база не принимает (536).
+  const telegramId = data.telegramId !== null && !(await loadTelegramLogin(user.id)) ? data.telegramId.trim() : null;
+
   const { error } = await supabase
     .from("profiles")
     .update({
@@ -382,7 +387,7 @@ export async function saveProfile(data: {
       gender:      gender.data,
       birth_date:  data.birthDate,
       phone:       data.phone.trim(),
-      telegram_id: data.telegramId.trim(),
+      ...(telegramId === null ? {} : { telegram_id: telegramId }),
       address:     data.address.trim() || null,
       avatar_url:  data.photoUrl,
       photo_url:   data.photoUrl,
@@ -1934,6 +1939,13 @@ export async function runQuickRestoImport(data: {
         login: connection.login,
         password,
       });
+      const { data: loginSettings, error: loginSettingsError } = await asLooseDb(adminClient)
+        .from<{ login_client_id: string | null }>("organization_telegram_settings")
+        .select("login_client_id")
+        .eq("account_id", data.accountId)
+        .maybeSingle();
+      // Настройку не прочитали — считаем вход настроенным: подключённый ID важнее вписанного в кассе.
+      const accountTelegramLogin = Boolean(loginSettingsError || loginSettings?.login_client_id?.trim());
       const selectedEmployees = employees.filter((employee) => selectedEmployeeIdSet.has(String(employee.id)));
 
       for (const employee of selectedEmployees) {
@@ -2107,6 +2119,7 @@ export async function runQuickRestoImport(data: {
         const existingImportedStaff = existingStaffLink as { local_id?: string } | null;
 
         let localUserId = existingImportedStaff?.local_id ?? null;
+        let isNewProfile = false;
         if (!localUserId) {
           const existingAuthUser = await findAuthUserByEmail(targetEmail, adminClient);
           if (existingAuthUser?.id) {
@@ -2131,6 +2144,7 @@ export async function runQuickRestoImport(data: {
 
             if (created.data?.user?.id) {
               localUserId = created.data.user.id;
+              isNewProfile = true;
               summary.employeesAutoCreated += 1;
             } else {
               const found = await findAuthUserByEmail(targetEmail, adminClient);
@@ -2157,13 +2171,19 @@ export async function runQuickRestoImport(data: {
             ? employeeRead.user.pin.trim()
             : null;
 
+        // Telegram ID: пустым из кассы ничего не затираем, а у существующего человека не
+        // меняем, если в этой или другой его организации ID подключают кнопкой.
+        const writeTelegramId =
+          name.telegramId !== null &&
+          (isNewProfile || (!accountTelegramLogin && !(await loadTelegramLogin(localUserId))));
+
         await adminDb
           .from("profiles")
           .update({
             first_name: name.firstName,
             last_name: name.lastName,
             phone: name.phone,
-            telegram_id: name.telegramId,
+            ...(writeTelegramId ? { telegram_id: name.telegramId } : {}),
             birth_date: name.birthDate,
           })
           .eq("id", localUserId);

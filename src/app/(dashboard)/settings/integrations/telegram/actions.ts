@@ -21,10 +21,20 @@ async function chatTitle(token: string, id: string) {
   if (!response.ok || !body.ok) throw new Error("Бот не имеет доступа к выбранному чату");
   return String(body.result.title || [body.result.first_name, body.result.last_name].filter(Boolean).join(" ") || body.result.username || `Чат ${id}`).slice(0, 500);
 }
+export type TelegramLoginSettings = { clientId: string; require: boolean };
+const NO_LOGIN: TelegramLoginSettings = { clientId: "", require: false };
+async function readLogin(s: Awaited<ReturnType<typeof integrationScope>>): Promise<TelegramLoginSettings> {
+  const row = await s.db.from<{ login_client_id: string | null; require_telegram: boolean }>("organization_telegram_settings")
+    .select("login_client_id,require_telegram").eq("account_id", s.accountId).maybeSingle();
+  // Code can reach prod before migration 536: keep the page, show the login as not configured.
+  if (row.error) { console.error("[telegram-login] settings:", row.error.message); return NO_LOGIN; }
+  return row.data ? { clientId: row.data.login_client_id ?? "", require: row.data.require_telegram } : NO_LOGIN;
+}
 async function readTelegramSettingsImpl(resolveTitles = false) {
   const s = await integrationScope();
-  const row = checked(await s.db.from<SavedTelegram>("organization_telegram_settings")
-    .select("secret,bot_username,default_chat_id,candidate_chat_id,default_chat_title,candidate_chat_title").eq("account_id", s.accountId).maybeSingle());
+  const [saved, login] = await Promise.all([s.db.from<SavedTelegram>("organization_telegram_settings")
+    .select("secret,bot_username,default_chat_id,candidate_chat_id,default_chat_title,candidate_chat_title").eq("account_id", s.accountId).maybeSingle(), readLogin(s)]);
+  const row = checked(saved);
   if (!row) return null;
   let defaultTitle = row.default_chat_title, candidateTitle = row.candidate_chat_title;
   if (resolveTitles && ((!defaultTitle && row.default_chat_id) || (!candidateTitle && row.candidate_chat_id))) {
@@ -37,15 +47,19 @@ async function readTelegramSettingsImpl(resolveTitles = false) {
     } catch { /* Saved connection remains visible if Telegram is unavailable. */ }
   }
   return { bot_username: row.bot_username, default_chat_id: row.default_chat_id, candidate_chat_id: row.candidate_chat_id,
-    default_chat_title: defaultTitle, candidate_chat_title: candidateTitle };
+    default_chat_title: defaultTitle, candidate_chat_title: candidateTitle, login };
 }
 async function saveOrganizationTelegramImpl(input: unknown) {
   const s = await integrationScope(true);
   const value = integrationInput(z.object({ token: z.string().trim().max(300).optional(), chat_id: z.string().trim().regex(/^-?\d+$/, "Укажите ID чата"),
     candidate_chat_id: z.string().trim().regex(/^-?\d+$/, "Укажите ID чата новых анкет").or(z.literal("")) }), input);
   const old = checked(await s.db.from<SavedTelegram>("organization_telegram_settings").select("secret").eq("account_id", s.accountId).maybeSingle());
-  const token = value.token || (old ? decryptSecret(old.secret) : "");
+  // Прежний секрет может не расшифроваться (сменили ключ): с новым токеном это не мешает.
+  const oldToken = old ? (() => { try { return decryptSecret(old.secret); } catch (e) { if (!value.token) throw e; return ""; } })() : null;
+  const token = value.token || oldToken || "";
   if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) throw new Error("Введите токен Telegram-бота");
+  // Client ID выдан прежнему боту: с новым токеном вход настраивают заново.
+  const resetLogin = oldToken !== null && oldToken !== token;
   let username: string;
   const titles = new Map<string, string>();
   try {
@@ -59,10 +73,31 @@ async function saveOrganizationTelegramImpl(input: unknown) {
     secret: value.token ? encryptSecret(token) : old!.secret, bot_username: username,
     default_chat_id: value.chat_id, candidate_chat_id: value.candidate_chat_id || null,
     default_chat_title: titles.get(value.chat_id), candidate_chat_title: titles.get(value.candidate_chat_id) ?? null,
+    ...(resetLogin ? { login_client_id: null, require_telegram: false } : {}),
     verified_at: new Date().toISOString(), updated_at: new Date().toISOString(), updated_by: s.user.id }, { onConflict: "account_id" }));
   revalidatePath("/settings/integrations", "layout");
   return { bot_username: username, default_chat_id: value.chat_id, candidate_chat_id: value.candidate_chat_id || null,
-    default_chat_title: titles.get(value.chat_id)!, candidate_chat_title: titles.get(value.candidate_chat_id) ?? null };
+    default_chat_title: titles.get(value.chat_id)!, candidate_chat_title: titles.get(value.candidate_chat_id) ?? null, login: resetLogin ? NO_LOGIN : await readLogin(s) };
+}
+
+async function saveTelegramLoginImpl(input: unknown): Promise<TelegramLoginSettings> {
+  const s = await integrationScope(true);
+  const value = integrationInput(z.object({ clientId: z.string().trim().regex(/^[1-9]\d{0,14}$/, "Client ID — только цифры, до 15 знаков").or(z.literal("")), require: z.boolean() })
+    .refine(v => !v.require || v.clientId !== "", { message: "Укажите Client ID, чтобы требовать подключение Telegram" }), input);
+  if (value.require) {
+    // Вход проверен, если сам владелец подключил Telegram кнопкой с этим Client ID и этот ID записан сейчас.
+    const profile = checked(await s.db.from<{ telegram_id: string | null }>("profiles").select("telegram_id").eq("id", s.user.id).single());
+    const proof = profile.telegram_id ? checked(await s.db.from<{ id: string }>("audit_logs").select("id")
+      .eq("account_id", s.accountId).eq("action_code", "staff.telegram.connected").eq("entity_id", s.user.id).eq("user_id", s.user.id)
+      .eq("details->>after", profile.telegram_id).eq("details->>client_id", value.clientId).limit(1).maybeSingle()) : null;
+    if (!proof) throw new Error("Сначала сохраните Client ID с выключенным переключателем и подключите свой Telegram кнопкой в профиле");
+  }
+  const rows = checked(await s.db.from<{ account_id: string }[]>("organization_telegram_settings")
+    .update({ login_client_id: value.clientId || null, require_telegram: value.require, updated_at: new Date().toISOString(), updated_by: s.user.id })
+    .eq("account_id", s.accountId).select("account_id"));
+  if (!rows?.length) throw new Error("Сначала подключите Telegram-бота");
+  revalidatePath("/settings/integrations/telegram");
+  return value;
 }
 
 export type FinesChatSettings = { chat_id: string | null; title: string | null; notify_from: string | null };
@@ -99,6 +134,9 @@ export async function readTelegramSettings(resolveTitles = false) {
 }
 export async function saveOrganizationTelegram(input: unknown) {
   return actionResult(() => saveOrganizationTelegramImpl(input), "Не удалось сохранить настройки Telegram");
+}
+export async function saveTelegramLogin(input: TelegramLoginSettings) {
+  return actionResult(() => saveTelegramLoginImpl(input), "Не удалось сохранить вход через Telegram");
 }
 export async function readFinesChat(resolveTitle = false) {
   return actionResult(() => readFinesChatImpl(resolveTitle), "Не удалось загрузить чат штрафов и премий");

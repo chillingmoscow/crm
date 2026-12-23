@@ -2,8 +2,11 @@ import { createPublicKey, verify, type JsonWebKey as NodeJsonWebKey } from "node
 
 /**
  * Проверка ID-токена «Log In With Telegram» (RS256 JWT). Ключи (JWKS) передаёт
- * вызывающий, `nowSeconds` — в секундах, как `exp` в токене. Любое сомнение — `null`.
+ * вызывающий, `nowSeconds` — в секундах, как `exp` в токене. Токен, выданный больше
+ * 10 минут назад, не принимаем, хотя сам он живёт дольше. Любое сомнение — `null`.
  */
+const MAX_AGE_SECONDS = 600;
+
 export function verifyTelegramToken(
   token: string,
   { clientId, keys, nowSeconds }: { clientId: string; keys: JsonWebKey[]; nowSeconds: number },
@@ -25,6 +28,7 @@ export function verifyTelegramToken(
     if (typeof claims.aud !== "string" && typeof claims.aud !== "number") return null;
     if (String(claims.aud) !== clientId) return null;
     if (typeof claims.exp !== "number" || !(claims.exp > nowSeconds)) return null;
+    if (typeof claims.iat !== "number" || claims.iat < nowSeconds - MAX_AGE_SECONDS) return null;
     const id = typeof claims.id === "number" || typeof claims.id === "string" ? String(claims.id) : "";
     return /^[1-9]\d{0,14}$/.test(id) ? { id } : null;
   } catch {

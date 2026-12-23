@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { genderSchema } from "@/lib/people/gender";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 
 /**
  * Личные данные пользователя — те, что лежат на public.profiles и
@@ -42,6 +43,14 @@ export async function updateOwnProfile(
   if ("gender" in data) {
     const gender = genderSchema.safeParse(data.gender);
     if (!gender.success) return { error: gender.error.issues[0].message };
+  }
+
+  // Где вход через Telegram настроен, свой ID пишет только `connectTelegram`.
+  // Страница, открытая до настройки, ещё присылает поле: без него сохраняется
+  // остальное, а с ним база отклонила бы всё (триггер из 536).
+  if ("telegram_id" in data && (await loadTelegramLogin(user.id))) {
+    data = { ...data };
+    delete data.telegram_id;
   }
 
   // RLS-политика `profiles_update_own` гарантирует, что юзер может

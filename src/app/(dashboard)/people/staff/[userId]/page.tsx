@@ -4,6 +4,7 @@ import type { StaffChatInvitesState } from "@/components/people/staff-chat-invit
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { businessDate, zonedParts } from "@/lib/sales/time";
 import { redirect } from "next/navigation";
 import {
@@ -189,6 +190,7 @@ export default async function StaffMemberPage({
     monthStats,
     chatInvites,
     extraPhonesRes,
+    ownTelegramLogin,
   ] = await Promise.all([
     admin
       .from("profiles")
@@ -347,6 +349,8 @@ export default async function StaffMemberPage({
       .eq("account_id", accountId)
       .eq("user_id", userId)
       .order("position"),
+    // Свой Telegram ID там, где вход настроен, меняют кнопкой в профиле (536).
+    user.id === userId ? loadTelegramLogin(userId, accountId) : null,
   ]);
 
   if (!profileRow) redirect("/people/staff");
@@ -439,6 +443,7 @@ export default async function StaffMemberPage({
         firedAt={targetUvr.fired_at}
         firedReason={targetUvr.fired_reason}
         isMe={user.id === userId}
+        telegramByButton={ownTelegramLogin !== null}
         isAccountOwner={ownerId === userId}
         importedFromQuickResto={
           Boolean(importedLink) && !identity.from_candidate

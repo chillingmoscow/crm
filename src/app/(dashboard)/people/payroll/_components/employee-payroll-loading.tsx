@@ -2,7 +2,7 @@ import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Скелетон расчёта сотрудника: крошки, шапка с аватаром, месяц и блоки листа. */
-export default function EmployeePayrollLoading() {
+export function EmployeePayrollLoading() {
   return (
     <ProfilePageFrame aria-label="Загружаем расчёт сотрудника" aria-busy>
       <Skeleton className="h-5 w-48 max-w-full" />

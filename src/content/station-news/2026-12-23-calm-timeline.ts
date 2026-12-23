@@ -1,8 +1,8 @@
 import type { StationRelease } from "./types.ts";
 
 const release: StationRelease = {
-  id: "2026-12-24-calm-timeline",
-  date: "2026-12-24",
+  id: "2026-12-23-calm-timeline",
+  date: "2026-12-23",
   slides: [
     {
       title: "Таймлайн стал спокойнее",

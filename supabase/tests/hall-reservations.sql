@@ -259,8 +259,8 @@ declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;b
   then raise exception 'Update audit lacks local times: %',(select details from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated');end if;
  if (select details->'was' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.created')<>'null'::jsonb then raise exception 'Created audit must not carry a previous time';end if;
  perform pg_temp.as_user(current_setting('test.m'));
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',c2,'{}'),'Нет права отменять брони');
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Нет права отменять брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',c2,'{}'),'Нет права отменять резервы');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Нет права отменять резервы');
  perform pg_temp.as_user(current_setting('test.u'));
  perform pg_temp.cmd('cancel',c2,'{"reason":"Передумали"}');
  if (select state from public.reservations where id=c2)<>'cancelled' or (select active from public.reservation_tables where reservation_id=c2) then raise exception 'Cancel did not free the table';end if;
@@ -513,7 +513,7 @@ do $$begin
  if (public.crm_hall_day(current_setting('test.va')::uuid,null)->>'canManage')::boolean then raise exception 'canManage true off the workstation';end if;
  -- The right is checked before the device: without it the answer is «нет права», not «только со станции».
  perform pg_temp.as_user(current_setting('test.m'));
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',current_setting('test.r1'),'{}'),'Нет права отменять брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',current_setting('test.r1'),'{}'),'Нет права отменять резервы');
  perform pg_temp.as_user(current_setting('test.u'));
  create or replace function private.crm_hall_device_allowed(p_venue uuid) returns boolean language sql stable set search_path=public,pg_catalog as $f$ select true $f$;
  raise notice 'PASS: device check blocks writes';
@@ -1036,7 +1036,7 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  perform pg_temp.cmd('finish',today_seat,'{}');
  delete from public.reservations where id in(old,gone);
  -- Bookings are guest history: a venue with past or closed bookings is not deleted for good.
- perform pg_temp.fails(format('delete from public.venues where id=%L',vb),'история броней');
+ perform pg_temp.fails(format('delete from public.venues where id=%L',vb),'история резервов');
  if not exists(select 1 from public.venues where id=vb) then raise exception 'Venue with booking history was deleted';end if;
  -- Only future «ждём» bookings (and voided ones) go with a venue that has no history.
  delete from public.reservations where venue_id=vb and(state<>'booked' or business_date<private.crm_venue_today(vb)) and not voided;
@@ -1071,9 +1071,9 @@ declare va uuid:=current_setting('test.va')::uuid;b uuid;w uuid;s uuid;today dat
   select account_id,venue_id,hall_id,c,'QA guard '||c,1,4,o from public.venue_tables,(values('G1',61),('G2',62),('G3',63))v(c,o) where id=pg_temp.tbl('1');
  b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Guarded'),'startsAt',now()+interval '1 hour','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('G1')),'channel','call'))->>'id')::uuid;
  set local role authenticated;
- perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G1')),'На стол G1 есть брони (1)');
+ perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G1')),'На стол G1 есть резервы (1)');
  -- «Не используется сегодня» — только командой (437): прямая запись closed_on закрыта.
- perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G1'),'QA'),'На стол G1 есть брони (1)');
+ perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G1'),'QA'),'На стол G1 есть резервы (1)');
  perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G1'),' '),'Укажите причину');
  perform pg_temp.fails(format('update public.venue_tables set closed_on=null where id=%L',pg_temp.tbl('G1')),'permission denied');
  reset role;
@@ -1216,7 +1216,7 @@ declare acc uuid;ven uuid;begin
  insert into public.venues(account_id,name)values(acc,'QA cascade venue')returning id into ven;
  insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at,finished_at)
   values(acc,ven,current_date-3,now()-interval '3 days',60,2,'call','finished',now()-interval '3 days',now()-interval '3 days'+interval '1 hour');
- perform pg_temp.fails(format('delete from public.venues where id=%L',ven),'история броней');
+ perform pg_temp.fails(format('delete from public.venues where id=%L',ven),'история резервов');
  delete from public.accounts where id=acc;
  if exists(select 1 from public.reservations where account_id=acc) or exists(select 1 from public.venues where id=ven) then raise exception 'Account cascade kept the venue or its bookings';end if;
  raise notice 'PASS: account cascade removes the venue with its booking history';
@@ -1269,7 +1269,7 @@ declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;
   insert into public.profiles(id,first_name,active_venue_id)values(w,'QA',v)on conflict(id)do update set active_venue_id=v;
   insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(w,v,rv,'active');
   perform pg_temp.as_user(w::text);
-  perform pg_temp.fails(format('select public.crm_reservation_pass(%L,%L,true)',v,rid),'Нет права менять брони');
+  perform pg_temp.fails(format('select public.crm_reservation_pass(%L,%L,true)',v,rid),'Нет права менять резервы');
  end;
  -- Closed reservation: no pass to order.
  perform pg_temp.as_user(current_setting('test.u'));

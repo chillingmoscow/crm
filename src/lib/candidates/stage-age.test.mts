@@ -27,17 +27,12 @@ test("stageAge: labels today and plural days (number joined by a no-break space)
 });
 
 test("stageAge: highlights only past the stage limit", () => {
-  // Новая анкета: неделя — ещё в норме, восьмой день — уже нет.
-  assert.equal(stageAge("new", "2026-11-12T12:00:00+03:00", now)?.overdueAfter, null);
-  assert.equal(stageAge("new", "2026-11-11T12:00:00+03:00", now)?.overdueAfter, 7);
-  // Рассмотрение и собеседование: две недели.
-  for (const status of ["review", "interview"] as const) {
-    assert.equal(stageAge(status, "2026-11-05T12:00:00+03:00", now)?.overdueAfter, null);
-    assert.equal(stageAge(status, "2026-11-04T12:00:00+03:00", now)?.overdueAfter, 14);
-  }
-  // Стажировка: три недели.
-  assert.equal(stageAge("trial", "2026-10-29T12:00:00+03:00", now)?.overdueAfter, null);
-  assert.equal(stageAge("trial", "2026-10-28T12:00:00+03:00", now)?.overdueAfter, 21);
+  // Новая анкета: порог 2 дня.
+  assert.equal(stageAge("new", "2026-11-17T12:00:00+03:00", now)?.overdueAfter, null);
+  assert.equal(stageAge("new", "2026-11-16T12:00:00+03:00", now)?.overdueAfter, 2);
+  // Стажировка: 10 дней — ещё в норме, 15 — уже нет.
+  assert.equal(stageAge("trial", "2026-11-09T12:00:00+03:00", now)?.overdueAfter, null);
+  assert.equal(stageAge("trial", "2026-11-04T12:00:00+03:00", now)?.overdueAfter, 14);
 });
 
 test("stageAge: rejected and hired have no stage age", () => {

@@ -195,7 +195,7 @@ declare c text;begin
  perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Нет доступа к залу');
  perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.view_guests'),'Нет доступа к гостям');
  perform pg_temp.fails(format('select private.crm_guest_people_access(%L,false)',pg_temp.id('va')),'Нет доступа к гостям');
- perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять брони');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять резервы');
  raise notice 'PASS: director_everywhere';
 end $$;
 

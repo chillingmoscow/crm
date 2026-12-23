@@ -74,7 +74,7 @@ test("отказ в удалении заведения: ключ без кас�
   assert.equal(venueDeleteRefusal({ code: "23503", message: "update or delete violates…" }, sections), want);
   assert.equal(
     venueDeleteRefusal(
-      { code: "P0001", message: "Удалить заведение навсегда нельзя: в нём есть история броней (1). Оставьте его в архиве" },
+      { code: "P0001", message: "Удалить заведение навсегда нельзя: в нём есть история резервов (1). Оставьте его в архиве" },
       sections,
     ),
     want,

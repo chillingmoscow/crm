@@ -20,7 +20,7 @@ import actForm from "./2026-12-21-act-form.ts";
 import actSearch from "./2026-12-21-act-search.ts";
 import processing from "./2026-12-22-processing.ts";
 import namesVisible from "./2026-12-22-names-visible.ts";
-import calmTimeline from "./2026-12-24-calm-timeline.ts";
+import calmTimeline from "./2026-12-23-calm-timeline.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */

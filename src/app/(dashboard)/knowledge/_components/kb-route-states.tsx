@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /**
  * Ошибка загрузки страницы базы знаний: в общей рамке, без технических
@@ -26,6 +27,7 @@ export function KbRouteError({
   title: string;
   backToKnowledge?: boolean;
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -38,7 +40,7 @@ export function KbRouteError({
         description="Проверьте соединение и повторите попытку"
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button onClick={reset}>Повторить</Button>
+            <Button onClick={retry}>Повторить</Button>
             {backToKnowledge && (
               <Button variant="outline" asChild>
                 <Link href="/knowledge">К базе знаний</Link>

@@ -18,7 +18,7 @@ import type { ScheduleMessageSettings } from "./schedule-message-actions";
 import type { ChatRoleOption, TelegramChatRow } from "./chat-actions";
 import type { UndeliveredItem } from "./delivery-actions";
 import { unwrapAction } from "@/lib/actions/result";
-import { readFinesChat, readTelegramSettings, saveFinesChat, saveOrganizationTelegram, type FinesChatSettings, type TelegramSettingsView } from "./actions";
+import { saveFinesChat, saveOrganizationTelegram, type FinesChatSettings, type TelegramSettingsView } from "./actions";
 import { IntegrationLayout, IntegrationNotice, IntegrationSection, IntegrationStatus } from "../_components/integration-layout";
 
 type TelegramView = TelegramSettingsView;
@@ -34,8 +34,19 @@ export function TelegramSettings({ initial, editable, chats, roles, fines: initi
   const [saved, setSaved] = useState(initial), [fines, setFines] = useState(initialFines), [panel, setPanel] = useState<Panel>(null);
   useEffect(() => {
     let active = true;
-    if (initial) void readTelegramSettings(true).then(unwrapAction).then(value => { if (active && value) setSaved(current => current === initial ? value : current); }).catch(() => {});
-    if (initialFines?.chat_id) void readFinesChat(true).then(unwrapAction).then(value => { if (active && value) setFines(value); }).catch(() => {});
+    type Named = { chatId: string | null; title: string | null };
+    // Обычный запрос, а не server action: ожидание Telegram не должно задерживать «Сохранить».
+    void fetch("/api/integrations/telegram-titles", { cache: "no-store" })
+      .then(response => response.ok ? response.json() as Promise<{ default: Named; candidate: Named; fines: Named }> : null)
+      .then(titles => {
+        if (!active || !titles) return;
+        // Название кладём, только если чат на экране тот же.
+        const named = (found: Named, chatId: string | null, current: string | null) => found.chatId === chatId && found.title ? found.title : current;
+        setSaved(current => current && { ...current,
+          default_chat_title: named(titles.default, current.default_chat_id, current.default_chat_title),
+          candidate_chat_title: named(titles.candidate, current.candidate_chat_id, current.candidate_chat_title) });
+        setFines(current => current && { ...current, title: named(titles.fines, current.chat_id, current.title) });
+      }).catch(() => {});
     return () => { active = false; };
   }, [initial, initialFines]);
 

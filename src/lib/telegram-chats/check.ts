@@ -1,0 +1,233 @@
+// Проверка участия в рабочих чатах: кого и когда спрашивать и что записать.
+// База и бот передаются снаружи, поэтому всё проверяется без приложения.
+import type { TelegramBot } from "../integrations/telegram-bot.ts";
+import { chatsForRole, classifyChatMember, type ChatRow, type MemberStatus } from "../integrations/telegram-membership.ts";
+import { chunk, fetchAllRows, POSTGREST_PAGE_SIZE } from "../supabase/fetch-all.ts";
+import type { LooseDb, LooseQuery } from "../supabase/loose.ts";
+
+/** Кого проверяем: `personId` — учётная запись сотрудника или запись подменного в зарплате. */
+export type CheckPerson = { personId: string; telegramId: string | null; roleIds: string[] };
+/** Строка `telegram_chat_memberships`. */
+export type MembershipRow = { person_id: string; chat_id: string; status: MemberStatus; checked_at: string };
+export type DueCheck = { personId: string; telegramId: string; chatId: string };
+export type CheckOptions = {
+  /** Время (мс), после которого новые запросы в Telegram не начинаются. */
+  deadline: number;
+  accountId?: string;
+  personId?: string;
+  /** Не смотреть на давность — «Проверить сейчас», всегда вместе с `accountId`. */
+  force?: boolean;
+};
+
+/** Сколько пар «человек — чат» проверяется за один проход. */
+export const CHECKS_PER_RUN = 30;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+type ChatMemberResponse = Parameters<typeof classifyChatMember>[0];
+
+/**
+ * Ответ getChatMember. «member not found» доказывает отсутствие, только когда
+ * бот сам администратор чата; всё недоказанное — «не проверить».
+ */
+export function classifyForCheck(res: ChatMemberResponse, botSeesChat: boolean): MemberStatus {
+  if (!res.ok && /member not found/i.test(res.description ?? "")) return botSeesChat ? "absent" : "unknown";
+  return classifyChatMember(res);
+}
+
+/** Неудачная проверка не отменяет доказанное участие. */
+export function mergeStatus(prev: MemberStatus | null, next: MemberStatus): MemberStatus {
+  return prev === "member" && next === "unknown" ? "member" : next;
+}
+
+const rowKey = (personId: string, chatId: string) => `${personId}\n${chatId}`;
+const checkedAt = (row: MembershipRow | undefined) => (row ? Date.parse(row.checked_at) : 0);
+
+/**
+ * Кого пора проверить, самые давние первыми (ни разу не проверенные — раньше
+ * всех). Положенный чат без участия — раз в час, остальное — раз в сутки.
+ */
+export function dueChecks(
+  people: CheckPerson[],
+  chats: ChatRow[],
+  rows: MembershipRow[],
+  now: number,
+  limit: number,
+  force = false,
+): DueCheck[] {
+  const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
+  const live = chats.filter((c) => !c.archived_at);
+  const due: (DueCheck & { at: number })[] = [];
+  for (const person of people) {
+    const telegramId = person.telegramId?.trim() ?? "";
+    if (!/^\d{1,15}$/.test(telegramId)) continue;
+    const roles = person.roleIds.length ? person.roleIds : [null];
+    const expected = new Set(roles.flatMap((role) => chatsForRole(live, role).map((c) => c.chat_id)));
+    for (const chat of live) {
+      const row = known.get(rowKey(person.personId, chat.chat_id));
+      const maxAge = expected.has(chat.chat_id) && row?.status !== "member" ? HOUR : DAY;
+      if (force || !row || now - checkedAt(row) > maxAge)
+        due.push({ personId: person.personId, telegramId, chatId: chat.chat_id, at: checkedAt(row) });
+    }
+  }
+  return due
+    .sort((a, b) => a.at - b.at)
+    .slice(0, limit)
+    .map(({ personId, telegramId, chatId }) => ({ personId, telegramId, chatId }));
+}
+
+async function rowsOf<T>(query: LooseQuery<T[]>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+/** Действующие сотрудники и подменные, которых звали в чаты. */
+async function loadPeople(db: LooseDb, accountId: string, personId?: string): Promise<CheckPerson[]> {
+  const members = await fetchAllRows(() => {
+    const q = db
+      .from<{ user_id: string; role_id: string }[]>("user_venue_roles")
+      .select("id,user_id,role_id,venues!inner(account_id)")
+      .eq("status", "active")
+      .is("fired_at", null)
+      .is("venues.archived_at", null)
+      .eq("venues.account_id", accountId);
+    return personId ? q.eq("user_id", personId) : q;
+  });
+  const staffRoles = new Map<string, Set<string>>();
+  for (const m of members) staffRoles.set(m.user_id, (staffRoles.get(m.user_id) ?? new Set()).add(m.role_id));
+  const people: CheckPerson[] = [];
+  for (const ids of chunk([...staffRoles.keys()], 100)) {
+    const profiles = await rowsOf(db.from<{ id: string; telegram_id: string | null }[]>("profiles").select("id,telegram_id").in("id", ids));
+    for (const p of profiles) people.push({ personId: p.id, telegramId: p.telegram_id, roleIds: [...staffRoles.get(p.id)!] });
+  }
+
+  const venues = await rowsOf(db.from<{ id: string }[]>("venues").select("id").eq("account_id", accountId).is("archived_at", null));
+  const casual = await fetchAllRows(() => {
+    const q = db
+      .from<{ id: string; role_id: string | null }[]>("payroll_employees")
+      .select("id,role_id")
+      .eq("account_id", accountId)
+      .eq("casual", true)
+      .eq("active", true)
+      .in("venue_id", venues.map((v) => v.id));
+    return personId ? q.eq("id", personId) : q;
+  });
+  for (const part of chunk(casual, 100)) {
+    const ids = part.map((e) => e.id);
+    const [contacts, invites] = await Promise.all([
+      rowsOf(db.from<{ employee_id: string; telegram_id: string | null }[]>("payroll_casual_contacts").select("employee_id,telegram_id").in("employee_id", ids)),
+      // У подменного нет учётной записи: в журнале чатов он записан id своей записи в зарплате.
+      fetchAllRows(() =>
+        db.from<{ user_id: string }[]>("staff_telegram_actions").select("id,user_id").eq("account_id", accountId).eq("kind", "invite").in("user_id", ids),
+      ),
+    ]);
+    const telegram = new Map(contacts.map((c) => [c.employee_id, c.telegram_id]));
+    const invited = new Set(invites.map((i) => i.user_id));
+    for (const e of part)
+      if (invited.has(e.id)) people.push({ personId: e.id, telegramId: telegram.get(e.id) ?? null, roleIds: e.role_id ? [e.role_id] : [] });
+  }
+  return people;
+}
+
+/** У таблицы нет колонки `id`, поэтому не `fetchAllRows`. */
+async function loadMemberships(db: LooseDb, accountId: string, personId?: string): Promise<MembershipRow[]> {
+  const all: MembershipRow[] = [];
+  for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
+    let q = db.from<MembershipRow[]>("telegram_chat_memberships").select("person_id,chat_id,status,checked_at").eq("account_id", accountId);
+    if (personId) q = q.eq("person_id", personId);
+    const page = await rowsOf(q.order("person_id").order("chat_id").range(from, from + POSTGREST_PAGE_SIZE - 1));
+    all.push(...page);
+    if (page.length < POSTGREST_PAGE_SIZE) return all;
+  }
+}
+
+type Pending = DueCheck & { accountId: string; bot: TelegramBot; prev: MembershipRow | undefined };
+
+async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, opts: CheckOptions): Promise<Pending[]> {
+  const bot = await loadBot(db, accountId);
+  if (!bot) return [];
+  const chats = await rowsOf(
+    db.from<ChatRow[]>("telegram_chats").select("chat_id,title,invite,role_ids,archived_at").eq("account_id", accountId).is("archived_at", null),
+  );
+  if (!chats.length) return [];
+  const [people, rows] = await Promise.all([loadPeople(db, accountId, opts.personId), loadMemberships(db, accountId, opts.personId)]);
+  const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
+  return dueChecks(people, chats, rows, Date.now(), CHECKS_PER_RUN, opts.force).map((check) => ({
+    ...check,
+    accountId,
+    bot,
+    prev: known.get(rowKey(check.personId, check.chatId)),
+  }));
+}
+
+type LoadBot = (db: LooseDb, accountId: string) => Promise<TelegramBot | null>;
+
+/** Бот сам администратор чата — только тогда его «не найден» что-то доказывает. */
+async function seesChat(bot: TelegramBot, chatId: string): Promise<boolean> {
+  try {
+    const own = await bot.getOwnMembership(chatId);
+    return own.ok && (own.result?.status === "creator" || own.result?.status === "administrator");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Один проход проверки: не больше `CHECKS_PER_RUN` запросов, по одному.
+ * Сбой организации не мешает остальным; если организация названа явно
+ * (`accountId`), ошибка отдаётся вызывающему.
+ */
+export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOptions): Promise<{ checked: number }> {
+  if (Date.now() >= opts.deadline) return { checked: 0 };
+  const accounts = opts.accountId
+    ? [opts.accountId]
+    : (await rowsOf(db.from<{ account_id: string }[]>("organization_telegram_settings").select("account_id"))).map((s) => s.account_id);
+  const pending: Pending[] = [];
+  for (const accountId of accounts) {
+    try {
+      pending.push(...(await accountChecks(db, loadBot, accountId, opts)));
+    } catch (error) {
+      if (opts.accountId) throw error;
+      console.error(`[telegram-chats] account ${accountId}:`, error instanceof Error ? error.message : "unknown");
+    }
+  }
+  // Лимит общий: самые давние по всем организациям.
+  pending.sort((a, b) => checkedAt(a.prev) - checkedAt(b.prev));
+
+  const botSees = new Map<string, boolean>();
+  let checked = 0;
+  for (const item of pending.slice(0, CHECKS_PER_RUN)) {
+    if (Date.now() >= opts.deadline) break;
+    const chatKey = `${item.accountId}\n${item.chatId}`;
+    let sees = botSees.get(chatKey);
+    if (sees === undefined) {
+      sees = await seesChat(item.bot, item.chatId);
+      botSees.set(chatKey, sees);
+      if (Date.now() >= opts.deadline) break;
+    }
+    let status: MemberStatus = "unknown";
+    try {
+      status = classifyForCheck(await item.bot.getChatMember(item.chatId, Number(item.telegramId)), sees);
+    } catch {
+      // Telegram не ответил: «не проверить», но время проверки записывается — иначе пара заняла бы каждый проход.
+    }
+    const saved = await db.from("telegram_chat_memberships").upsert(
+      {
+        account_id: item.accountId,
+        person_id: item.personId,
+        chat_id: item.chatId,
+        status: mergeStatus(item.prev?.status ?? null, status),
+        checked_at: new Date().toISOString(),
+      },
+      { onConflict: "account_id,person_id,chat_id" },
+    );
+    if (saved.error) {
+      if (opts.accountId) throw new Error(saved.error.message);
+      console.error(`[telegram-chats] account ${item.accountId}:`, saved.error.message);
+      continue;
+    }
+    checked++;
+  }
+  return { checked };
+}

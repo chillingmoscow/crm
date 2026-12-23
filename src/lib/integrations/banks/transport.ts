@@ -29,8 +29,8 @@ export async function bankRequest(url: URL, credentials: BankCredentials, body?:
       headers: {
         Accept: expectsJwt ? "application/jwt" : "application/json", Host: url.host,
         "User-Agent": "Sheerly-CRM/1.0", "X-Request-Id": requestId,
-        // Тело есть только у обмена ключей Сбера, и ключи там в нём самом.
-        ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : { Authorization: `Bearer ${credentials.token}` }),
+        // POST — только обмен ключей и смена секрета Сбера: ключи там в теле или в параметрах.
+        ...(!body ? { Authorization: `Bearer ${credentials.token}` } : body.size ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
       },
     }, (res) => {
       const chunks: Buffer[] = [];
@@ -76,7 +76,6 @@ export async function bankRequest(url: URL, credentials: BankCredentials, body?:
         : "Сертификат банка не прошёл проверку, ключ не отправлен. Сообщите администратору.";
       reject(new BankError(message, 0, null, tls ? "access" : "temporary"));
     });
-    if (body) req.write(body.toString());
-    req.end();
+    req.end(body?.toString());
   });
 }

@@ -1,11 +1,12 @@
 import "server-only";
+import { randomBytes } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { decryptSecret, encryptSecret } from "@/lib/integrations/crypto";
 import { isStopping, stoppableSleep } from "@/lib/process-stopping";
 import { loadBankDay, retryMinutes } from "./load-day";
 import { BankError, moscowDay, shiftDay } from "./normalize";
-import { fetchBankDay, refreshSber, verifySber } from "./providers";
+import { changeSberSecret, fetchBankDay, refreshSber, verifySber } from "./providers";
 import { DEEP_REREAD_DAYS } from "./schedule";
 import type { BankConnection, BankCredentials } from "./types";
 
@@ -39,12 +40,21 @@ export async function syncBankConnection({ id = null, force = false, day = null 
       now: () => new Date(),
       credentials: () => JSON.parse(decryptSecret({ encrypted: c.credentials_encrypted, iv: c.credentials_iv, tag: c.credentials_tag })) as BankCredentials,
       refresh: refreshSber,
-      storeCredentials: async (credentials) => {
+      storeCredentials: async (credentials, secretExpires) => {
         const e = encryptSecret(JSON.stringify(credentials));
         const r = await db.from<{ id: string }[]>("bank_statement_connections")
-          .update({ credentials_encrypted: e.encrypted, credentials_iv: e.iv, credentials_tag: e.tag })
+          .update({ credentials_encrypted: e.encrypted, credentials_iv: e.iv, credentials_tag: e.tag, secret_expires_on: secretExpires })
           .eq("id", c.id).eq("lease_token", c.lease_token).select("id");
         return !r.error && r.data?.length === 1;
+      },
+      newSecret: () => randomBytes(24).toString("hex"),
+      changeSecret: async (credentials) => {
+        try {
+          return await changeSberSecret(credentials);
+        } catch (e) {
+          console.error("[bank-statements] смена Client secret:", e instanceof BankError ? `код ${e.status}, обращение ${e.requestId ?? "—"}` : "неизвестно");
+          throw e;
+        }
       },
       verify: async (credentials) => {
         if (c.provider !== "sber") return;

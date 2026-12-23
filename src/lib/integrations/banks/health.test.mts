@@ -4,7 +4,7 @@ import { bankDayStatus, bankHealth } from "./health.ts";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * 3600_000).toISOString();
-const ok = { provider: "sber" as const, status: "active" as const, error_kind: null, failing_since: null, completed_at: ago(0.2), last_synced_at: ago(0.2), secret_expires_on: "2027-01-30", certificate_expires_on: "2027-10-30" };
+const ok = { provider: "sber" as const, status: "active" as const, error_kind: null, failing_since: null, completed_at: ago(0.2), last_synced_at: ago(0.2), secret_expires_on: "2027-01-30", certificate_expires_on: "2027-10-30", verified_at: ago(500) };
 // Число от слова отделяет неразрывный пробел — в ожиданиях обычный.
 const h = (patch: object, problems = 0) => {
   const r = bankHealth({ ...ok, ...patch }, problems, NOW);
@@ -29,9 +29,12 @@ test("обработчик встал без единой ошибки — то�
 test("история ещё грузится", () => { assert.deepEqual(h({ completed_at: null }), { label: "Загружается история", tone: "neutral", alert: null }); });
 test("сроки ключей", () => {
   assert.equal(h({ secret_expires_on: "2026-12-31" }).alert, null);
-  assert.deepEqual(h({ secret_expires_on: "2026-12-28" }).alert, { text: "Сбер: ключ Client secret действует ещё 5 дней", urgent: false });
-  assert.deepEqual(h({ secret_expires_on: "2026-12-23" }).alert, { text: "Сбер: ключ Client secret действует последний день", urgent: true });
-  assert.deepEqual(h({ secret_expires_on: "2026-12-20" }).alert, { text: "Сбер: истёк ключ Client secret", urgent: true });
+  assert.deepEqual(h({ secret_expires_on: "2026-12-28" }).alert, { text: "Сбер: Client secret не обновился сам и действует ещё 5 дней", urgent: false });
+  assert.deepEqual(h({ secret_expires_on: "2026-12-23" }).alert, { text: "Сбер: Client secret не обновился сам и действует последний день", urgent: true });
+  assert.deepEqual(h({ secret_expires_on: "2026-12-20" }).alert, { text: "Сбер: истёк Client secret", urgent: true });
+  // Срок введённого секрета неизвестен до первой смены: двое суток ждём молча.
+  assert.equal(h({ secret_expires_on: null, verified_at: ago(20) }).alert, null);
+  assert.match(h({ secret_expires_on: null }).alert!.text, /не обновился сам, проверьте/);
   assert.equal(h({ certificate_expires_on: "2027-01-10" }).alert?.text, "Сбер: сертификат действует ещё 18 дней");
   assert.equal(h({ provider: "tbank", secret_expires_on: null, certificate_expires_on: null }).label, "Работает");
 });

@@ -5,6 +5,10 @@ export type BankCredentials = {
   token: string;
   clientId?: string;
   clientSecret?: string;
+  /** Новый Client secret, который уже могли отправить Сберу, но ответа ещё не записали. */
+  nextSecret?: string;
+  /** День последней попытки смены: чаще раза в сутки не пробуем. */
+  secretTriedOn?: string;
   refreshToken?: string;
   pfx?: string;
   passphrase?: string;

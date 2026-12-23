@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadBankDay, retryMinutes, type LoadedDay, type LoadPorts } from "./load-day.ts";
 import { BankError, NoStatementError } from "./normalize.ts";
+import type { BankCredentials } from "./types.ts";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
 const statement = { operations: [], balance: "10.00", totals: { opening: null, closing: null, income: null, expense: null, income_count: null, expense_count: null } };
-const sber = { provider: "sber" as const, next_day: "2026-12-20", sync_from: "2026-12-01", deep_read_on: null, verified_at: "2026-12-01T00:00:00Z" };
+const sber = { provider: "sber" as const, next_day: "2026-12-20", sync_from: "2026-12-01", deep_read_on: null, verified_at: "2026-12-01T00:00:00Z", secret_expires_on: "2027-01-30" };
 const fresh = { token: "t0", refreshToken: "r0", expiresAt: NOW.getTime() + 3600_000 };
 
 function ports(log: string[], over: Partial<LoadPorts> = {}): LoadPorts {
@@ -13,6 +14,7 @@ function ports(log: string[], over: Partial<LoadPorts> = {}): LoadPorts {
     credentials: () => ({ token: "t0", refreshToken: "r0" }),
     refresh: async (c) => { log.push(`refresh ${c.refreshToken}`); return { ...fresh, token: "t1", refreshToken: "r1" }; },
     storeCredentials: async (c) => { log.push(`store ${c.refreshToken}`); return true; },
+    newSecret: () => "new", changeSecret: async (c) => { log.push(`change ${c.clientSecret}→${c.nextSecret}`); return 40; },
     verify: async (c) => { log.push(`verify ${c.token}`); },
     fetchDay: async (c, day) => { log.push(`fetch ${c.token} ${day}`); return statement; },
     commit: async (d) => { log.push(`commit ${d.day}`); },
@@ -77,6 +79,43 @@ test("один день отдельно: читается он, очередь 
   const days: LoadedDay[] = [];
   const r = await loadBankDay(sber, ports([], { credentials: () => fresh, commit: async (d) => { days.push(d); } }), "2026-12-02");
   assert.equal(days[0].day, "2026-12-02"); assert.equal(days[0].final, true); assert.equal(days[0].step, null); assert.equal(r.step, null);
+});
+test("Client secret: введённый владельцем меняется сразу, новый записан до запроса", async () => {
+  const log: string[] = [], saved: unknown[] = [];
+  const keys = { ...fresh, clientSecret: "old" };
+  const storeCredentials: LoadPorts["storeCredentials"] = async (c, until) => { log.push("store"); saved.push([c.clientSecret, c.nextSecret, until]); return true; };
+  await loadBankDay({ ...sber, verified_at: null, secret_expires_on: null }, ports(log, { credentials: () => keys, storeCredentials }));
+  assert.deepEqual(log, ["verify t0", "store", "change old→new", "store", "fetch t0 2026-12-20", "commit 2026-12-20"]);
+  assert.deepEqual(saved, [["old", "new", null], ["new", undefined, "2027-02-01"]]);
+});
+test("Client secret: меняем за 15 дней до срока, раз в сутки и только у Сбера", async () => {
+  const run = async (c: object, keys: object = {}) => { const log: string[] = []; await loadBankDay({ ...sber, ...c }, ports(log, { credentials: () => ({ ...fresh, clientSecret: "old", ...keys }) })); return log.some((l) => l.startsWith("change")); };
+  assert.equal(await run({ secret_expires_on: "2027-01-08" }), false);
+  assert.equal(await run({ secret_expires_on: "2027-01-07" }), true);
+  assert.equal(await run({ secret_expires_on: null }, { secretTriedOn: "2026-12-23" }), false);
+  assert.equal(await run({ secret_expires_on: null }, { secretTriedOn: "2026-12-22" }), true);
+  assert.equal(await run({ provider: "tbank", secret_expires_on: null }), false);
+});
+test("Client secret: банк отказал или ответ потерян — день загружен, повтор с тем же секретом", async () => {
+  const log: string[] = [];
+  let kept: BankCredentials | undefined;
+  await loadBankDay({ ...sber, secret_expires_on: null }, ports(log, {
+    credentials: () => ({ ...fresh, clientSecret: "old", nextSecret: "sent", secretTriedOn: "2026-12-22" }),
+    storeCredentials: async (c) => { kept = c; return true; }, changeSecret: async (c) => { log.push(`change→${c.nextSecret}`); throw new BankError("x", 503); },
+  }));
+  assert.deepEqual(log, ["change→sent", "fetch t0 2026-12-20", "commit 2026-12-20"]);
+  assert.deepEqual([kept?.clientSecret, kept?.nextSecret, kept?.secretTriedOn], ["old", "sent", "2026-12-23"]);
+});
+test("Client secret: не записался заранее — в банк не идём", async () => {
+  const log: string[] = [];
+  await loadBankDay({ ...sber, secret_expires_on: null }, ports(log, { credentials: () => fresh, storeCredentials: async () => false }));
+  assert.ok(!log.some((l) => l.startsWith("change")));
+});
+test("Client secret: подошёл новый после оборванной смены — срок неизвестен", async () => {
+  const until: (string | null)[] = [];
+  await loadBankDay(sber, ports([], { credentials: () => ({ token: "", refreshToken: "r0", clientSecret: "old", nextSecret: "sent", secretTriedOn: "2026-12-23" }),
+    refresh: async () => ({ ...fresh, clientSecret: "sent", secretTriedOn: "2026-12-23" }), storeCredentials: async (_c, d) => { until.push(d); return true; } }));
+  assert.deepEqual(until, [null]);
 });
 test("когда пробовать снова", () => {
   assert.equal(retryMinutes(new BankError("x", 202)), 3);

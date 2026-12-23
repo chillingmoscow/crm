@@ -25,6 +25,15 @@ begin
  raise exception 'FAIL: ключи заменены во время загрузки';
  exception when raise_exception then if sqlerrm like 'FAIL%' then raise;end if;end;
  perform public.bank_statement_fail(c,l,'Ошибка','access',60);
+ -- Частичная замена поверх ключей, которые загрузка уже обновила, не проходит; поверх действующих — проходит.
+ begin
+ perform public.bank_statement_save(jsonb_build_object('account_id',acc,'bank_account_id',b,'account_number','40702810000000000001','provider','sber','sync_from','2026-10-29','credentials_encrypted','k2','credentials_iv','i','credentials_tag','t2','expected_tag','старый'));
+ raise exception 'FAIL: записаны устаревшие ключи';
+ exception when raise_exception then if sqlerrm like 'FAIL%' then raise;end if;end;
+ if (select credentials_encrypted from public.bank_statement_connections where id=c)<>'k1' then raise exception 'Ключи изменились';end if;
+ perform public.bank_statement_save(jsonb_build_object('account_id',acc,'bank_account_id',b,'account_number','40702810000000000001','provider','sber','sync_from','2026-10-29','credentials_encrypted','k1','credentials_iv','i','credentials_tag','t','expected_tag','t'));
+ select lease_token into strict l from public.bank_statement_claim(c,true);
+ perform public.bank_statement_fail(c,l,'Ошибка','access',60);
  select * into conn from public.bank_statement_connections where id=c;
  if conn.status<>'unverified' or conn.error_kind<>'access' or conn.lease_token is not null then raise exception 'Сбой первой проверки записан неверно';end if;
 

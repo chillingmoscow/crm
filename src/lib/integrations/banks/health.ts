@@ -6,9 +6,10 @@ export const BANK_NAMES: Record<BankProvider, string> = { tbank: "Т‑Банк"
 
 /** Проход идёт раз в 15 минут; трёх часов без успеха достаточно, чтобы короткий сбой банка прошёл сам. */
 const STALE_MS = 3 * 3600_000;
-/** Client secret Сбера живёт 40 дней, сертификат перевыпускается дольше. */
+/** Client secret Сбера меняется сам за 15 дней до срока: осталась неделя — значит, не получается. */
 const SECRET_WARN_DAYS = 7;
 const CERTIFICATE_WARN_DAYS = 30;
+const SECRET_UNKNOWN_MS = 48 * 3600_000;
 
 export type BankHealth = {
   label: string;
@@ -17,15 +18,15 @@ export type BankHealth = {
   alert: { text: string; urgent: boolean } | null;
 };
 
-type Input = Pick<BankConnectionView, "provider" | "status" | "error_kind" | "failing_since" | "completed_at" | "last_synced_at" | "secret_expires_on" | "certificate_expires_on">;
+type Input = Pick<BankConnectionView, "provider" | "status" | "error_kind" | "failing_since" | "completed_at" | "last_synced_at" | "secret_expires_on" | "certificate_expires_on" | "verified_at">;
 
 function daysLeft(day: string | null, today: string): number | null {
   return day ? Math.round((Date.parse(day) - Date.parse(today)) / 86400_000) : null;
 }
 
-function expiry(what: string, left: number | null, warn: number): { text: string; urgent: boolean } | null {
+function expiry(name: string, left: number | null, warn: number, what = name): { text: string; urgent: boolean } | null {
   if (left === null || left > warn) return null;
-  if (left < 0) return { text: `истёк ${what}`, urgent: true };
+  if (left < 0) return { text: `истёк ${name}`, urgent: true };
   return { text: left === 0 ? `${what} действует последний день` : `${what} действует ещё ${countRu(left, "день", "дня", "дней")}`, urgent: left <= 2 };
 }
 
@@ -44,7 +45,10 @@ export function bankHealth(c: Input, problemDays: number, now: Date): BankHealth
   if (old(c.failing_since) || old(c.last_synced_at)) return { label: "Не обновляется", tone: "warning", alert: alert("выписка не обновляется больше трёх часов", true) };
 
   const soon = [
-    expiry("ключ Client secret", daysLeft(c.secret_expires_on, today), SECRET_WARN_DAYS),
+    expiry("Client secret", daysLeft(c.secret_expires_on, today), SECRET_WARN_DAYS, "Client secret не обновился сам и"),
+    // Введённый владельцем секрет меняем в первый же день; срока нет и на третий — банк не даёт.
+    c.provider === "sber" && !c.secret_expires_on && c.verified_at && now.getTime() - Date.parse(c.verified_at) > SECRET_UNKNOWN_MS
+      ? { text: "Client secret не обновился сам, проверьте его срок в кабинете банка", urgent: false } : null,
     expiry("сертификат", daysLeft(c.certificate_expires_on, today), CERTIFICATE_WARN_DAYS),
   ].filter((x) => x !== null).sort((a, b) => Number(b.urgent) - Number(a.urgent));
   if (soon[0]?.urgent) return { label: "Срок ключей", tone: "warning", alert: alert(soon[0].text, true) };

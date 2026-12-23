@@ -163,12 +163,12 @@ try {
   // ── Сбер целиком: P12, обмен ключей, проверка юрлица, выходной, «сводки ещё нет» ──
   const store = (over = {}) => {
     const e = encryptSecret(JSON.stringify({ token: "", clientId: "id", clientSecret: "client-secret", refreshToken: "r0", pfx: fullP12, passphrase: "pw", ...over }));
-    Object.assign(row, { provider: "sber", verified_at: null, credentials_encrypted: e.encrypted, credentials_iv: e.iv, credentials_tag: e.tag });
+    Object.assign(row, { provider: "sber", verified_at: null, credentials_encrypted: e.encrypted, credentials_iv: e.iv, credentials_tag: e.tag, secret_expires_on: null });
   };
   const stored = () => JSON.parse(decryptSecret({ encrypted: row.credentials_encrypted, iv: row.credentials_iv, tag: row.credentials_tag }));
   const rub = (amount) => ({ amount, currencyName: "RUR" });
   const quiet = shiftDay(today, -1);
-  let refresh = "r0", exchanges = 0;
+  let refresh = "r0", exchanges = 0, clientSecret = "client-secret", changes = 0, loseAnswer = false;
   sber = (req, res) => {
     let body = "";
     req.on("data", (c) => { body += c; }).on("end", () => {
@@ -176,9 +176,17 @@ try {
       const send = (...a) => answer(...a)(req, res);
       if (u.pathname.endsWith("/token")) {
         const p = new URLSearchParams(body);
-        if (p.get("refresh_token") !== refresh || p.get("client_secret") !== "client-secret") return send(400, { error: "invalid_grant" });
+        if (p.get("refresh_token") !== refresh || p.get("client_secret") !== clientSecret) return send(400, { error: "invalid_grant" });
         refresh = `r${++exchanges}`;
         return send(200, { access_token: `t${exchanges}`, refresh_token: refresh, expires_in: 3600 });
+      }
+      if (u.pathname.endsWith("/change-client-secret")) {
+        const p = u.searchParams;
+        assert.equal(req.method, "POST"); assert.equal(req.headers["content-length"], "0"); assert.equal(req.headers.authorization, undefined);
+        if (p.get("access_token") !== `t${exchanges}` || p.get("client_secret") !== clientSecret) return send(400, {});
+        assert.equal(stored().nextSecret, p.get("new_client_secret"), "новый секрет записан до запроса");
+        clientSecret = p.get("new_client_secret"); changes++;
+        return loseAnswer ? res.destroy() : send(200, { clientSecretExpiration: 40 });
       }
       if (req.headers.authorization !== `Bearer t${exchanges}`) return send(401, {});
       if (u.pathname.endsWith("user-info")) {
@@ -199,14 +207,27 @@ try {
   assert.deepEqual(of("bank_statement_commit").map((c) => [c.p_day, c.p_operations.length, c.p_totals.closing]), [[shiftDay(today, -2), 1, "110.00"], [quiet, 0, "100.00"]]);
   assert.deepEqual(of("bank_statement_advance").map((c) => [c.p_next_day, c.p_balance, c.p_complete]), [[shiftDay(today, -14), null, true]], "за сегодня сводки нет: проход закончен");
   assert.equal(exchanges, 1, "живой ключ повторно не обменивается"); assert.equal(stored().refreshToken, "r1");
+  // Введённый владельцем секрет сменён один раз, срок записан.
+  assert.equal(changes, 1); assert.match(clientSecret, /^[0-9a-f]{48}$/);
+  assert.equal(stored().clientSecret, clientSecret); assert.equal(stored().nextSecret, undefined); assert.equal(row.secret_expires_on, shiftDay(today, 40));
+  // Ответ банка о смене потерян: день загружен, а следующий обмен ключей подбирает новый секрет.
+  reset(); store({ clientSecret, refreshToken: refresh }); row.secret_expires_on = shiftDay(today, 3); row.next_day = quiet; loseAnswer = true;
+  assert.equal((await syncBankConnection()).error, undefined);
+  assert.equal(changes, 2); assert.notEqual(stored().clientSecret, clientSecret); assert.equal(stored().nextSecret, clientSecret);
+  loseAnswer = false;
+  const late = encryptSecret(JSON.stringify({ ...stored(), expiresAt: 0 }));
+  Object.assign(row, { credentials_encrypted: late.encrypted, credentials_iv: late.iv, credentials_tag: late.tag });
+  assert.equal((await syncBankConnection()).error, undefined);
+  assert.equal(stored().clientSecret, clientSecret); assert.equal(stored().nextSecret, undefined); assert.equal(row.secret_expires_on, null);
+  const used = exchanges;
   // Погашенный refresh token — «нет доступа», а не «сбой».
   reset(); store();
   assert.match((await syncBankConnection()).error, /не принял ключи обновления/);
   assert.equal(of("bank_statement_fail")[0].p_kind, "access");
   // P12 без цепочки: корня банка взять неоткуда, ключи не уходят.
-  reset(); store({ pfx: bareP12, refreshToken: refresh });
+  reset(); store({ pfx: bareP12, refreshToken: refresh, clientSecret });
   assert.match((await syncBankConnection()).error, /вся цепочка сертификатов/);
-  assert.equal(exchanges, 1);
+  assert.equal(exchanges, used);
   console.log("Выписки банков: запросы, загрузка и шаг — всё верно");
 } finally {
   for (const s of [server, sberServer]) { s.closeAllConnections(); s.close(); }

@@ -9,21 +9,50 @@ function sberUrl(path: string, params: Record<string, string> = {}) {
   return url;
 }
 
-export async function refreshSber(c: BankCredentials, send: typeof bankRequest = bankRequest): Promise<BankCredentials> {
-  if (!c.refreshToken || !c.clientId || !c.clientSecret || !c.pfx) throw new BankError("Добавьте ключи и транспортный сертификат Сбера.");
-  let answer: unknown;
-  try {
-    answer = await send(sberUrl("/ic/sso/api/v2/oauth/token"), c, new URLSearchParams({
-      grant_type: "refresh_token", refresh_token: c.refreshToken, client_id: c.clientId, client_secret: c.clientSecret,
-    }));
-  } catch (e) {
-    // По OAuth погашенный refresh token и просроченный client secret — это 400, а не 401.
-    if (e instanceof BankError && [400, 401, 403].includes(e.status)) throw new BankError("Сбер не принял ключи обновления. Выпустите новые и замените их здесь.", e.status, e.requestId, "access");
-    throw e;
-  }
-  const r = record(answer);
+async function exchangeSber(c: BankCredentials, clientSecret: string, send: typeof bankRequest): Promise<BankCredentials> {
+  const r = record(await send(sberUrl("/ic/sso/api/v2/oauth/token"), c, new URLSearchParams({
+    grant_type: "refresh_token", refresh_token: c.refreshToken!, client_id: c.clientId!, client_secret: clientSecret,
+  })));
   if (typeof r.access_token !== "string" || typeof r.refresh_token !== "string" || typeof r.expires_in !== "number") throw new BankError("Сбер не вернул новые ключи доступа.");
   return { ...c, token: r.access_token, refreshToken: r.refresh_token, expiresAt: Date.now() + r.expires_in * 1000 };
+}
+
+/** По OAuth погашенный refresh token и просроченный client secret — это 400, а не 401. */
+const refused = (e: unknown): e is BankError => e instanceof BankError && [400, 401, 403].includes(e.status);
+
+export async function refreshSber(c: BankCredentials, send: typeof bankRequest = bankRequest): Promise<BankCredentials> {
+  if (!c.refreshToken || !c.clientId || !c.clientSecret || !c.pfx) throw new BankError("Добавьте ключи и транспортный сертификат Сбера.");
+  try {
+    try {
+      return await exchangeSber(c, c.clientSecret, send);
+    } catch (e) {
+      // Смену секрета банк мог провести, а ответ до нас не дошёл: тогда действует уже новый.
+      if (!refused(e) || !c.nextSecret) throw e;
+      return { ...await exchangeSber(c, c.nextSecret, send), clientSecret: c.nextSecret, nextSecret: undefined };
+    }
+  } catch (e) {
+    if (refused(e)) throw new BankError("Сбер не принял ключи обновления. Выпустите новые и замените их здесь.", e.status, e.requestId, "access");
+    throw e;
+  }
+}
+
+/** Срок секрета по документации Сбера — если банк не назвал его в ответе. */
+const SECRET_DAYS = 40;
+
+/** Меняет Client secret на `nextSecret`. Возвращает, сколько дней он действует. */
+export async function changeSberSecret(c: BankCredentials, send: typeof bankRequest = bankRequest): Promise<number> {
+  if (!c.clientId || !c.clientSecret || !c.nextSecret) throw new BankError("Нет ключей для смены Client secret.");
+  let answer: unknown;
+  try {
+    answer = await send(sberUrl("/ic/sso/api/v1/change-client-secret", {
+      access_token: c.token, client_id: c.clientId, client_secret: c.clientSecret, new_client_secret: c.nextSecret,
+    }), c, new URLSearchParams());
+  } catch (e) {
+    // 200 с нечитаемым телом: секрет сменён, неизвестен только срок.
+    if (!(e instanceof BankError) || e.status !== 200) throw e;
+  }
+  const days = (answer as { clientSecretExpiration?: unknown } | null | undefined)?.clientSecretExpiration;
+  return typeof days === "number" && Number.isInteger(days) && days > 0 ? days : SECRET_DAYS;
 }
 
 /** Ключ Сбера относится к юрлицу счёта. У Т‑Банка то же проверяет список счетов в `fetchBankDay`. */

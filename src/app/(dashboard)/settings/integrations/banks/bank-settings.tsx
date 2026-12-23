@@ -37,7 +37,7 @@ const disconnectBank = deploySafe(disconnectRaw);
 
 type PageData = { accounts: BankAccountOption[]; connections: BankConnectionItem[]; ready: boolean };
 /** Только несекретные поля: ключи в черновик выкатки не попадают. */
-type Form = { provider: BankProvider; accountId: string; from: string; secretExpires: string };
+type Form = { provider: BankProvider; accountId: string; from: string };
 type Secrets = { token: string; clientId: string; clientSecret: string; refreshToken: string; passphrase: string; certificate: File | null };
 
 const DRAFT = "integrations.banks";
@@ -71,7 +71,7 @@ export function BankSettings({ initial }: { initial: PageData }) {
     if (typeof restored.accountId !== "string") return;
     setForm({
       provider: restored.provider === "sber" ? "sber" : "tbank", accountId: accountOf(restored.accountId) ? restored.accountId : "",
-      from: typeof restored.from === "string" ? restored.from : moscowDay(), secretExpires: typeof restored.secretExpires === "string" ? restored.secretExpires : "",
+      from: typeof restored.from === "string" ? restored.from : moscowDay(),
     });
     setSecrets(NO_SECRETS); setTouched(false); setError(""); setRestoredNote(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,7 +79,7 @@ export function BankSettings({ initial }: { initial: PageData }) {
 
   const refresh = async () => { try { setData(unwrapAction(await readBankPage())); } catch { /* останется прежнее состояние */ } };
   const open = (c?: BankConnectionItem) => {
-    setForm({ provider: c?.provider ?? "tbank", accountId: c?.bank_account_id ?? (free.length === 1 ? free[0].id : ""), from: c?.sync_from ?? `${moscowDay().slice(0, 7)}-01`, secretExpires: "" });
+    setForm({ provider: c?.provider ?? "tbank", accountId: c?.bank_account_id ?? (free.length === 1 ? free[0].id : ""), from: c?.sync_from ?? `${moscowDay().slice(0, 7)}-01` });
     setSecrets(NO_SECRETS); setTouched(false); setError(""); setRestoredNote(false);
   };
   const close = () => { setForm(null); setSecrets(NO_SECRETS); setTouched(false); };
@@ -103,8 +103,7 @@ export function BankSettings({ initial }: { initial: PageData }) {
     if (!form || saving) return;
     setError("");
     if (!form.accountId) return setError("Выберите счёт");
-    if (form.provider === "sber" && !form.secretExpires) return setError("Укажите, до какого дня действует Client secret");
-    if (form.provider === "sber" && !secrets.certificate) return setError("Добавьте сертификат P12 или PFX");
+    if (form.provider === "sber" && !editing && !secrets.certificate) return setError("Добавьте сертификат P12 или PFX");
     setSaving(true);
     let id: string;
     try {
@@ -112,8 +111,9 @@ export function BankSettings({ initial }: { initial: PageData }) {
       body.set("provider", form.provider); body.set("bank_account_id", form.accountId); body.set("sync_from", form.from);
       if (form.provider === "tbank") body.set("token", secrets.token);
       if (form.provider === "sber") {
-        body.set("client_id", secrets.clientId); body.set("client_secret", secrets.clientSecret); body.set("secret_expires_on", form.secretExpires);
-        body.set("refresh_token", secrets.refreshToken); body.set("passphrase", secrets.passphrase); body.set("certificate", secrets.certificate!);
+        body.set("client_id", secrets.clientId); body.set("client_secret", secrets.clientSecret);
+        body.set("refresh_token", secrets.refreshToken); body.set("passphrase", secrets.passphrase);
+        if (secrets.certificate) body.set("certificate", secrets.certificate);
       }
       id = unwrapAction(await saveBankConnection(body)).id;
     } catch (e) {
@@ -194,7 +194,7 @@ export function BankSettings({ initial }: { initial: PageData }) {
           { label: "Остаток в банке", value: c.bank_balance === null ? <span className="text-muted-foreground">Ещё не загружен</span> : <><Money value={Number(c.bank_balance)} fraction="auto" />{c.balance_at ? <span className="block text-[13px] text-muted-foreground">на <LocalDateTime value={c.balance_at} variant="dayTime" /></span> : null}</> },
           { label: "Последнее обновление", value: c.last_synced_at ? <LocalDateTime value={c.last_synced_at} variant="dayTime" /> : <span className="text-muted-foreground">Ещё не было</span> },
           { label: "Выписка загружается с", value: <>{formatDateFull(c.sync_from)}{!c.completed_at && c.last_synced_at ? <span className="block text-[13px] text-muted-foreground">Загружено до {formatDateFull(c.next_day)}</span> : null}</> },
-          ...(c.secret_expires_on ? [{ label: "Client secret действует до", value: formatDateFull(c.secret_expires_on) }] : []),
+          ...(c.secret_expires_on ? [{ label: "Client secret действует до", value: <>{formatDateFull(c.secret_expires_on)}<span className="block text-[13px] text-muted-foreground">Обновляется сам</span></> }] : []),
           ...(c.certificate_expires_on ? [{ label: "Сертификат действует до", value: formatDateFull(c.certificate_expires_on) }] : []),
         ]} />
         <div className="flex flex-wrap gap-2 max-sm:flex-col">
@@ -233,15 +233,15 @@ export function BankSettings({ initial }: { initial: PageData }) {
         </DrawerSection> : null}
         <DrawerSection title="Ключи банка">
           {form.provider === "sber" ? <>
-            <SecretField label="Client ID" value={secrets.clientId} disabled={saving} onChange={clientId => secret({ clientId })} visible />
-            <SecretField label="Client secret" value={secrets.clientSecret} disabled={saving} onChange={clientSecret => secret({ clientSecret })} />
-            <Field label="Client secret действует до" required hint="40 дней с выпуска, срок виден в кабинете Сбера">{control => <DatePicker {...control} value={form.secretExpires} disabled={saving} clearable={false} onChange={secretExpires => change({ secretExpires })} />}</Field>
-            <SecretField label="Refresh token" hint={otherSber ? "Другому счёту Сбера нужны свои ключи: обновляя общие, один счёт погасит их для другого" : undefined} value={secrets.refreshToken} disabled={saving} onChange={refreshToken => secret({ refreshToken })} />
-            <Field label="Сертификат P12 или PFX" required>{control => <label className={cn("flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-brand", fileLabelFocusClass)}>
+            {editing ? <p className="text-sm text-muted-foreground">Заполните только то, что меняете. Пустые поля останутся прежними</p> : null}
+            <SecretField label="Client ID" required={!editing} value={secrets.clientId} disabled={saving} onChange={clientId => secret({ clientId })} visible />
+            <SecretField label="Client secret" required={!editing} hint="Sheerly сразу заменит его своим и дальше будет обновлять сам. Секрет, которым пользуется другая программа, не подойдёт" value={secrets.clientSecret} disabled={saving} onChange={clientSecret => secret({ clientSecret })} />
+            <SecretField label="Refresh token" required={!editing} hint={otherSber ? "Другому счёту Сбера нужны свои ключи, с отдельным Client ID" : undefined} value={secrets.refreshToken} disabled={saving} onChange={refreshToken => secret({ refreshToken })} />
+            <Field label="Сертификат P12 или PFX" required={!editing}>{control => <label className={cn("flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-brand", fileLabelFocusClass)}>
               <Upload className="size-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">{secrets.certificate?.name ?? "Выбрать файл"}</span>
               <input {...control} type="file" accept=".p12,.pfx" className="sr-only" disabled={saving} onChange={e => secret({ certificate: e.target.files?.[0] ?? null })} />
             </label>}</Field>
-            <SecretField label="Пароль сертификата" value={secrets.passphrase} disabled={saving} onChange={passphrase => secret({ passphrase })} />
+            <SecretField label="Пароль сертификата" required={!editing} value={secrets.passphrase} disabled={saving} onChange={passphrase => secret({ passphrase })} />
           </> : <SecretField label="Токен" hint="Нужны права только на чтение счетов и выписок" value={secrets.token} disabled={saving} onChange={token => secret({ token })} />}
         </DrawerSection>
         {error ? <p ref={errorRef} role="alert" className="text-sm text-destructive">{error}</p> : null}
@@ -250,7 +250,7 @@ export function BankSettings({ initial }: { initial: PageData }) {
     {dialog}
 
     <ConfirmDialog open={!!pausing} onOpenChange={next => { if (!next) setPausing(null); }} tone="warning" icon={Pause}
-      title="Приостановить загрузку выписки?" description="Загруженные операции останутся. После возобновления недостающие дни догрузятся."
+      title="Приостановить загрузку выписки?" description={`Загруженные операции останутся. После возобновления недостающие дни догрузятся.${pausing?.provider === "sber" ? " На паузе ключи Сбера не обновляются: через две недели и позже может понадобиться новый Client secret." : ""}`}
       confirmLabel="Приостановить загрузку" pendingLabel="Приостанавливаем…" busy={pauseBusy} error={pauseError || undefined} onConfirm={() => pausing && void pause(pausing, true)} />
     <ConfirmDialog open={!!starting} onOpenChange={next => { if (!next) setStarting(null); }} icon={CalendarDays}
       title="Изменить дату начала выписки?" description="Раньше прежней даты: недостающие дни догрузятся. Позже: дни до новой даты останутся, но сверять их больше не будем."
@@ -265,6 +265,6 @@ export function BankSettings({ initial }: { initial: PageData }) {
 }
 
 /** `new-password` — чтобы браузер не предлагал и не запоминал ключ банка как пароль от сайта. */
-function SecretField({ label, hint, value, onChange, disabled, visible = false }: { label: string; hint?: string; value: string; onChange: (value: string) => void; disabled: boolean; visible?: boolean }) {
-  return <Field label={label} hint={hint} required>{control => <Input {...control} type={visible ? "text" : "password"} autoComplete={visible ? "off" : "new-password"} spellCheck={false} value={value} disabled={disabled} onChange={e => onChange(e.target.value)} />}</Field>;
+function SecretField({ label, hint, value, onChange, disabled, visible = false, required = true }: { label: string; hint?: string; required?: boolean; value: string; onChange: (value: string) => void; disabled: boolean; visible?: boolean }) {
+  return <Field label={label} hint={hint} required={required}>{control => <Input {...control} type={visible ? "text" : "password"} autoComplete={visible ? "off" : "new-password"} spellCheck={false} value={value} disabled={disabled} onChange={e => onChange(e.target.value)} />}</Field>;
 }

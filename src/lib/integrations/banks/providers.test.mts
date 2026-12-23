@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchBankDay, refreshSber, verifySber } from "./providers.ts";
+import { changeSberSecret, fetchBankDay, refreshSber, verifySber } from "./providers.ts";
 import { BankError, NoStatementError } from "./normalize.ts";
 
 const ACC = "40702810000000000001";
@@ -82,6 +82,35 @@ test("Сбер: обмен ключей", async () => {
   await assert.rejects(refreshSber(keys, async () => { throw new BankError("x", 503); }), (e: BankError) => e.kind === "temporary");
   await assert.rejects(refreshSber(keys, async () => ({ access_token: "t1" })), /не вернул новые ключи/);
   await assert.rejects(refreshSber({ token: "" }, async () => assert.fail("запроса быть не должно")), /Добавьте ключи/);
+});
+test("Сбер: старый секрет отвергнут — пробуем новый; временный сбой второй попытки не вызывает", async () => {
+  const keys = { token: "", refreshToken: "r0", clientId: "id", clientSecret: "old", nextSecret: "new", pfx: "p" };
+  const tried: (string | null | undefined)[] = [];
+  const bank = (ok: string, status = 400) => async (_u: URL, _c: unknown, body?: URLSearchParams) => {
+    const s = body?.get("client_secret"); tried.push(s);
+    if (s !== ok) throw new BankError("x", status);
+    return { access_token: "t1", refresh_token: "r1", expires_in: 3600 };
+  };
+  const moved = await refreshSber(keys, bank("new"));
+  assert.deepEqual([moved.clientSecret, moved.nextSecret, moved.refreshToken], ["new", undefined, "r1"]);
+  const stays = await refreshSber(keys, bank("old"));
+  assert.deepEqual([stays.clientSecret, stays.nextSecret], ["old", "new"]);
+  tried.length = 0;
+  await assert.rejects(refreshSber(keys, bank("new", 503)), (e: BankError) => e.kind === "temporary");
+  assert.deepEqual(tried, ["old"]);
+  await assert.rejects(refreshSber(keys, bank("-")), (e: BankError) => e.kind === "access");
+});
+test("Сбер: смена Client secret", async () => {
+  const keys = { token: "t", clientId: "id", clientSecret: "a+b&c", nextSecret: "new" };
+  let sent!: URL, size: number | undefined;
+  assert.equal(await changeSberSecret(keys, async (url, _c, body) => { sent = url; size = body?.size; return { clientSecretExpiration: 39 }; }), 39);
+  assert.equal(sent.origin + sent.pathname, "https://fintech.sberbank.ru:9443/ic/sso/api/v1/change-client-secret");
+  assert.deepEqual(Object.fromEntries(sent.searchParams), { access_token: "t", client_id: "id", client_secret: "a+b&c", new_client_secret: "new" });
+  assert.equal(size, 0);
+  // Успех без срока или с нечитаемым телом — секрет уже сменён.
+  assert.equal(await changeSberSecret(keys, async () => null), 40);
+  assert.equal(await changeSberSecret(keys, async () => { throw new BankError("x", 200); }), 40);
+  await assert.rejects(changeSberSecret(keys, async () => { throw new BankError("x", 400); }));
 });
 test("Сбер: ключ другого юрлица не принимается", async () => {
   await assert.rejects(verifySber({ token: "f" }, ACC, "0000000000", async () => ({ inn: "1111111111" })), /другому юридическому лицу/);

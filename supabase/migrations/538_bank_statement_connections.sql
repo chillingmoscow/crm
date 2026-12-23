@@ -105,7 +105,8 @@ grant all on public.bank_statement_connections,public.bank_statement_operations,
 
 -- Новое подключение или замена ключей. Замена берёт ту же блокировку строки, что и загрузка:
 -- условие проверяется после конкурирующей записи, а не в коде приложения. Дату начала и паузу
--- замена ключей не трогает.
+-- замена ключей не трогает. expected_tag — ключи, поверх которых собрана частичная замена: если
+-- загрузка успела их обновить, старый refresh token записывать нельзя.
 create function public.bank_statement_save(p_input jsonb)
 returns uuid language plpgsql set search_path=public,pg_catalog as $$
 declare saved uuid;
@@ -124,6 +125,7 @@ begin
  lease_token=null,leased_until=null,next_attempt_at=now(),updated_at=now()
  where bank_statement_connections.provider=excluded.provider
  and bank_statement_connections.account_number=excluded.account_number
+ and (p_input->>'expected_tag' is null or bank_statement_connections.credentials_tag=p_input->>'expected_tag')
  and (bank_statement_connections.leased_until is null or bank_statement_connections.leased_until<now())
  returning id into saved;
  if saved is null then raise exception 'Выписка сейчас загружается или счёт связан с другим банком. Повторите через минуту';end if;

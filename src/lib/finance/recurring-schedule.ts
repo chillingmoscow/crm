@@ -43,6 +43,14 @@ function utcDay(iso: string): number {
   return Date.UTC(y, m - 1, d) / 86_400_000;
 }
 
+/**
+ * До какого дня платёж нужно разобрать: день переноса, а без переноса — срок по расписанию.
+ * Просрочку везде считают от него (карточка, счётчик на главной).
+ */
+export function effectiveDueDate(o: { due_date: string; postponed_to: string | null }): string {
+  return o.postponed_to ?? o.due_date;
+}
+
 /** Сколько полных дней прошло с срока `dueDate` до `today`; 0, если не просрочен. */
 export function overdueDays(dueDate: string, today: string): number {
   return Math.max(0, Math.round(utcDay(today) - utcDay(dueDate)));

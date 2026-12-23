@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   formatInventoryQuantity,
+  formatMoney,
   formatQuantityAmount,
   formatSignedInventoryQuantity,
   signedAmountClass,
@@ -62,4 +63,13 @@ test("formatInventoryQuantity: количество не округляется 
   assert.equal(formatInventoryQuantity(93, "шт"), "93 шт");
   assert.equal(formatInventoryQuantity(13.5, null), "13,5 ед.");
   assert.equal(formatInventoryQuantity(null, "кг"), "—");
+});
+
+test("formatMoney: знак валюты, у незнакомой — код", () => {
+  const money = (currency: string) => formatMoney(1200, currency).replace(/\s/g, " ");
+  assert.equal(money("RUB"), "1 200 ₽");
+  assert.equal(money("KZT"), "1 200 ₸");
+  assert.equal(money("BYN"), "1 200 Br");
+  assert.equal(money("GBP"), "1 200 £");
+  assert.equal(money("TRY"), "1 200 TRY");
 });

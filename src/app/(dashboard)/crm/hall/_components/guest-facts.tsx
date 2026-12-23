@@ -78,7 +78,11 @@ function WhatToKnow({ guest, reservationId }: { guest: HallGuest; reservationId?
   );
 }
 
-/** «Визиты» гостя — одна полоса: визиты, опоздания (~ среднее), неявки, отмены; ниже — последний визит. */
+/**
+ * Визиты гостя по резервам — одна полоса: визиты, опоздания (и среднее), неявки, отмены; ниже —
+ * последний визит. «По резервам» — в заголовке: чеки прошлых лет сюда не входят, и рядом с
+ * «седьмой визит» в сводке число иначе спорило бы.
+ */
 function HistoryStrip({ guest }: { guest: HallGuest }) {
   const { today } = useHall();
   const { visits, late, avgLate, noshow, cancel } = guest.stats;
@@ -89,15 +93,15 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
     {
       key: "late", value: late,
       label: pluralRu(late, "опоздание", "опоздания", "опозданий"),
-      // Среднее — своей строкой: в четверти панели «опоздания, ~14 мин» не помещается.
-      sub: avgLate ? `~${Math.round(avgLate)} мин` : undefined,
+      // Среднее — своей строкой: в четверти панели «опоздания, около 14 мин» не помещается.
+      sub: avgLate ? `около ${Math.round(avgLate)} мин` : undefined,
       warn: guest.flags.oftenLate,
     },
     { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
     { key: "cancel", value: cancel, label: pluralRu(cancel, "отмена", "отмены", "отмен"), warn: false },
   ];
   return (
-    <DrawerSection title="Визиты">
+    <DrawerSection title="Визиты по резервам">
       <dl className="grid grid-cols-4 divide-x rounded-lg border">
         {cells.map((c) => (
           <div key={c.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">

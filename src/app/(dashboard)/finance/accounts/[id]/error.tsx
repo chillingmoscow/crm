@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /** Ошибка загрузки: в рамке раздела, без технических слов, с повтором. */
 export default function BankAccountCardError({
@@ -18,6 +19,7 @@ export default function BankAccountCardError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -34,7 +36,7 @@ export default function BankAccountCardError({
             <Button variant="outline" asChild>
               <Link href="/finance/accounts">К списку счетов</Link>
             </Button>
-            <Button onClick={reset}>Повторить</Button>
+            <Button onClick={retry}>Повторить</Button>
           </div>
         )}
       />

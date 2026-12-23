@@ -70,7 +70,7 @@ test("название файла договора и допсоглашения
   assert.equal(contractDocumentName("", "2026-11-03"), "Трудовой договор");
   assert.equal(contractDocumentName(null, null), "Трудовой договор");
   assert.equal(salaryDocumentName("2026-12-01"), "Допсоглашение от 01.12.2026");
-  assert.equal(contractLabel("17", "2026-11-03"), "№ 17 от 03.11.2026");
+  assert.equal(contractLabel("17", "2026-11-03"), "№\u00a017 от 03.11.2026");
   assert.equal(contractLabel(null, "2026-11-03"), "от 03.11.2026");
   assert.equal(contractLabel(null, null), null);
   // Самое длинное название укладывается в ограничение «Документов».

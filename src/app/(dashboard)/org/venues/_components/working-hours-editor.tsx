@@ -41,8 +41,8 @@ export function sameWorkingHours(a: WorkingHours, b: WorkingHours): boolean {
 /**
  * Часы работы по дням: переключатель «работает» и интервал. Одна разметка
  * для панели создания и карточки заведения. `wide` — для широкой карточки
- *: полные названия дней, поля времени растянуты, список
- * по центру секции.
+ * полные названия дней, поля времени растянуты, список по центру секции.
+ * На телефоне и там дни короткие («Пн»): иначе полям времени не хватает места.
  */
 export function WorkingHoursEditor({
   value,
@@ -69,15 +69,18 @@ export function WorkingHoursEditor({
   if (wide)
     return (
       <ul className="mx-auto flex w-full max-w-[680px] flex-col gap-2">
-        {DAYS_OF_WEEK.map(({ key }) => {
+        {DAYS_OF_WEEK.map(({ key, label }) => {
           const day = value[key];
           const closed = day?.closed ?? false;
           return (
             <li
               key={key}
-              className="grid min-h-10 grid-cols-[minmax(0,1fr)_auto_minmax(0,2fr)] items-center gap-4"
+              className="grid min-h-10 grid-cols-[1.75rem_auto_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,2fr)] sm:gap-4"
             >
-              <span className="truncate text-sm font-medium first-letter:uppercase">
+              <span aria-hidden className="text-sm font-medium sm:hidden">
+                {label}
+              </span>
+              <span className="hidden truncate text-sm font-medium first-letter:uppercase sm:block">
                 {FULL_DAY[key]}
               </span>
               <Switch

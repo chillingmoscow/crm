@@ -1,7 +1,6 @@
 "use client";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useEffect, useState } from "react";
-import { Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
@@ -11,9 +10,8 @@ import { Field } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow, SettingsRowsSkeleton } from "@/components/shared/settings-list";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import {
   loadFinanceExecutionConfiguration,
@@ -73,7 +71,7 @@ function Form({
       onOpenChange={(v) => {
         if (!v && !busy) onClose();
       }}
-      title="Финансовые операции"
+      title="Проведение в финансах"
       description="Поступления и движения денег по сменам"
       footer={
         <>
@@ -170,6 +168,26 @@ function Form({
           </p>
         )}
       </fieldset>
+      {data.versions.length > 0 && (
+        <RuleHistory count={data.versions.length}>
+          <ol className="divide-y text-sm">
+            {data.versions.map((v) => (
+              <li key={v.id} className="space-y-1 py-3">
+                <p>
+                  Версия {v.version} · {v.actor_name}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDayMonthTime(v.created_at)} ·{" "}
+                  {v.enabled
+                    ? `проведение с ${formatDayMonth(v.from_date) ?? "—"}`
+                    : "режим сверки"}
+                </p>
+                <p className="text-muted-foreground">{v.reason}</p>
+              </li>
+            ))}
+          </ol>
+        </RuleHistory>
+      )}
     </EditDrawer>
   );
 }
@@ -227,58 +245,30 @@ export function FinanceExecutionSettingsSection({
   // Пока данные грузятся, секция стоит на месте заглушкой: страница не прыгает.
   // Без доступа (пустой ответ) секции нет.
   if (loading || (data && data.venueId !== venueId))
-    return (
-      <ProfileSection title="Проведение финансовых операций">
-        <div role="status" aria-label="Загружаем проведение операций" aria-busy className="space-y-2">
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-4 w-1/3" />
-        </div>
-      </ProfileSection>
-    );
+    return <SettingsRowsSkeleton label="Загружаем проведение операций" />;
   if (!data && !error) return null;
   const current = data?.versions[0];
+  const kinds = current
+    ? [current.settlement && "выручка и личное потребление", current.movements && "инкассации, такси и чаевые"].filter(Boolean).join(", ")
+    : "";
   return (
-    <ProfileSection
-      title="Проведение финансовых операций"
-      description={
-        current?.enabled
-          ? `Автоматически с ${formatDayMonth(current.from_date) ?? "—"}`
-          : "Режим сверки: денежные операции остаются в прежней системе."
-      }
-      actions={
-        data ? (
-          <Button variant="outline" size="sm" onClick={() => openForm()}>
-            <Settings2 />
-            Настроить
-          </Button>
-        ) : null
-      }
-    >
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {!!data?.versions.length && (
-        <RuleHistory count={data.versions.length}>
-          <ol className="divide-y text-sm">
-            {data.versions.map((v) => (
-              <li key={v.id} className="space-y-1 py-3">
-                <p>
-                  Версия {v.version} · {v.actor_name}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {formatDayMonthTime(v.created_at)} ·{" "}
-                  {v.enabled
-                    ? `проведение с ${formatDayMonth(v.from_date) ?? "—"}`
-                    : "режим сверки"}
-                </p>
-                <p className="text-muted-foreground">{v.reason}</p>
-              </li>
-            ))}
-          </ol>
-        </RuleHistory>
-      )}
+    <>
+      <SettingsRow
+        title="Проведение в финансах"
+        on={Boolean(current?.enabled)}
+        value={
+          current?.enabled
+            ? [`Автоматически с ${formatDayMonth(current.from_date) ?? "—"}`, kinds[0]?.toUpperCase() + kinds.slice(1)]
+            : "Только сверка: денежные операции остаются в прежней системе"
+        }
+        onAction={data ? openForm : undefined}
+      >
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+      </SettingsRow>
       {data && (
         <Form
           key={`${venueId}:${session}`}
@@ -291,6 +281,6 @@ export function FinanceExecutionSettingsSection({
           }}
         />
       )}
-    </ProfileSection>
+    </>
   );
 }

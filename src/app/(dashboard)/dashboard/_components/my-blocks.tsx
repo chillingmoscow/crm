@@ -5,11 +5,12 @@ import { KbPageIcon } from "@/components/knowledge/kb-page-icon";
 import { AnimatedMoney } from "@/components/shared/animated-money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { formatRub } from "@/components/shared/money";
+import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { formatDayMonth, formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { getHomeContext } from "@/lib/home/context";
-import { loadMyAccrued, loadMyReading, loadMyShifts, loadMyTasks, type MyTask } from "@/lib/home/my-day";
+import { loadMyAccrued, loadShiftCompany, loadMyReading, loadMyShifts, loadMyTasks, type MyTask } from "@/lib/home/my-day";
 import { capitalize } from "@/lib/home/attention-text";
 import { relativeDayLabel } from "@/lib/home/today";
 import { taskStatus } from "@/lib/schedule/tasks";
@@ -32,23 +33,84 @@ function dayLabel(iso: string, today: string, timeZone: string) {
   return relativeDayLabel(day, today) ?? capitalize(formatWeekdayDayMonth(day) ?? day);
 }
 
-/** Мои ближайшие смены. */
-export async function MyShiftsBlock() {
+/**
+ * Ближайшая смена — первое, что сотруднику нужно на телефоне: когда, кем и с кем.
+ * Остальные — ниже, в «Следующих сменах».
+ */
+export async function MyNextShiftBlock() {
   const ctx = await getHomeContext();
   if (!ctx) return null;
-  let shifts: Awaited<ReturnType<typeof loadMyShifts>>;
+  let shift: Awaited<ReturnType<typeof loadMyShifts>>[number] | undefined;
   try {
-    shifts = await loadMyShifts();
+    shift = (await loadMyShifts())[0];
   } catch (error) {
-    console.error("[home] my shifts:", error);
+    console.error("[home] next shift:", error);
     return (
-      <HomeSection title="Мои смены">
+      <HomeSection title="Ближайшая смена">
         <BlockError what="смены" />
       </HomeSection>
     );
   }
+  // Кто ещё на смене — дополнение: без него смену всё равно показываем.
+  const company = shift
+    ? await loadShiftCompany(shift).catch((error) => {
+        console.error("[home] shift company:", error);
+        return null;
+      })
+    : null;
+  const now = Date.now();
+  const live = !!shift && Date.parse(shift.startsAt) <= now && Date.parse(shift.endsAt) > now;
+  const role = shift?.title?.trim() || company?.role;
   return (
-    <HomeSection title="Мои смены" action={<SectionLink href="/schedule" label="Расписание" />}>
+    <HomeSection
+      title={live ? "Смена идёт" : "Ближайшая смена"}
+      action={<SectionLink href="/schedule" label="Расписание" />}
+      className="flex flex-col"
+    >
+      {shift ? (
+        <div className="space-y-1">
+          <p className="flex flex-wrap items-baseline gap-x-3 text-xl font-semibold leading-tight">
+            <span>{live ? `До ${timeIn(shift.endsAt, ctx.timezone)}` : dayLabel(shift.startsAt, ctx.calendarDay, ctx.timezone)}</span>
+            {live ? null : (
+              <span className="tabular-nums">
+                {timeIn(shift.startsAt, ctx.timezone)}–{timeIn(shift.endsAt, ctx.timezone)}
+              </span>
+            )}
+          </p>
+          {role ? <p className="text-sm">{role}</p> : null}
+          {company?.mates ? <p className="text-sm text-muted-foreground">{company.mates}</p> : null}
+        </div>
+      ) : (
+        <BlockEmpty>Ближайших смен в графике нет</BlockEmpty>
+      )}
+    </HomeSection>
+  );
+}
+
+/**
+ * Мои ближайшие смены. `rest` — без первой: она уже стоит наверху. `hideEmpty` — у того, кто видит заведение целиком:
+ * пустой личный блок ему не нужен.
+ */
+export async function MyShiftsBlock({ hideEmpty = false, rest = false }: { hideEmpty?: boolean; rest?: boolean }) {
+  const ctx = await getHomeContext();
+  if (!ctx) return null;
+  const title = rest ? "Следующие смены" : "Мои смены";
+  let shifts: Awaited<ReturnType<typeof loadMyShifts>>;
+  try {
+    shifts = (await loadMyShifts()).slice(rest ? 1 : 0);
+  } catch (error) {
+    // Об ошибке уже сказано в «Ближайшей смене».
+    if (rest) return null;
+    console.error("[home] my shifts:", error);
+    return (
+      <HomeSection title={title}>
+        <BlockError what="смены" />
+      </HomeSection>
+    );
+  }
+  if (hideEmpty && shifts.length === 0) return null;
+  return (
+    <HomeSection title={title} action={rest ? undefined : <SectionLink href="/schedule" label="Расписание" />}>
       {shifts.length === 0 ? (
         <BlockEmpty>Ближайших смен в графике нет</BlockEmpty>
       ) : (
@@ -67,10 +129,10 @@ export async function MyShiftsBlock() {
                 </span>
                 <span className="min-w-0 flex-1">
                   {/* Ночная смена, начатая вчера, — «Идёт сейчас», а не «Вчера». */}
-                  <span className={cn("block truncate text-sm font-medium", live && "text-emerald-700 dark:text-emerald-400")}>
+                  <span className={cn("block text-sm font-medium", live && "text-emerald-700 dark:text-emerald-400")}>
                     {live ? "Идёт сейчас" : dayLabel(s.startsAt, ctx.calendarDay, ctx.timezone)}
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground tabular-nums">
+                  <span className="block break-words text-xs text-muted-foreground tabular-nums">
                     {timeIn(s.startsAt, ctx.timezone)}–{timeIn(s.endsAt, ctx.timezone)}
                     {s.title ? ` · ${s.title}` : ""}
                   </span>
@@ -117,7 +179,7 @@ const TASK_TONE: Partial<Record<MyTask["status"], StatusTone>> = {
 };
 
 /** Мои задачи, которые ждут меня. */
-export async function MyTasksBlock() {
+export async function MyTasksBlock({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const ctx = await getHomeContext();
   if (!ctx) return null;
   let tasks: MyTask[];
@@ -131,6 +193,7 @@ export async function MyTasksBlock() {
       </HomeSection>
     );
   }
+  if (hideEmpty && tasks.length === 0) return null;
   return (
     <HomeSection title="Мои задачи" action={<SectionLink href="/schedule?view=tasks" label="Все задачи" />}>
       {tasks.length === 0 ? (
@@ -146,14 +209,17 @@ export async function MyTasksBlock() {
               <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
                 <ListChecks className="size-4" aria-hidden />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{t.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {relativeDayLabel(t.businessDay, ctx.businessDay) ?? formatDayMonth(t.businessDay)}
-                  {t.deadlineAt ? ` · до ${timeIn(t.deadlineAt, ctx.timezone)}` : ""}
+              {/* На телефоне статус под названием, чтобы не сжимать его. */}
+              <span className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="min-w-0 sm:flex-1">
+                  <span className="block break-words text-sm font-medium">{t.title}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {relativeDayLabel(t.businessDay, ctx.businessDay) ?? formatDayMonth(t.businessDay)}
+                    {t.deadlineAt ? ` · до ${timeIn(t.deadlineAt, ctx.timezone)}` : ""}
+                  </span>
                 </span>
+                <StatusBadge tone={TASK_TONE[t.status] ?? "neutral"}>{taskStatus[t.status]}</StatusBadge>
               </span>
-              <StatusBadge tone={TASK_TONE[t.status] ?? "neutral"}>{taskStatus[t.status]}</StatusBadge>
             </li>
           ))}
         </ul>
@@ -163,7 +229,7 @@ export async function MyTasksBlock() {
 }
 
 /** Обязательное чтение из базы знаний, которое ещё не прочитано. */
-export async function MyReadingBlock() {
+export async function MyReadingBlock({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const { rows, error } = await loadMyReading();
   if (error)
     return (
@@ -171,10 +237,19 @@ export async function MyReadingBlock() {
         <BlockError what="базу знаний" />
       </HomeSection>
     );
+  if (hideEmpty && rows.length === 0) return null;
   return (
     <HomeSection
-      title={rows.length ? `Обязательно к прочтению · ${rows.length}` : "Обязательно к прочтению"}
-      action={<SectionLink href="/knowledge" label="База знаний" />}
+      title={rows.length ? `Прочитать ${countRu(rows.length, "страницу", "страницы", "страниц")}` : "Обязательно к прочтению"}
+      action={
+        rows.length ? (
+          <Button asChild size="sm" className="shrink-0">
+            <Link href={`/knowledge/${rows[0].slug}`}>Читать</Link>
+          </Button>
+        ) : (
+          <SectionLink href="/knowledge" label="База знаний" />
+        )
+      }
     >
       {rows.length === 0 ? (
         <div className="flex items-center gap-3 py-2">
@@ -194,7 +269,7 @@ export async function MyReadingBlock() {
                 <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
                   <KbPageIcon icon={r.icon} color={r.iconColor} size={16} />
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm">{r.title}</span>
+                <span className="min-w-0 flex-1 break-words text-sm">{r.title}</span>
               </Link>
             </li>
           ))}

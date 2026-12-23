@@ -7,6 +7,7 @@ export type PaymentJournalRow = {
   employee: string;
   roleName?: string;
   avatarUrl?: string | null;
+  tone?: string | null;
   kind: string;
   amount: number;
   /** Debt settled includes tax; cash still comes from the financial operation. */
@@ -75,6 +76,7 @@ export function paymentJournalRows(
         return {
           roleName: employee?.role_name,
           avatarUrl: employee?.avatar_url,
+          tone: employee?.department_color,
         };
       })(),
       kind:

@@ -1,4 +1,5 @@
 import type { StatusTone } from "@/components/ui/status-badge";
+import { formatDateCell } from "../format/date.ts";
 import { pluralRu } from "../format/plural.ts";
 
 /**
@@ -17,7 +18,10 @@ export const GUEST_STATUS_CODES = [
 ] as const;
 export type GuestStatus = (typeof GUEST_STATUS_CODES)[number];
 
-/** Подпись, тон бейджа и подсказка без порогов (пороги у заведения свои). */
+/**
+ * Подпись, тон бейджа и подсказка без порогов (пороги у заведения свои). «Пропал» — не
+ * красный: красный значит «сделать сейчас», а таких гостей в базе большинство.
+ */
 export const GUEST_STATUSES: Record<GuestStatus, { label: string; tone: StatusTone; hint: string }> = {
   new: { label: "Новый", tone: "info", hint: "Был один раз, недавно" },
   not_returned: { label: "Не вернулся", tone: "warning", hint: "Был один раз и пока не вернулся" },
@@ -25,7 +29,7 @@ export const GUEST_STATUSES: Record<GuestStatus, { label: string; tone: StatusTo
   active: { label: "Активный", tone: "success", hint: "Ходит в своём обычном ритме" },
   slowing: { label: "Ходит реже", tone: "warning", hint: "Стал ходить заметно реже, чем раньше" },
   cooling: { label: "Остывает", tone: "warning", hint: "Не был дольше, чем обычно" },
-  lost: { label: "Пропал", tone: "danger", hint: "Не был намного дольше, чем обычно" },
+  lost: { label: "Пропал", tone: "neutral", hint: "Не был намного дольше, чем обычно" },
   returned: { label: "Вернулся", tone: "accent", hint: "Пришёл после долгого перерыва" },
 };
 
@@ -185,12 +189,11 @@ export function guestIntervalShort(intervalDays: number | null | undefined): str
   return `Раз в ${n} ${pluralRu(n, "день", "дня", "дней")}`;
 }
 
-/** «с 12.11» — дата смены статуса (рабочая дата `YYYY-MM-DD`); другой год — «с 12.11.2025». */
+/** «с 12 ноя» — дата смены статуса (рабочая дата `YYYY-MM-DD`); другой год — «с 12 ноя 2025». */
 export function guestStatusSinceText(since: string | null | undefined, today?: string | null): string | null {
-  const m = since ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(since) : null;
-  if (!m) return null;
-  const sameYear = !today || today.slice(0, 4) === m[1];
-  return `с ${m[3]}.${m[2]}${sameYear ? "" : `.${m[1]}`}`;
+  if (!since || !/^\d{4}-\d{2}-\d{2}$/.test(since)) return null;
+  const date = formatDateCell(since, undefined, { now: new Date(`${today ?? since}T12:00:00`) });
+  return date && `с ${date}`;
 }
 
 /**
@@ -229,6 +232,21 @@ export function guestTab(value: unknown): GuestTab {
   return typeof value === "string" && (GUEST_TABS as readonly string[]).includes(value)
     ? (value as GuestTab)
     : "all";
+}
+
+/**
+ * Какие вкладки стоят в ряду, а какие — под «Ещё»: в ряду «Все», вкладки с гостями и те, что
+ * открывали (`keep`: выбранная или открытая по ссылке), пустые — под «Ещё». Порядок — как у
+ * `GUEST_TABS`. Чисел нет (`null`) — в ряду все: пустые ли они, неизвестно. Ради одной вкладки
+ * меню не заводим.
+ */
+export function splitGuestTabs(
+  counts: Record<GuestTab, number> | null,
+  keep: readonly GuestTab[],
+): { shown: GuestTab[]; more: GuestTab[] } {
+  const inRow = (t: GuestTab) => t === "all" || !counts || counts[t] > 0 || keep.includes(t);
+  const more = GUEST_TABS.filter((t) => !inRow(t));
+  return more.length > 1 ? { shown: GUEST_TABS.filter(inRow), more } : { shown: [...GUEST_TABS], more: [] };
 }
 
 /** Вкладка — статус гостя (не «Все» и не «Без визитов»). */

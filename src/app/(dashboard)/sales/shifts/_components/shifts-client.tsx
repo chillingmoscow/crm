@@ -1,4 +1,5 @@
 "use client";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -59,8 +60,8 @@ import {
 import { businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
-import { formatCount, weekdayLabel } from "@/lib/sales/format";
-import { formatDateCell, formatDayMonthTime } from "@/lib/format/date";
+import { daySearchText, formatCount } from "@/lib/sales/format";
+import { formatDateCell, formatDateFull, formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import {
   exportSalesRows,
@@ -310,9 +311,7 @@ export function ShiftsClient({
         (d) =>
           matchesStatus(d, status) &&
           (!query ||
-            `${formatDateCell(d.business_date)} ${weekdayLabel(d.business_date)} ${d.note}`
-              .toLowerCase()
-              .includes(query)),
+            `${daySearchText(d.business_date)} ${d.note.replaceAll("\u00a0", " ").toLowerCase()}`.includes(query)),
       ),
     [monthDays, status, query],
   );
@@ -375,7 +374,7 @@ export function ShiftsClient({
                 className="flex items-center gap-1.5 text-left font-medium tabular-nums transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
                 onClick={() => setDrawer({ day: d, tab: "values" })}
               >
-                {formatDateCell(d.business_date)}
+                {formatDateCell(d.business_date, data.timezone, { weekday: true })}
                 {(current || job) && (
                   <span
                     data-tip={state}
@@ -393,10 +392,11 @@ export function ShiftsClient({
                   </span>
                 )}
               </button>
-              <span className="block truncate text-xs text-muted-foreground first-letter:uppercase">
-                {weekdayLabel(d.business_date)}
-                {d.note ? ` · ${d.note}` : ""}
-              </span>
+              {d.note ? (
+                <span className="block truncate text-xs text-muted-foreground" data-tip={d.note} data-tip-overflow>
+                  {d.note}
+                </span>
+              ) : null}
             </div>
           );
         },
@@ -577,7 +577,7 @@ export function ShiftsClient({
           if (!d) throw new Error("Данные изменились. Обновите таблицу");
           return visible.map((c) =>
             c.id === "business_date"
-              ? formatDateCell(d.business_date)
+              ? formatDateFull(d.business_date)
               : c.id === "status"
                 ? salesStatuses[salesDayStatus(d)].label
                 : c.id === "avg_check"
@@ -696,7 +696,7 @@ export function ShiftsClient({
             </PeriodStepper>
             {month !== currentMonth ? (
               <Button
-                variant="ghost"
+                variant="ghost" className="max-sm:hidden"
                 size="sm"
                 onClick={() => setMonth(currentMonth)}
               >
@@ -803,7 +803,7 @@ export function ShiftsClient({
 
       {!data.connected && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-          <p className="min-w-0 flex-1">
+          <p className="min-w-0 basis-full sm:flex-1 sm:basis-0">
             Quick Resto не подключён: показатели смен не обновляются
           </p>
           {can("configure") && (
@@ -871,6 +871,7 @@ export function ShiftsClient({
               plan={monthLoading || isFiltered ? undefined : data.plan}
               month={month}
               today={today}
+              venueId={data.venueId}
               days={monthDays}
               canConfigure={data.permissions.includes("sales.plan")}
             />
@@ -927,6 +928,26 @@ export function ShiftsClient({
               label: "Карточки смен",
               nameColumn: "business_date",
               statusColumn: "status",
+              row: (d) => {
+                const metrics = effectiveMetrics(d);
+                const status = salesDayStatus(d);
+                const job = activeJobs.get(d.business_date);
+                return {
+                  title: formatDateCell(d.business_date, data.timezone, { weekday: true }) ?? "—",
+                  value: <Money value={metrics.turnover} />,
+                  meta: [
+                    metrics.checks == null ? null : countRu(metrics.checks, "чек", "чека", "чеков"),
+                    metrics.tips_total ? `чаевые ${formatRub(metrics.tips_total)}` : null,
+                    d.note,
+                  ],
+                  // «Завершена» — обычное состояние прошедшего дня: бейдж только у остальных.
+                  status: job ? (
+                    <StatusBadge tone="info">{job === "queued" ? "В очереди" : "Обновляется"}</StatusBadge>
+                  ) : status === "complete" ? null : (
+                    <SalesStatusBadge status={status} tip={salesErrorText(d.sync_error) ?? undefined} />
+                  ),
+                };
+              },
             }}
           />
           </div>

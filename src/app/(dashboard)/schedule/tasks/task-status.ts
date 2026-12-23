@@ -2,26 +2,29 @@ import type { TaskDefinition } from "@/lib/schedule/tasks";
 
 export type TaskStatus = "Работает" | "Не настроена" | "Черновик";
 
+/** Секция карточки задачи, где заполняют недостающее. */
+export type TaskSection = "checklist" | "assignment" | "recurrence";
+
 type SetupFields = Pick<
   TaskDefinition,
   "template_id" | "recurrence" | "items" | "review_mode"
 >;
 
 /**
- * Чего не хватает, чтобы задачу можно было включить, и на какой вкладке это
- * задают. Чек-лист нужен только задаче с приёмкой: управляющему надо, что
+ * Чего не хватает, чтобы задачу можно было включить, и в какой секции
+ * карточки это задают. Чек-лист нужен только задаче с приёмкой: управляющему надо, что
  * проверять. Без приёмки сотрудник читает инструкцию и отмечает выполнение.
  */
-export function taskSetupParts(t: SetupFields): { label: string; tab: string }[] {
+export function taskSetupParts(t: SetupFields): { label: string; section: TaskSection }[] {
   return [
     t.review_mode === "manager" &&
       !t.items.some((i) => i.kind !== "info") && {
       label: "пунктов чек-листа",
-      tab: "checklist",
+      section: "checklist",
     },
-    !t.template_id && { label: "шаблона смены", tab: "settings" },
-    !t.recurrence && { label: "повтора", tab: "settings" },
-  ].filter(Boolean) as { label: string; tab: string }[];
+    !t.template_id && { label: "шаблона смены", section: "assignment" },
+    !t.recurrence && { label: "повтора", section: "recurrence" },
+  ].filter(Boolean) as { label: string; section: TaskSection }[];
 }
 
 /** Чего не хватает, чтобы задачу можно было включить. */

@@ -374,7 +374,7 @@ export default async function KbPageView({ params }: PageProps) {
               label: "Время чтения",
               value:
                 row.plain_text && row.plain_text.trim().length > 0
-                  ? `≈ ${estimateReadingMinutes(row.plain_text)} мин`
+                  ? `около ${estimateReadingMinutes(row.plain_text)} мин`
                   : null,
             },
           ]}

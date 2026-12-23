@@ -6,8 +6,9 @@ import { Loader2 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
-import { ProfileSection } from "@/components/shared/profile-section";
-import { useSaveSection } from "@/components/shared/save-bar";
+import { SettingsEditDrawer, SettingsRow, SettingsRowsSkeleton } from "@/components/shared/settings-list";
+import { formatRub } from "@/components/shared/money";
+import { namesSummary } from "@/lib/payroll/settings-summary";
 import { unwrapAction } from "@/lib/actions/result";
 import { DEFAULT_PAYOUT_SCHEDULES, type PayoutScheduleCode } from "@/lib/payroll/payout-plan";
 import type { PayrollData } from "@/lib/payroll/types";
@@ -49,14 +50,27 @@ function formFrom(data: PayrollData, saved: Saved): Form {
 
 const sameForm = (a: Form, b: Form) => JSON.stringify(a) === JSON.stringify(b);
 
-function validate(form: Form): string | null {
+/** Что правит открытая панель; сохраняется всё одной командой. */
+type Part = "issue" | "main" | "special";
+const PART_TITLE: Record<Part, string> = {
+  issue: "Выдача зарплаты",
+  main: "Расчёт выплаты",
+  special: "Особые графики",
+};
+
+/** Проверяем только поля открытой панели: чужую ошибку в ней не исправить. */
+function validate(form: Form, part: Part): string | null {
   const money = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim());
   const step = (v: string) => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 100000;
+  if (part === "special") return null;
+  if (part === "main") {
+    if (!step(form.mainStep)) return "Шаг округления: целое число от 1 до 100 000";
+    if (!money(form.mainReserve)) return "Укажите запас в рублях";
+    return null;
+  }
   if (!money(form.minCash)) return "Укажите минимум в кэшбоксе в рублях";
   if (!form.bankId) return "Выберите кассу для выдачи наличными";
   if (form.chatId.trim() && !/^-?\d+$/.test(form.chatId.trim())) return "ID чата: число, например -1001234567890";
-  if (!step(form.mainStep)) return "Шаг округления: целое число от 1 до 100 000";
-  if (!money(form.mainReserve)) return "Укажите запас в рублях";
   return null;
 }
 
@@ -73,18 +87,8 @@ export function PayoutScheduleSettings({ data, onSaved }: { data: PayrollData; o
   useEffect(() => {
     void load().catch((e) => setError(e instanceof Error ? e.message : "Не удалось загрузить график выплат"));
   }, [load]);
-  if (error)
-    return (
-      <ProfileSection title="График выплат">
-        <p role="alert" className="text-sm text-muted-foreground">{error}</p>
-      </ProfileSection>
-    );
-  if (!saved)
-    return (
-      <ProfileSection title="График выплат">
-        <p className="text-sm text-muted-foreground">Загружаем график выплат…</p>
-      </ProfileSection>
-    );
+  if (error) return <SettingsRow title="График выплат" value={<span role="alert">{error}</span>} />;
+  if (!saved) return <SettingsRowsSkeleton rows={3} label="Загружаем график выплат" />;
   return (
     <PayoutScheduleForm
       data={data}
@@ -101,6 +105,13 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
   const initial = useMemo(() => formFrom(data, saved), [data, saved]);
   const [form, setForm] = useState<Form>(initial);
   const [busy, setBusy] = useState(false);
+  // Содержимое панели держим и после закрытия: она уезжает заполненной.
+  const [part, setPart] = useState<Part>("issue");
+  const [open, setOpen] = useState(false);
+  const edit = (next: Part) => {
+    setPart(next);
+    setOpen(true);
+  };
   const initialKey = JSON.stringify(initial);
   useEffect(() => {
     setForm(JSON.parse(initialKey) as Form);
@@ -108,14 +119,15 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
   const canConfigure = data.permissions.includes("payroll.configure");
   const canIssue = data.permissions.includes("payroll.pay") && data.permissions.includes("finance.create_transaction");
   const dirty = canConfigure && !sameForm(form, initial);
-  const blocked = validate(form);
+  const blocked = validate(form, part);
   const set = (patch: Partial<Form>) => setForm((current) => ({ ...current, ...patch }));
   const cash = data.banks.filter((b) => b.type === "cash");
   const people = data.employees
     .filter((e) => e.active && !e.casual)
     .sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  const names = (ids: string[]) =>
-    people.filter((e) => ids.includes(e.id)).map((e) => e.name).join(", ");
+  const namesOf = (ids: string[]) => people.filter((e) => ids.includes(e.id)).map((e) => e.name);
+  const names = (ids: string[]) => namesSummary(namesOf(ids));
+  const allNames = (ids: string[]) => namesOf(ids).join(", ");
 
   const save = async () => {
     if (!canConfigure || blocked) return false;
@@ -149,13 +161,6 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
       setBusy(false);
     }
   };
-  const saveBar = useSaveSection({
-    dirty,
-    saving: busy,
-    blocked: dirty ? blocked : null,
-    save,
-    reset: () => setForm(initial),
-  });
   const disabled = !canConfigure || busy;
   const field = (id: string, label: string, value: string, onChange: (v: string) => void, hint?: string) => (
     <div className="space-y-2">
@@ -165,20 +170,49 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
     </div>
   );
 
+  const cashName = data.banks.find((b) => b.id === initial.bankId)?.name;
+  const special = [
+    ...(initial.cleaner.length ? [`Клинер: ${names(initial.cleaner)}`] : []),
+    ...(initial.transfer.length ? [`Вне плана: ${names(initial.transfer)}`] : []),
+  ];
+
   return (
-    <ProfileSection
-      title="График выплат"
-      description="Как приложение планирует первую и вторую выплату и сколько наличных оставляет в кассе."
-    >
-      <form
-        className="flex flex-col gap-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (dirty && !blocked && !busy) void save();
-        }}
+    <>
+      <SettingsRow
+        title={PART_TITLE.issue}
+        on={initial.auto}
+        onLabel="Автоматически в 14:00"
+        offLabel="По кнопке"
+        value={[
+          `${cashName ? `Из кассы «${cashName}»` : "Касса не выбрана"}, остаётся не меньше ${formatRub(Number(initial.minCash))}`,
+          initial.chatId ? "Чат менеджеров подключён" : "Чат менеджеров не указан",
+        ]}
+        onAction={() => edit("issue")}
+      />
+      <SettingsRow
+        title={PART_TITLE.main}
+        value={`Половина месяца с прогнозом, шаг ${formatRub(Number(initial.mainStep))}, запас ${formatRub(Number(initial.mainReserve))}`}
+        onAction={() => edit("main")}
+      />
+      <SettingsRow
+        title={PART_TITLE.special}
+        value={special.length ? special : "Все на основном графике"}
+        onAction={() => edit("special")}
+      />
+      <SettingsEditDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title={PART_TITLE[part]}
+        dirty={dirty}
+        saving={busy}
+        blocked={blocked}
+        readOnly={!canConfigure}
+        onSave={save}
+        onReset={() => setForm(initial)}
       >
-        <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
-        <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
+        {part === "issue" && (
+          <>
+        <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <Label htmlFor="payout-auto">Выдавать автоматически в 14:00</Label>
             <p className="text-[13px] text-muted-foreground">
@@ -199,7 +233,6 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
             onCheckedChange={(auto) => set({ auto })}
           />
         </div>
-        <div className="grid gap-4 md:grid-cols-2">
           {field("payout-min-cash", "Минимум в кэшбоксе после выдачи, ₽", form.minCash, (minCash) => set({ minCash }),
             "Столько наличных останется в кассах после выдачи зарплаты.")}
           <div className="space-y-2">
@@ -215,7 +248,7 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
             />
             <p className="text-[13px] text-muted-foreground">С неё проводятся выплаты по кнопке «Выдать сегодня».</p>
           </div>
-          <div className="space-y-2 md:col-span-2">
+          <div className="space-y-2">
             <Label htmlFor="payout-chat">Чат менеджеров</Label>
             <Input
               id="payout-chat"
@@ -235,10 +268,10 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
               </p>
             )}
           </div>
-        </div>
-
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Основной · наличными</h3>
+          </>
+        )}
+        {part === "main" && (
+          <>
           <p className="text-[13px] text-muted-foreground">
             Первая выплата с 25-го по 1-е число, вторая с 10-го по 16-е. Сумма: половина месяца с прогнозом
             по оставшимся сменам, округлённая вниз.
@@ -247,20 +280,14 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
             {field("payout-main-step", "Шаг округления, ₽", form.mainStep, (mainStep) => set({ mainStep }))}
             {field("payout-main-reserve", "Запас на инвентаризацию и штрафы, ₽", form.mainReserve, (mainReserve) => set({ mainReserve }))}
           </div>
-        </div>
-
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Вне плана</h3>
-          <p className="text-[13px] text-muted-foreground">
-            Сотрудники, которые сами выставляют счета (самозанятые), в план выплат не входят: их выплаты вносятся
-            вручную, как обычно.
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Сотрудники на особых графиках</h3>
-          <p className="text-[13px] text-muted-foreground">Остальные на основном графике.</p>
-          <div className="grid gap-4 md:grid-cols-2">
+          </>
+        )}
+        {part === "special" && (
+          <>
+            <p className="text-[13px] text-muted-foreground">
+              Остальные на основном графике. «Вне плана» — для тех, кто сам выставляет счета (самозанятые): их выплаты
+              вносятся вручную.
+            </p>
             <div className="space-y-2">
               <Label>Клинер · первая выплата с 20-го, вторая с 5-го</Label>
               <PayrollEmployeePicker
@@ -270,7 +297,7 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
                 disabled={disabled}
                 onChange={(ids) => set({ cleaner: [...ids].sort(), transfer: form.transfer.filter((id) => !ids.includes(id)) })}
               />
-              <p className="text-[13px] text-muted-foreground">{names(form.cleaner) || "Никого"}</p>
+              <p className="text-[13px] text-muted-foreground">{allNames(form.cleaner) || "Никого"}</p>
             </div>
             <div className="space-y-2">
               <Label>Вне плана</Label>
@@ -281,12 +308,11 @@ function PayoutScheduleForm({ data, saved, onSaved }: { data: PayrollData; saved
                 disabled={disabled}
                 onChange={(ids) => set({ transfer: [...ids].sort(), cleaner: form.cleaner.filter((id) => !ids.includes(id)) })}
               />
-              <p className="text-[13px] text-muted-foreground">{names(form.transfer) || "Никого"}</p>
+              <p className="text-[13px] text-muted-foreground">{allNames(form.transfer) || "Никого"}</p>
             </div>
-          </div>
-        </div>
-        {saveBar}
-      </form>
-    </ProfileSection>
+          </>
+        )}
+      </SettingsEditDrawer>
+    </>
   );
 }

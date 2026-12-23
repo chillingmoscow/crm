@@ -14,7 +14,6 @@ import type {
   WriteoffRules,
 } from "@/lib/stock/writeoffs";
 import type { WriteoffPoolAssignment } from "@/lib/stock/writeoff-pools";
-import type { WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
 import type { PostedWriteoffDeduction } from "@/lib/stock/writeoff-deduction-status";
 import type { WriteoffBulkResult } from "@/lib/stock/writeoff-journal";
 import { autoRecalculateInventoryDeduction } from "@/app/(dashboard)/inventory/deduction-service";
@@ -25,8 +24,6 @@ export type WriteoffPoolTargets = {
     id: string;
     name: string;
     active: boolean;
-    /** ID в Quick Resto: по нему акт «Сотрудник» подсказывает, кого выбрать. */
-    quickrestoId?: number | null;
   }>;
 };
 export type WriteoffJobStatus = {
@@ -48,11 +45,6 @@ export type WriteoffData = {
   /** Имена для подписей; полный список для выбора - только у того, кто разносит. */
   targets: WriteoffPoolTargets;
   rules: WriteoffRules | null;
-  /**
-   * Группы правил удержаний по версиям: по ним акт «Кальянные мастера»
-   * подсказывает подразделение. Только у того, кто разносит.
-   */
-  ruleGroups: WriteoffSuggestionRuleVersion[];
   origin: Record<string, unknown>;
   providerOrigin: string | null;
   connected: boolean;
@@ -121,45 +113,20 @@ type AssignmentRow = {
   pool: WriteoffPoolAssignment["pool"];
   department_id: string | null;
   employee_id: string | null;
+  auto: boolean;
 };
 const toAssignment = (r: AssignmentRow): WriteoffPoolAssignment => ({
   venue_id: r.venue_id,
   external_id: Number(r.external_id),
   pool: r.pool,
   key: r.pool === "department" ? r.department_id : r.employee_id,
+  auto: r.auto,
 });
-/** Только то, что нужно подсказке: ID, название и подразделения групп. */
-function ruleGroupsOf(r: {
-  version: number;
-  valid_from: string;
-  groups: unknown;
-}): WriteoffSuggestionRuleVersion {
-  const groups = Array.isArray(r.groups) ? r.groups : [];
-  return {
-    version: Number(r.version),
-    valid_from: String(r.valid_from),
-    groups: groups.flatMap((g) => {
-      if (!g || typeof g !== "object") return [];
-      const x = g as { id?: unknown; name?: unknown; departmentIds?: unknown };
-      if (typeof x.id !== "string" || typeof x.name !== "string") return [];
-      return [
-        {
-          id: x.id,
-          name: x.name,
-          departmentIds: Array.isArray(x.departmentIds)
-            ? x.departmentIds.filter((d): d is string => typeof d === "string")
-            : undefined,
-        },
-      ];
-    }),
-  };
-}
 async function loadWriteoffsImpl(expected?: string): Promise<WriteoffData> {
   const s = await scope(expected);
   const rows = <T>(table: string, cols: string, order: string) =>
     pagedRows<T>(s, table, cols, order);
-  const canAssign = s.permissions.includes("inventory.assign_writeoff_pool");
-  const [documents, source, jobs, connection, marks, targets, rules] =
+  const [documents, source, jobs, connection, marks, targets] =
     await Promise.all([
       rows<StoredWriteoff>(
         "stock_writeoff_documents",
@@ -186,21 +153,10 @@ async function loadWriteoffsImpl(expected?: string): Promise<WriteoffData> {
         .maybeSingle(),
       rows<AssignmentRow>(
         "writeoff_pool_assignments",
-        "id,venue_id,external_id,pool,department_id,employee_id",
+        "id,venue_id,external_id,pool,department_id,employee_id,auto",
         "assigned_at",
       ),
       s.db.rpc("writeoff_pool_targets"),
-      canAssign
-        ? s.db
-            .from<Array<{ version: number; valid_from: string; groups: unknown }>>(
-              "stock_deduction_rules",
-            )
-            .select("version,valid_from,groups:config->groups")
-            .eq("account_id", s.accountId)
-            .eq("venue_id", s.venueId)
-            .order("version", { ascending: false })
-            .limit(500)
-        : Promise.resolve({ data: [], error: null }),
     ]);
   if (source.error || jobs.error || connection.error || targets.error)
     throw new Error("Не удалось загрузить состояние списаний");
@@ -219,8 +175,6 @@ async function loadWriteoffsImpl(expected?: string): Promise<WriteoffData> {
       employees: [],
     },
     rules: source.data?.config ?? null,
-    // Подсказка - не расчёт: правила, которые не прочитались, просто не подсказывают.
-    ruleGroups: rules.error ? [] : (rules.data ?? []).map(ruleGroupsOf),
     origin: source.data?.origin ?? {},
     providerOrigin:
       connection.data && /^[-a-z0-9]+$/.test(connection.data.login)
@@ -253,7 +207,8 @@ async function requestWriteoffsImpl(venueId: string, month: string) {
   return loadWriteoffsImpl(venueId);
 }
 /**
- * Поставить, сменить или снять (pool = null) плательщика за акт. Право отдельное
+ * Выбрать плательщика за акт самому или снять свой выбор (pool = null) — тогда снова
+ * действует плательщик по типу акта (531). Право отдельное
  * от просмотра журнала: пометка двигает деньги сотрудников. Возвращает пометку
  * этого акта после записи (null, если её нет), а не весь список: так запись не
  * тянет заново всё разнесение заведения. `notice` - пояснение об удержании по недостаче
@@ -267,7 +222,7 @@ async function assignWriteoffPoolImpl(
 ): Promise<{ mark: WriteoffPoolAssignment | null; notice: string | null }> {
   const s = await scope(venueId);
   if (!s.permissions.includes("inventory.assign_writeoff_pool"))
-    throw new Error("Нет права разносить списания");
+    throw new Error("Нет права менять, кто платит за списания");
   if (!z.number().int().positive().safe().safeParse(externalId).success)
     throw new Error("Проверьте номер акта");
   if (
@@ -294,12 +249,12 @@ async function assignWriteoffPoolImpl(
   });
   const mark = await s.db
     .from<AssignmentRow>("writeoff_pool_assignments")
-    .select("venue_id,external_id,pool,department_id,employee_id")
+    .select("venue_id,external_id,pool,department_id,employee_id,auto")
     .eq("account_id", s.accountId)
     .eq("venue_id", s.venueId)
     .eq("external_id", externalId)
     .maybeSingle();
-  if (mark.error) throw new Error("Не удалось загрузить разнесение");
+  if (mark.error) throw new Error("Не удалось загрузить плательщиков");
   return { mark: mark.data ? toAssignment(mark.data) : null, notice };
 }
 const poolSchema = z.enum(["shared", "department", "personal", "excluded"]);
@@ -326,11 +281,11 @@ async function assignWriteoffPoolBulkImpl(
 > {
   const s = await scope(venueId);
   if (!s.permissions.includes("inventory.assign_writeoff_pool"))
-    throw new Error("Нет права разносить списания");
+    throw new Error("Нет права менять, кто платит за списания");
   const ids = z
     .array(z.number().int().positive().safe())
     .min(1, "Выберите акты списания")
-    .max(1000, "За один раз можно разнести не больше 1000 актов")
+    .max(1000, "За один раз можно выбрать не больше 1000 актов")
     .safeParse(externalIds);
   if (!ids.success)
     throw new Error(ids.error.issues[0]?.message ?? "Проверьте выбранные акты");
@@ -364,11 +319,11 @@ async function assignWriteoffPoolBulkImpl(
   for (let i = 0; i < unique.length; i += 200) {
     const page = await s.db
       .from<AssignmentRow[]>("writeoff_pool_assignments")
-      .select("venue_id,external_id,pool,department_id,employee_id")
+      .select("venue_id,external_id,pool,department_id,employee_id,auto")
       .eq("account_id", s.accountId)
       .eq("venue_id", s.venueId)
       .in("external_id", unique.slice(i, i + 200));
-    if (page.error) throw new Error("Не удалось загрузить разнесение");
+    if (page.error) throw new Error("Не удалось загрузить плательщиков");
     marks.push(...(page.data ?? []).map(toAssignment));
   }
   return {
@@ -510,7 +465,7 @@ export async function assignWriteoffPoolBulk(
 ) {
   return actionResult(
     () => assignWriteoffPoolBulkImpl(venueId, externalIds, pool, key),
-    "Не удалось разнести акты",
+    "Не удалось сохранить, кто платит",
   );
 }
 export async function loadWriteoffDeduction(venueId: string, month: string) {

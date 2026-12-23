@@ -33,6 +33,7 @@ try {
     cashMovementRulesSchema: schema,
     cashMovementDefaults: defaults,
     sameCashMovements: same,
+    tipsRegExp,
   } = await import(pathToFileURL(join(dir, "cash-movements.mjs")));
   const scope = {
     from: "2026-10-01",
@@ -141,6 +142,22 @@ try {
   );
   assert.equal(schema.safeParse({ ...rules, safePattern: "[" }).success, false);
   assert.equal(schema.safeParse({ ...rules, lookbackDays: 91 }).success, false);
+  // «Случайно» содержит «чай»: 21.12.2026 изъятие 60 000 ₽ ушло в расход «Чаевые».
+  const labels = (comment, patch = {}) =>
+    plan("venue", normalize([raw(1, comment)], scope), { ...rules, ...patch })
+      .plans.map((p) => p.label);
+  for (const comment of [
+    "Случайно указал 117 вместо 177",
+    "Нечаянно пробил",
+    "Отчаялся",
+  ])
+    assert.deepEqual(labels(comment), ["Перевод на операционный счёт"], comment);
+  for (const comment of ["Чай нал", "Сбер чай", "ЧАЕВЫЕ 5%", "нал/чай", "За 30.11 чаевые"])
+    assert.ok(labels(comment).includes("Выдача чаевых"), comment);
+  // Начало слова действует на каждый вариант правила, а не только на первый.
+  assert.deepEqual(labels("Случайно", { tipsPattern: "типс|чай" }), ["Перевод на операционный счёт"]);
+  assert.ok(labels("Сбер чай", { tipsPattern: "типс|чай" }).includes("Выдача чаевых"));
+  assert.equal(tipsRegExp(defaults.tipsPattern).test("Случайно"), false);
   const result = plan("venue", rows, rules);
   assert.equal(result.review.length, 2);
   assert.equal(result.plans.length, 7);

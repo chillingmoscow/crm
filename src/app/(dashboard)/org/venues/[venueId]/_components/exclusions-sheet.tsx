@@ -289,7 +289,7 @@ export function ExclusionsRow({
                   setFromDraft(v === "from" ? (savedFrom ?? defaultMonth) : null)
                 }
                 options={[
-                  { value: "all", label: "Всех незакрытых месяцев" },
+                  { value: "all", label: "Всех месяцев" },
                   { value: "from", label: "Начиная с месяца" },
                 ]}
               />
@@ -311,10 +311,11 @@ export function ExclusionsRow({
             </Field>
           )}
         </div>
-        <p className="text-xs text-muted-foreground">
-          Акты более ранних месяцев не меняются, даже если зарплата за них не
-          зафиксирована.
-        </p>
+        {fromDraft && (
+          <p className="text-xs text-muted-foreground">
+            Акты более ранних месяцев не меняются.
+          </p>
+        )}
       </div>
       {saveBar}
 
@@ -363,7 +364,7 @@ export function ExclusionsRow({
           <div className="space-y-2">
             {matching && (
               <div className="flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-2 text-sm">
-                <span className="min-w-0 truncate">
+                <span className="min-w-0 break-words">
                   Сопоставляем: «{matching.name}»
                 </span>
                 <Button
@@ -414,9 +415,9 @@ export function ExclusionsRow({
                     >
                       <KindIcon kind={c.kind} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm">{c.name}</span>
+                        <span className="block break-words text-sm">{c.name}</span>
                         {itemMeta(c) && (
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span className="block break-words text-xs text-muted-foreground">
                             {itemMeta(c)}
                           </span>
                         )}
@@ -440,9 +441,9 @@ export function ExclusionsRow({
               <li key={r.id} className="flex min-w-0 items-start gap-2 p-3">
                 <KindIcon kind={r.kind} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{r.name}</p>
+                  <p className="break-words text-sm font-medium">{r.name}</p>
                   {itemMeta(r) && (
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="break-words text-xs text-muted-foreground">
                       {itemMeta(r)}
                     </p>
                   )}
@@ -487,7 +488,7 @@ export function ExclusionsRow({
                   className="flex min-w-0 flex-wrap items-center gap-2 p-3"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">{r.name}</p>
+                    <p className="break-words text-sm">{r.name}</p>
                     <p className="text-xs text-muted-foreground">
                       {SOURCE_LABEL[r.source]}
                     </p>
@@ -563,8 +564,8 @@ export function ExclusionsRow({
         title="Применить исключения к прошлым актам?"
         description={
           data
-            ? `${countRu(data.pendingRetro, "изменение", "изменения", "изменений")} исключений. Акты незакрытых месяцев будут пересчитаны.`
-            : "Акты незакрытых месяцев будут пересчитаны."
+            ? `${countRu(data.pendingRetro, "изменение", "изменения", "изменений")} исключений. Прошлые акты будут пересчитаны.`
+            : "Прошлые акты будут пересчитаны."
         }
         confirmLabel="Применить исключения"
         pendingLabel="Применяем…"

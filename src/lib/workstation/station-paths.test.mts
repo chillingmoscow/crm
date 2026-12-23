@@ -2,10 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { STATION_HOME, STATION_PATHS, isStationNavActive, isStationNotification, isStationPath } from "./station-paths.ts";
 
-test("разделы станции — Главная, Резервы, Гости, График, База знаний", () => {
+test("разделы станции — Главная, Резервы, Гости, График, База знаний, Списания", () => {
   assert.deepEqual(
     STATION_PATHS.map((s) => s.path),
-    ["/station", "/crm/hall", "/crm/guests", "/schedule", "/knowledge"],
+    ["/station", "/crm/hall", "/crm/guests", "/schedule", "/knowledge", "/documents/writeoffs", "/documents/cooking", "/documents/processing"],
   );
   assert.equal(STATION_HOME, "/station");
 });
@@ -36,6 +36,15 @@ test("похожий префикс — не раздел станции", () =>
   assert.equal(isStationPath("/crm/guestsX"), false);
   assert.equal(isStationPath("/crm/hall-old"), false);
   assert.equal(isStationPath("/crm"), false);
+});
+
+test("списания: свои акты открыты, журнал списаний — нет", () => {
+  assert.equal(isStationPath("/documents/writeoffs"), true);
+  assert.equal(isStationPath("/documents/cooking"), true);
+  assert.equal(isStationPath("/documents/processing"), true);
+  assert.equal(isStationPath("/documents/writeoffs?create=1"), true);
+  assert.equal(isStationPath("/documents"), false);
+  assert.equal(isStationPath("/documents/inventory"), false);
 });
 
 test("прочие разделы закрыты", () => {

@@ -167,7 +167,7 @@
 .profileUtilities svg { color: hsl(var(--muted-foreground)); }
 .profileUtilities kbd { font-size: 12px; color: hsl(var(--muted-foreground)); }
 .profileSignout { display: flex; align-items: center; gap: 11px; width: 100%; padding: 13px 12px 7px; border-top: 1px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); font-size: 12px; text-align: left; }
-.profileSignout:hover { color: hsl(var(--destructive)); }
+.profileSignout:hover { color: hsl(var(--destructive-text)); }
 .workspace [data-sidebar="footer"] .profileIconTrigger { width: 40px; height: 40px; border-radius: 12px; padding: 3px; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
 .profileIconTrigger > img, .profileIconTrigger > span { width: 32px !important; height: 32px !important; border-radius: var(--radius); }
 .profileIconTrigger[data-state="open"] { box-shadow: 0 0 0 3px hsl(var(--brand) / 0.1); }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import type { AmountRoundingScale } from "@/lib/format/amount";
+import { amountDigits, type AmountRoundingScale } from "@/lib/format/amount";
 import { cn } from "@/lib/utils";
 import { Money } from "./money";
 
@@ -84,9 +84,9 @@ const finite = (value: number | null | undefined) =>
 
 /** Знаков после запятой у итоговой суммы — по тем же правилам, что у `Money`. */
 function moneyDigits(value: number | null, scale: AmountRoundingScale | undefined, fraction: boolean | "auto" | undefined): AmountRoundingScale {
-  if (scale !== undefined) return scale;
+  if (scale !== undefined) return value === null ? scale : amountDigits(value, scale);
   if (fraction === "auto") return value !== null && Math.round(Math.abs(value) * 100) % 100 !== 0 ? 2 : 0;
-  return fraction ? 2 : 0;
+  return fraction && value !== null ? amountDigits(value, 2) : 0;
 }
 
 /**

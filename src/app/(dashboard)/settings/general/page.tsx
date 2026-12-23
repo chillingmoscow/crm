@@ -11,9 +11,7 @@ import {
   getCachedPermissionChecker,
   getCachedUser,
 } from "@/lib/supabase/server";
-import { GeneralSettingsForm } from "./_components/general-settings-form";
-import { AmountRoundingSelect } from "./_components/amount-rounding-select";
-import { TimezoneSelect } from "./_components/timezone-select";
+import { GeneralSettings } from "./_components/general-settings";
 
 export const metadata: Metadata = { title: "Общие настройки" };
 
@@ -42,7 +40,6 @@ export default async function GeneralSettingsPage() {
     .maybeSingle<AccountSettingsRow>();
 
   const amountRoundingScale = normalizeAmountRoundingScale(account?.amount_rounding_scale);
-  const inventoryAiSuggestionsEnabled = Boolean(account?.inventory_ai_suggestions_enabled);
   const timezone = account?.timezone?.trim() || "Europe/Moscow";
 
   return (
@@ -50,48 +47,13 @@ export default async function GeneralSettingsPage() {
       <Breadcrumbs items={[{ label: "Настройки" }, { label: "Общие" }]} />
       <TablePageHeader title="Общие настройки" />
 
-      <GeneralSettingsForm>
-        <div>
-          <label className="text-sm font-medium" htmlFor="amountRoundingScale">
-            Округление сумм
-          </label>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Применяется к финансовым суммам, себестоимости и итогам инвентаризации.
-          </p>
-          <AmountRoundingSelect defaultValue={String(amountRoundingScale)} />
-        </div>
-
-        <div className="mt-5">
-          <label className="text-sm font-medium" htmlFor="timezone">
-            Часовой пояс
-          </label>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Где кончается день в финансах: «Сегодня», месяц и любой период считаются по этому
-            поясу во всех заведениях.
-          </p>
-          <TimezoneSelect defaultValue={timezone} />
-        </div>
-
-        <div className="mt-5 rounded-md border bg-muted/30 p-4">
-          <label className="flex items-start gap-3 text-sm font-medium" htmlFor="inventoryAiSuggestionsEnabled">
-            <input
-              id="inventoryAiSuggestionsEnabled"
-              name="inventoryAiSuggestionsEnabled"
-              type="checkbox"
-              value="1"
-              defaultChecked={inventoryAiSuggestionsEnabled}
-              className="mt-0.5 h-4 w-4 rounded border-input"
-            />
-            <span>
-              AI-подсказки пересорта
-              <span className="mt-1 block text-sm font-normal text-muted-foreground">
-                Если включено и настроен AI API key, система сможет предлагать варианты пересорта.
-                Подсказки не применяются автоматически.
-              </span>
-            </span>
-          </label>
-        </div>
-      </GeneralSettingsForm>
+      <GeneralSettings
+        values={{
+          amountRoundingScale,
+          timezone,
+          aiSuggestions: Boolean(account?.inventory_ai_suggestions_enabled),
+        }}
+      />
     </PageFrame>
   );
 }

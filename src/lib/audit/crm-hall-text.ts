@@ -3,6 +3,8 @@
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет crm-hall.tsx.
 // Автор действия выводится лентой перед фразой; «(а)» согласует с полом автора gender.ts.
 
+import { formatMoney } from "../format/amount.ts";
+
 /** Все коды, которые пишут команда броней и действия со столами. */
 export const CRM_RESERVATION_VERBS = [
   "created",
@@ -121,7 +123,7 @@ export function dayMonthLong(value: string): string {
 export function rub(value: unknown): string {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(n)) return "";
-  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n)} ₽`;
+  return formatMoney(n, "RUB", 2);
 }
 
 /** Депозит брони после команды: итог («без депозита» при нуле), расчёт и причина

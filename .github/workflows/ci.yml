@@ -31,6 +31,15 @@ jobs:
           node scripts/test-native-payroll-rules.mjs
           node scripts/test-native-automation-state.mjs
           python3 scripts/test-payroll-automation-import.py
+      - name: Calculation and journal invariants
+        # Без базы: берут модули прямо из src/ через scripts/load-ts.mjs.
+        run: |
+          node scripts/test-payroll.mjs
+          node scripts/test-sales.mjs
+          node scripts/test-sales-additional.mjs
+          node scripts/test-sales-statistics-reports.mjs
+          node scripts/test-stock-writeoffs.mjs
+          node scripts/test-audit-format.mjs
       - name: Daily finance comparison invariants
         run: |
           node scripts/test-sales-settlement.mjs
@@ -48,6 +57,8 @@ jobs:
         run: node scripts/test-stock-deduction-rules.mjs
       - name: Stock shortage allocation
         # vm-modules нужен интеграционным тестам, которые грузят настоящий модуль в vm (nomenclature-sync).
-        run: node --test --experimental-strip-types --experimental-vm-modules src/lib/stock/*.test.mts src/lib/inventory/*.test.mts src/lib/guests/*.test.mts src/components/shared/nav-sections.test.mts
+        run: node --test --experimental-strip-types --experimental-vm-modules src/lib/stock/*.test.mts src/lib/stock/acts/*.test.mts src/lib/inventory/*.test.mts src/lib/guests/*.test.mts src/components/shared/nav-sections.test.mts
+      - name: Role permissions layout
+        run: node --test --experimental-strip-types "src/app/(dashboard)/people/roles/**/*.test.mts"
       - name: Station news
         run: node --test --experimental-strip-types src/content/station-news/*.test.mts src/lib/workstation/news*.test.mts

@@ -14,6 +14,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { RefreshFailedNotice, useAutoRefresh } from "./auto-refresh";
 import { StaffPaySheet } from "./staff-pay-sheet";
 import { EmployeeDocuments } from "../../staff/[userId]/_components/employee-documents";
+import { paletteChip } from "@/lib/palette";
 import { personInitials } from "@/lib/format/initials";
 import { avatarImageUrl } from "@/lib/people/avatar-thumb";
 
@@ -64,7 +65,7 @@ export function EmployeePayrollPage({
         ]}
       />
       <div className="flex w-full flex-wrap items-center gap-4">
-        <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-muted text-xl font-medium text-muted-foreground">
+        <span className={`grid size-14 shrink-0 place-items-center overflow-hidden rounded-full text-xl font-medium ${paletteChip(employee.department_color)}`}>
           {employee.avatar_url ? (
             <img src={avatarImageUrl(employee.avatar_url, 128)} alt="" className="size-full object-cover" />
           ) : (

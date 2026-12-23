@@ -179,7 +179,7 @@ export function KbRequiredReadingBanner({
     toast.success("Прочтение подтверждено");
   };
 
-  const minutes = readingMinutes !== null ? ` · ≈ ${readingMinutes} мин` : "";
+  const minutes = readingMinutes !== null ? ` · около ${readingMinutes} мин` : "";
 
   const showStats = stats !== null && stats.total > 0;
   const showReaders = (canSeeReaders || showStats) && Boolean(pageSlug);

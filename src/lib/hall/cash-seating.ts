@@ -1,3 +1,4 @@
+import { formatAmount } from "../format/amount.ts";
 import { countRu } from "../format/plural.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation } from "./types.ts";
@@ -87,8 +88,7 @@ export function otherGuestsChoices(
 
 /** «2 чека, 21 962 ₽». */
 export function checksText(count: number, total: number): string {
-  const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(total));
-  return `${countRu(count, "чек", "чека", "чеков")}, ${money} ₽`;
+  return `${countRu(count, "чек", "чека", "чеков")}, ${formatAmount(total, 0)}\u00a0₽`;
 }
 
 /** «5 гостей»; на кассе число не указали — «гостей не указано». */

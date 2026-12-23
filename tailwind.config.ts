@@ -82,6 +82,10 @@ const config: Config = {
   		textColor: {
   			brand: {
   				DEFAULT: 'hsl(var(--brand-text))'
+  			},
+  			// То же для красного: `text-destructive` — текстовый оттенок.
+  			destructive: {
+  				DEFAULT: 'hsl(var(--destructive-text))'
   			}
   		},
   		borderRadius: {

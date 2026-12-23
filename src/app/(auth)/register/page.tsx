@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
-import { PASSWORD_MIN_LENGTH, PASSWORD_TWO_DIGITS } from "@/lib/auth/password";
+import { isPasswordAcceptable, PASSWORD_RULE_TEXT } from "@/lib/auth/password";
 import { isRateLimited, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -24,18 +24,12 @@ import {
   authLinkClass,
 } from "../_components/auth-ui";
 
-const PASSWORD_RULE = "Минимум 8 символов и 2 цифры";
-const PASSWORD_RULES = [PASSWORD_MIN_LENGTH, PASSWORD_TWO_DIGITS];
-
 const registerSchema = z
   .object({
     full_name: z.string().min(2, "Введите имя"),
     phone: z.string().min(10, "Введите номер телефона"),
     email: z.string().email("Проверьте адрес почты"),
-    password: z
-      .string()
-      .refine(PASSWORD_MIN_LENGTH.test, PASSWORD_RULE)
-      .refine(PASSWORD_TWO_DIGITS.test, "Минимум 2 цифры в пароле"),
+    password: z.string().refine(isPasswordAcceptable, PASSWORD_RULE_TEXT),
     confirm_password: z.string(),
     agree_to_terms: z.boolean().refine((v) => v === true, "Нужно согласие"),
     subscribe_newsletter: z.boolean().optional(),
@@ -171,7 +165,7 @@ export default function RegisterPage() {
           error={errors.password?.message}
           hint={
             errors.password ? undefined : (
-              <PasswordStrength password={password} rule={PASSWORD_RULE} rules={PASSWORD_RULES} />
+              <PasswordStrength password={password} />
             )
           }
         />

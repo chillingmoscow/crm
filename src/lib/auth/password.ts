@@ -1,7 +1,8 @@
 /**
- * Правила пароля и оценка его надёжности — одни и те же для проверки формы
- * и для полоски под полем: иначе полоска хвалит пароль («Надёжный»), а
- * отправка отвечает «Минимум 2 цифры».
+ * Правило нового пароля — одно на регистрацию, приглашение и смену пароля,
+ * и одно и то же для проверки формы и для полоски под полем: иначе полоска
+ * хвалит пароль («Надёжный»), а отправка его не принимает. При входе правило
+ * не проверяем: старые пароли продолжают работать.
  */
 
 export type PasswordRule = {
@@ -15,15 +16,28 @@ export const PASSWORD_MIN_LENGTH: PasswordRule = {
   test: (password) => password.length >= 8,
 };
 
-export const PASSWORD_TWO_DIGITS: PasswordRule = {
-  need: "минимум 2 цифры",
-  test: (password) => /(?:\D*\d){2}/.test(password),
+export const PASSWORD_LETTER: PasswordRule = {
+  need: "хотя бы одна буква",
+  test: (password) => /\p{L}/u.test(password),
 };
 
-export const PASSWORD_TWO_LETTERS: PasswordRule = {
-  need: "минимум 2 буквы",
-  test: (password) => /(?:[^\p{L}]*\p{L}){2}/u.test(password),
+export const PASSWORD_DIGIT: PasswordRule = {
+  need: "хотя бы одна цифра",
+  test: (password) => /\d/.test(password),
 };
+
+export const PASSWORD_RULES: readonly PasswordRule[] = [
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_LETTER,
+  PASSWORD_DIGIT,
+];
+
+/** Правило целиком: подсказка под пустым полем и текст ошибки. */
+export const PASSWORD_RULE_TEXT = "Минимум 8 символов, среди них буква и цифра";
+
+export function isPasswordAcceptable(password: string): boolean {
+  return PASSWORD_RULES.every((rule) => rule.test(password));
+}
 
 export type PasswordLevel = 1 | 2 | 3 | 4;
 
@@ -34,10 +48,9 @@ export type PasswordLevel = 1 | 2 | 3 | 4;
  */
 export function passwordStrength(
   password: string,
-  rules: readonly PasswordRule[],
 ): { level: PasswordLevel | null; unmet: PasswordRule | null } {
   if (!password) return { level: null, unmet: null };
-  const unmet = rules.find((rule) => !rule.test(password)) ?? null;
+  const unmet = PASSWORD_RULES.find((rule) => !rule.test(password)) ?? null;
   if (unmet) return { level: 1, unmet };
   let score = 0;
   if (password.length >= 8) score++;

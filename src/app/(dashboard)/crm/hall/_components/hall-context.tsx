@@ -78,7 +78,7 @@ export type HallContextValue = HallDayState & {
   /** Столов в ряд в «Столах» (запоминается в браузере); null — по ширине экрана. */
   columns: HallColumns;
   setColumns: (columns: HallColumns) => void;
-  /** Сколько карточек не уже `HALL_CARD_MIN_PX` помещается в ряд сейчас (меряет «Столы»); null — не мерили. */
+  /** Сколько карточек помещается в ряд сейчас (`hallColumnsFit`, меряет «Столы»); null — не мерили. */
   fitColumns: number | null;
   setFitColumns: (n: number | null) => void;
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */

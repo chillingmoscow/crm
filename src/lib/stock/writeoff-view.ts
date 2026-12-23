@@ -1,3 +1,4 @@
+import { withoutNumberSign } from "../format/number.ts";
 import { writeoffKindLabels, type StoredWriteoff } from "./writeoffs";
 import { writeoffCounts, type WriteoffPoolAssignment } from "./writeoff-pools";
 export type WriteoffPoolFilter =
@@ -17,15 +18,16 @@ export type WriteoffRow = WriteoffPoolView & {
   id: string;
   date: string;
   name: string;
-  correspondent: string;
-  kind: string;
+  /** Сотрудник, на которого оформлен документ Quick Resto (личное потребление, акт на человека). */
+  operator: string | null;
   status: string;
   reason: string;
   store: string;
   quantity: string | null;
   total: number | null;
   issues: string[];
-  native: StoredWriteoff;
+  /** Документ Quick Resto; null — акт из Sheerly, которого в журнале ещё нет. */
+  native: StoredWriteoff | null;
 };
 export function writeoffRows(
   documents: StoredWriteoff[],
@@ -36,15 +38,16 @@ export function writeoffRows(
       id: d.id,
       date: d.business_date,
       name: d.payload.number,
-      correspondent:
-        d.payload.operatorName ?? writeoffKindLabels[d.payload.kind],
-      kind: writeoffKindLabels[d.payload.kind],
+      operator: d.payload.operatorName,
       status: d.missing_at
         ? "Нет в источнике"
         : d.payload.processed
           ? "Проведён"
           : "Черновик",
-      reason: d.payload.reason ?? "—",
+      // У личного потребления причины нет: без подписи строка ничем не объяснена.
+      reason:
+        d.payload.reason ??
+        (d.payload.kind === "personal" ? writeoffKindLabels.personal : "—"),
       store: d.payload.storeName,
       quantity: null,
       total: d.payload.total,
@@ -55,7 +58,7 @@ export function writeoffRows(
     .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
 }
 export function writeoffTotal(rows: WriteoffRow[]) {
-  const counted = rows.filter((r) => writeoffCounts(r.native));
+  const counted = rows.filter((r) => !!r.native && writeoffCounts(r.native));
   const known = counted.flatMap((r) => (r.total === null ? [] : [r.total]));
   return {
     value: known.length
@@ -66,25 +69,23 @@ export function writeoffTotal(rows: WriteoffRow[]) {
   };
 }
 /** Shared by the on-screen table and a fresh CSV read. */
-export function filterWriteoffs(
-  rows: WriteoffRow[],
+export function filterWriteoffs<T extends WriteoffRow>(
+  rows: T[],
   month: string,
-  kind: string,
   search: string,
   pool: WriteoffPoolFilter = "all",
 ) {
-  const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+  const needle = withoutNumberSign(search).normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   return rows.filter(
     (r) =>
       r.date.startsWith(month.slice(0, 7)) &&
-      (kind === "all" || r.kind === kind) &&
       (pool === "all" ||
         (pool === "unassigned"
           ? r.poolState === "unassigned"
           : r.poolState === "assigned" && r.assignment?.pool === pool)) &&
       [
         r.name,
-        r.correspondent,
+        r.operator ?? "",
         r.reason,
         r.store,
         r.pool,

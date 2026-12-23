@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   TEMPLATE_VARIANT_ERRORS,
   templateTimesFor,
+  templateWeekSummary,
   validateVariants,
   type TemplateVariant,
 } from "./template-times.ts";
@@ -104,4 +105,23 @@ test("неверное время → ошибка", () => {
       validateVariants([{ days: [1], start_time: s, end_time: e }]),
       TEMPLATE_VARIANT_ERRORS.badTime,
     );
+});
+
+test("templateWeekSummary: неделя словами", () => {
+  const base = { start_time: "13:00:00", end_time: "01:00:00" };
+  assert.deepEqual(templateWeekSummary({ ...base, variants: [] }), ["каждый день 13:00–01:00"]);
+  assert.deepEqual(
+    templateWeekSummary({
+      ...base,
+      variants: [
+        { days: [1, 2, 3, 4], start_time: "13:00", end_time: "01:00" },
+        { days: [5, 6], start_time: "14:00", end_time: "02:00" },
+      ],
+    }),
+    ["Пн–Чт 13:00–01:00", "Пт, Сб 14:00–02:00"],
+  );
+  assert.deepEqual(
+    templateWeekSummary({ ...base, variants: [{ days: [1, 3, 5, 6, 7], start_time: "10:00", end_time: "22:00" }] }),
+    ["Пн, Ср, Пт–Вс 10:00–22:00"],
+  );
 });

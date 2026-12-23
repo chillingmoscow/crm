@@ -14,6 +14,7 @@ import { STATUSES } from "@/lib/candidates/types";
 import type { Appointment } from "@/lib/candidates/types";
 import { appointmentOutcomeLabel } from "@/lib/candidates/appointment-labels";
 import { interviewFeedbackEntries } from "@/lib/candidates/workflow";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { formatAuditDate } from "./labels";
 
 const labels: Record<string, string> = {
@@ -130,11 +131,7 @@ function meetingValue(
   if (field === "appointment_date") return formatAuditDate(input);
   if (field === "starts_at") {
     try {
-      return new Date(String(input)).toLocaleString("ru-RU", {
-        timeZone: String(data.timezone ?? "Europe/Moscow"),
-        dateStyle: "short",
-        timeStyle: "short",
-      });
+      return formatDayMonthTime(String(input), new Date(), String(data.timezone ?? "Europe/Moscow")) ?? "Не указано";
     } catch {
       return formatAuditDate(input);
     }

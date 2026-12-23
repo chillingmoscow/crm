@@ -280,7 +280,7 @@ function RuleRow({
         )}
       >
         {rule.name ? (
-          <span className="block truncate text-sm font-medium transition-colors duration-200 group-hover/rule:text-brand">
+          <span className="block break-words text-sm font-medium transition-colors duration-200 group-hover/rule:text-brand">
             {rule.name}
           </span>
         ) : null}

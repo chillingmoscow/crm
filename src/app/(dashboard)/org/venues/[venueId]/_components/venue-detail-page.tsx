@@ -29,6 +29,8 @@ import { PayrollSettings } from "@/app/(dashboard)/people/payroll/_components/pa
 import { restoreVenue, type VenueArchiveImpact } from "../../actions";
 import { RecountThresholdsSection } from "./recount-thresholds-section";
 import { StockSettingsTab } from "./stock-settings-tab";
+import { StockActsSettings } from "./stock-acts-settings";
+import { ProcessingSettings } from "./processing-settings";
 import { VenueDangerZone } from "./venue-danger-zone";
 import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
@@ -260,12 +262,14 @@ export function VenueDetailPage({
           </ProfileHeader>
 
           <Tabs value={tab} onValueChange={(v) => openTab(v as TabKey)}>
-            <ProfileTabsList>
+            {/* Семь вкладок: отступы уже обычных, чтобы ряд поместился рядом с
+                боковой панелью на экране 1440. На узком экране ряд листается. */}
+            <ProfileTabsList className="[&>button]:px-3">
               <TabsTrigger value="main">Основное</TabsTrigger>
               {available.tables && <TabsTrigger value="tables">Столы</TabsTrigger>}
               {available.payroll && <TabsTrigger value="payroll">Оплата труда</TabsTrigger>}
               {available.inventory && <TabsTrigger value="inventory">Инвентаризация</TabsTrigger>}
-              {available.workstations && <TabsTrigger value="workstations">Рабочие станции</TabsTrigger>}
+              {available.workstations && <TabsTrigger value="workstations">Станции</TabsTrigger>}
               {available.audit && <TabsTrigger value="audit">Журнал</TabsTrigger>}
               {available.danger && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
             </ProfileTabsList>
@@ -331,6 +335,8 @@ export function VenueDetailPage({
                   currency={venue.currency}
                 />
                 <StockSettingsTab key={venue.id} venueId={venue.id} />
+                {canManageTables && <StockActsSettings key={`acts:${venue.id}`} venueId={venue.id} canEdit={!readOnly} />}
+                {canManageTables && <ProcessingSettings key={`processing:${venue.id}`} venueId={venue.id} canEdit={!readOnly} />}
               </TabsContent>
             )}
 

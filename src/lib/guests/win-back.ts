@@ -1,3 +1,4 @@
+import { formatDateCell } from "../format/date.ts";
 import { mapBrief, type GuestBrief } from "../hall/map.ts";
 import { GUEST_TABS, fullGuestStatusRules, type GuestStatusRules, type GuestTab } from "./status.ts";
 
@@ -17,7 +18,7 @@ export const CONTACT_CHANNEL_LABELS: Record<ContactChannel, string> = {
   whatsapp: "WhatsApp",
   other: "Другое",
 };
-/** Канал внутри фразы: «Связывались 12.11: звонок, …» (как заметка «Связались (звонок)»). */
+/** Канал внутри фразы: «Связывались 12 ноя: звонок, …» (как заметка «Связались (звонок)»). */
 const CHANNEL_IN_TEXT: Record<ContactChannel, string> = {
   call: "звонок",
   telegram: "Telegram",
@@ -134,14 +135,12 @@ export function guestItemsText(brief: GuestBrief | null): string | null {
   return `Обычно: ${brief.items.slice(0, 3).join(", ")}`;
 }
 
-/** «12.11» — рабочая дата (`YYYY-MM-DD`) днём и месяцем; другой год — «12.11.2025». */
+/** «12 ноя» — рабочая дата (`YYYY-MM-DD`); другой год — «12 ноя 2025». */
 export function contactDateText(date: string, today?: string | null): string {
-  const [y, m, d] = date.split("-");
-  const sameYear = !today || today.slice(0, 4) === y;
-  return `${d}.${m}${sameYear ? "" : `.${y}`}`;
+  return formatDateCell(date, undefined, { now: new Date(`${today ?? date}T12:00:00`) }) ?? date;
 }
 
-/** «Связывались 12.11: звонок, обещал прийти» — прошлый контакт под именем гостя. */
+/** «Связывались 12 ноя: звонок, обещал прийти» — прошлый контакт под именем гостя. */
 export function lastContactText(contact: GuestContact, today?: string | null): string {
   const what = [CHANNEL_IN_TEXT[contact.channel], contact.outcome].filter(Boolean).join(", ");
   return `Связывались ${contactDateText(contact.date, today)}: ${what}`;

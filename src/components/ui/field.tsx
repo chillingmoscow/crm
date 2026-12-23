@@ -56,6 +56,12 @@ export function RequiredMark() {
 }
 
 /**
+ * `Field` уже показывает свою ошибку. Полю, которое само пишет ошибку ввода
+ * (`AmountInput`), нужно знать об этом, чтобы не было двух сообщений.
+ */
+export const FieldErrorContext = React.createContext(false);
+
+/**
  * Поле формы: подпись, контрол, подсказка, ошибка — одной разметкой
  * (DS «Поля формы»). Подпись `Label` 14px связана с полем через
  * `htmlFor`/`id`, подсказка и ошибка — через `aria-describedby`.
@@ -94,11 +100,13 @@ export function Field({
         {label}
         {required && <RequiredMark />}
       </Label>
-      {children({
-        id,
-        "aria-describedby": describedBy,
-        "aria-invalid": error ? true : undefined,
-      })}
+      <FieldErrorContext.Provider value={Boolean(error)}>
+        {children({
+          id,
+          "aria-describedby": describedBy,
+          "aria-invalid": error ? true : undefined,
+        })}
+      </FieldErrorContext.Provider>
       {hint && (
         <p id={hintId} className="text-xs text-muted-foreground">
           {hint}

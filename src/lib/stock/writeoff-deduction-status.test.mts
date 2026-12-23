@@ -124,16 +124,16 @@ const plain = (r: { title: string; description: string | null }) => ({
 
 test("итог массового разнесения", () => {
   assert.deepEqual(plain(writeoffBulkSummary({ applied: 5, unchanged: 0, notCounted: 0, notFound: 0 })), {
-    title: "Разнесено: 5 актов",
+    title: "Плательщик сохранён: 5 актов",
     description: null,
   });
   assert.deepEqual(plain(writeoffBulkSummary({ applied: 1, unchanged: 2, notCounted: 1, notFound: 0 })), {
-    title: "Разнесено: 1 акт, пропущено: 3 акта",
+    title: "Плательщик сохранён: 1 акт, пропущено: 3 акта",
     description: "Уже с этим плательщиком: 2; черновики и акты, которых нет в Quick Resto: 1",
   });
   assert.equal(
     plain(writeoffBulkSummary({ applied: 0, unchanged: 0, notCounted: 0, notFound: 2 })).title,
-    "Разнесено: 0 актов, пропущено: 2 акта",
+    "Плательщик сохранён: 0 актов, пропущено: 2 акта",
   );
 });
 
@@ -149,7 +149,7 @@ test("плательщик в журнале: с именем из новых с
 
 test("номера актов массового разнесения", () => {
   const list = Array.from({ length: 7 }, (_, i) => ({ number: String(i + 1) }));
-  assert.equal(writeoffJournalNumbers(list), "№ 1, № 2, № 3, № 4, № 5 и ещё 2");
-  assert.equal(writeoffJournalNumbers([{ number: "12" }, {}]), "№ 12, без номера");
+  assert.equal(writeoffJournalNumbers(list), "№\u00a01, №\u00a02, №\u00a03, №\u00a04, №\u00a05 и ещё 2");
+  assert.equal(writeoffJournalNumbers([{ number: "12" }, {}]), "№\u00a012, без номера");
   assert.equal(writeoffJournalNumbers([]), null);
 });

@@ -4,9 +4,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
-import { Money } from "@/components/shared/money";
+import { Money, formatRub } from "@/components/shared/money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { formatDateCell, formatDayMonthTime } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import { salesErrorText } from "@/lib/sales/errors";
 import { cn } from "@/lib/utils";
@@ -50,7 +51,7 @@ const rub = (cents: number | null) => (cents === null ? null : cents / 100);
 function SummaryValue({ summary }: { summary: NonNullable<CheckSummary> }) {
   return (
     <span className={cn("text-xl font-semibold", toneText[summary.tone])}>
-      {summary.label}
+      {summary.loading ? <span aria-label="Загружаем" role="status" className="block h-7 w-28 animate-pulse rounded-md bg-muted" /> : summary.label}
     </span>
   );
 }
@@ -164,7 +165,7 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
       flush
       meta={
         data?.checkedAt
-          ? `проверено ${formatDayMonthTime(data.checkedAt)} · допустимо ±${new Intl.NumberFormat("ru-RU").format(Math.round(data.rules.thresholdCents / 100))} ₽`
+          ? `проверено ${formatDayMonthTime(data.checkedAt)}, допустимо ±${formatRub(data.rules.thresholdCents / 100)}`
           : undefined
       }
     >
@@ -197,7 +198,7 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
               columns={[
                 {
                   key: "terminal",
-                  label: "Терминал · кассир",
+                  label: "Терминал и кассир",
                   title: true,
                   rowSpan: (r) => (r.first ? r.span : 0),
                   cell: (r) =>
@@ -205,11 +206,13 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
                       <div className="min-w-0">
                         <p className="font-medium">{r.report.terminal}</p>
                         <p className="text-[13px] text-muted-foreground">
-                          смена №{r.report.shiftNumber ?? r.report.id}
-                          {r.report.cashier && r.report.cashier !== "Не указан"
-                            ? ` · ${r.report.cashier}`
-                            : ""}
+                          Смена {docNumber(r.report.shiftNumber ?? r.report.id)}
                         </p>
+                        {r.report.cashier && r.report.cashier !== "Не указан" && (
+                          <p className="break-words text-[13px] text-muted-foreground">
+                            Кассир: {r.report.cashier}
+                          </p>
+                        )}
                         {r.report.incomplete && (
                           <p className="text-[13px] text-amber-700 dark:text-amber-400">
                             Кассовый отчёт неполный
@@ -417,7 +420,7 @@ function Movements({
                           {row.comment || (row.type === "cashIn" ? "Внесение" : "Изъятие")}
                         </p>
                         <p className="text-[13px] text-muted-foreground">
-                          №{row.id} · {time(row.occurredAt)}
+                          {docNumber(row.id)}, {time(row.occurredAt)}
                         </p>
                         {review && (
                           <p className="text-[13px] text-amber-700 dark:text-amber-400">{review.message}</p>
@@ -455,7 +458,7 @@ function Movements({
                           own.length > 1 || worst.state === "conflict"
                             ? own
                                 .map((r) => `${r.plan.label}${r.state === "conflict" ? `: ${r.problems.join("; ")}` : ""}`)
-                                .join(" · ")
+                                .join(". ")
                             : undefined
                         }
                       >
@@ -485,7 +488,7 @@ function Movements({
                           className="text-brand transition-colors hover:text-brand/80"
                           href={`/sales/shifts?day=${o.date}&tab=cash`}
                         >
-                          {formatDateCell(o.date)} · №{o.id}
+                          {formatDateCell(o.date)}, {docNumber(o.id)}
                         </Link>
                       </li>
                     ))}

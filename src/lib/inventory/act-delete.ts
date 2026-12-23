@@ -7,6 +7,8 @@
 //
 // Pure-модуль без импортов из `@/...`: его читает node:test напрямую.
 
+import { docNumber } from "../format/number.ts";
+
 /** Что сделать с актом в Quick Resto перед удалением у нас. */
 export type QuickRestoDeleteStep =
   /** Не проведён — удалить в Quick Resto, потом у нас. */
@@ -59,27 +61,32 @@ export function quickRestoDeleteStep(
   return "unknown";
 }
 
+/** « № СВ397» после слова «акт»; номера нет — пусто: «акт без номера» в ошибке только путает. */
+function actNumberSuffix(value: string | null | undefined): string {
+  return value?.trim() ? ` ${docNumber(value)}` : "";
+}
+
 export function quickRestoDeleteFailedMessage(documentNumber: string | null | undefined): string {
-  const number = documentNumber?.trim();
-  return `Quick Resto не удалил акт${number ? ` № ${number}` : ""} — у нас он тоже остался. Попробуйте ещё раз через минуту.`;
+  const number = actNumberSuffix(documentNumber);
+  return `Quick Resto не удалил акт${number} — у нас он тоже остался. Попробуйте ещё раз через минуту.`;
 }
 
 export function deletedOnlyInQuickRestoMessage(documentNumber: string | null | undefined): string {
-  const number = documentNumber?.trim();
-  return `Акт${number ? ` № ${number}` : ""} удалён в Quick Resto, но здесь его за это время провели или утвердили итоги — у нас он остался. Проверьте акт в Quick Resto.`;
+  const number = actNumberSuffix(documentNumber);
+  return `Акт${number} удалён в Quick Resto, но здесь его за это время провели или утвердили итоги — у нас он остался. Проверьте акт в Quick Resto.`;
 }
 
 export function quickRestoBusyMessage(documentNumber: string | null | undefined): string {
-  const number = documentNumber?.trim();
-  return `Quick Resto сейчас проводит акт${number ? ` № ${number}` : ""} или отменяет проведение. Попробуйте удалить через минуту.`;
+  const number = actNumberSuffix(documentNumber);
+  return `Quick Resto сейчас проводит акт${number} или отменяет проведение. Попробуйте удалить через минуту.`;
 }
 
 export function unprocessedNotDeletedMessage(documentNumber: string | null | undefined): string {
-  const number = documentNumber?.trim();
-  return `Проведение акта${number ? ` № ${number}` : ""} в Quick Resto отменено, но удалить его не удалось — акт остался и там, и здесь. Повторите удаление через минуту.`;
+  const number = actNumberSuffix(documentNumber);
+  return `Проведение акта${number} в Quick Resto отменено, но удалить его не удалось — акт остался и там, и здесь. Повторите удаление через минуту.`;
 }
 
 export function processedNeedsConfirmMessage(documentNumber: string | null | undefined): string {
-  const number = documentNumber?.trim();
-  return `Акт${number ? ` № ${number}` : ""} проведён в Quick Resto, а у нас это ещё не видно. Обновите страницу: удаление проведённого акта сначала отменит его проведение.`;
+  const number = actNumberSuffix(documentNumber);
+  return `Акт${number} проведён в Quick Resto, а у нас это ещё не видно. Обновите страницу: удаление проведённого акта сначала отменит его проведение.`;
 }

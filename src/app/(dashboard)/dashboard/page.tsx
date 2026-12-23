@@ -5,11 +5,13 @@ import { Building2 } from "lucide-react";
 
 import { PageFrame } from "@/components/shared/page-frame";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { parseCompareMode } from "@/lib/finance/dashboard-compare";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { canSeeAttention } from "@/lib/home/attention";
 import { canSeeCelebrations } from "@/lib/home/celebrations";
 import { getHomeContext } from "@/lib/home/context";
+import { homeLayout } from "@/lib/home/layout";
 import { canSeeShiftNow } from "@/lib/home/shift-now";
 import { greetingFor } from "@/lib/home/today";
 import { canSeeWeek } from "@/lib/home/week";
@@ -17,8 +19,9 @@ import { createClient, getCachedUser } from "@/lib/supabase/server";
 
 import { AttentionBlock } from "./_components/attention-block";
 import { CelebrationsBlock } from "./_components/celebrations-block";
+import { ClosedShiftLine } from "./_components/closed-shift-line";
 import { HomeHeader } from "./_components/home-header";
-import { MyAccruedBlock, MyReadingBlock, MyShiftsBlock, MyTasksBlock } from "./_components/my-blocks";
+import { MyAccruedBlock, MyNextShiftBlock, MyReadingBlock, MyShiftsBlock, MyTasksBlock } from "./_components/my-blocks";
 import { MyTodoBlock } from "./_components/my-todo-block";
 import { HomeSectionSkeleton, MetricStripSkeleton } from "./_components/section";
 import { ShiftNowBlock } from "./_components/shift-now-block";
@@ -27,11 +30,12 @@ import { WeekBlock, weekColumns } from "./_components/week-block";
 export const metadata: Metadata = { title: "Сегодня" };
 
 /**
- * Главная «Сегодня» — первое, что человек видит после входа. Управляющему:
- * смена сейчас, показатели недели, очередь «Требует внимания», праздники
- * команды. Сотруднику без управленческих прав — его день: ближайшие смены,
- * начислено за месяц, задачи, обязательное чтение. Каждый блок — по своему
- * праву и в своей `Suspense`: медленный источник не держит страницу.
+ * Главная «Сегодня» — первое, что человек видит после входа. Управляющему
+ * сначала заведение: показатели недели, очередь «Требует внимания», смена
+ * сейчас, праздники команды, ниже — своё, если есть. Сотруднику сначала его
+ * день: ближайшая смена и с кем она, начислено за месяц, обязательное чтение, задачи.
+ * Порядок решает `homeLayout`. Каждый блок — по своему праву и в своей
+ * `Suspense`: медленный источник не держит страницу.
  */
 export default async function DashboardPage({
   searchParams,
@@ -98,20 +102,78 @@ export default async function DashboardPage({
   const showShift = canSeeShiftNow(perms);
   const showAttention = canSeeAttention(perms);
   const showCelebrations = canSeeCelebrations(perms);
-  const manager = showWeek || showShift || showAttention || showCelebrations;
+  const { personalFirst } = homeLayout({
+    week: showWeek,
+    shift: showShift,
+    attention: showAttention,
+    celebrations: showCelebrations,
+  });
   const canReadKb = perms.has("kb.view_pages");
-  const canSeeOwnPay = perms.has("payroll.view_own");
+  const accrued = perms.has("payroll.view_own") ? (
+    <Suspense fallback={personalFirst ? <MetricStripSkeleton count={1} label="Начислено за месяц" /> : null}>
+      <MyAccruedBlock />
+    </Suspense>
+  ) : null;
 
   return (
     <PageFrame className="flex flex-col gap-6">
-      <HomeHeader greeting={greeting} date={date} compare={showWeek ? mode : null} />
+      <HomeHeader
+        greeting={greeting}
+        date={date}
+        summary={
+          perms.has("sales.view_shifts") ? (
+            <Suspense fallback={<Skeleton className="mt-2 h-4 w-64 max-w-full" />}>
+              <ClosedShiftLine />
+            </Suspense>
+          ) : null
+        }
+        compare={showWeek ? mode : null}
+      />
 
-      <Suspense fallback={null}>
-        <MyTodoBlock />
-      </Suspense>
-
-      {manager ? (
+      {personalFirst ? (
         <>
+          <div className="grid items-stretch gap-6 lg:grid-cols-2">
+            <Suspense fallback={<HomeSectionSkeleton title="Ближайшая смена" rows={1} avatar={false} />}>
+              <MyNextShiftBlock />
+            </Suspense>
+            {accrued}
+          </div>
+          <Suspense fallback={null}>
+            <MyTodoBlock />
+          </Suspense>
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-6">
+              {canReadKb ? (
+                <Suspense fallback={<HomeSectionSkeleton title="Обязательно к прочтению" rows={2} avatar={false} />}>
+                  <MyReadingBlock />
+                </Suspense>
+              ) : null}
+              {showAttention ? (
+                <Suspense fallback={null}>
+                  <AttentionBlock hideEmpty />
+                </Suspense>
+              ) : null}
+              <Suspense fallback={<HomeSectionSkeleton title="Мои задачи" rows={2} avatar={false} />}>
+                <MyTasksBlock />
+              </Suspense>
+            </div>
+            <div className="flex min-w-0 flex-col gap-6">
+              <Suspense fallback={<HomeSectionSkeleton title="Следующие смены" rows={3} avatar={false} />}>
+                <MyShiftsBlock rest hideEmpty />
+              </Suspense>
+              {showCelebrations ? (
+                <Suspense fallback={null}>
+                  <CelebrationsBlock />
+                </Suspense>
+              ) : null}
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          <Suspense fallback={null}>
+            <MyTodoBlock />
+          </Suspense>
           {showWeek ? (
             <Suspense fallback={<MetricStripSkeleton count={weekColumns(perms)} label="Показатели недели" />}>
               <WeekBlock mode={mode} />
@@ -122,6 +184,15 @@ export default async function DashboardPage({
               {showAttention ? (
                 <Suspense fallback={<HomeSectionSkeleton title="Требует внимания" rows={3} />}>
                   <AttentionBlock />
+                </Suspense>
+              ) : null}
+              {/* Своё — после дел заведения и только когда есть что показать. */}
+              <Suspense fallback={null}>
+                <MyTasksBlock hideEmpty />
+              </Suspense>
+              {canReadKb ? (
+                <Suspense fallback={null}>
+                  <MyReadingBlock hideEmpty />
                 </Suspense>
               ) : null}
             </div>
@@ -138,29 +209,10 @@ export default async function DashboardPage({
                   <CelebrationsBlock />
                 </Suspense>
               ) : null}
-            </div>
-          </div>
-        </>
-      ) : (
-        <>
-          {canSeeOwnPay ? (
-            <Suspense fallback={<MetricStripSkeleton count={1} label="Начислено за месяц" />}>
-              <MyAccruedBlock />
-            </Suspense>
-          ) : null}
-          <div className="grid items-start gap-6 lg:grid-cols-2">
-            <Suspense fallback={<HomeSectionSkeleton title="Мои смены" rows={3} avatar={false} />}>
-              <MyShiftsBlock />
-            </Suspense>
-            <div className="flex min-w-0 flex-col gap-6">
-              <Suspense fallback={<HomeSectionSkeleton title="Мои задачи" rows={2} avatar={false} />}>
-                <MyTasksBlock />
+              <Suspense fallback={null}>
+                <MyShiftsBlock hideEmpty />
               </Suspense>
-              {canReadKb ? (
-                <Suspense fallback={<HomeSectionSkeleton title="Обязательно к прочтению" rows={2} avatar={false} />}>
-                  <MyReadingBlock />
-                </Suspense>
-              ) : null}
+              {accrued}
             </div>
           </div>
         </>

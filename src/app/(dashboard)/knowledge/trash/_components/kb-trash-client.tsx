@@ -169,7 +169,7 @@ export function KbTrashClient({ rows }: { rows: TrashRow[] }) {
                 <Link
                   href={`/knowledge/${r.slug}`}
                   onClick={(e) => e.stopPropagation()}
-                  className="truncate font-medium transition-colors hover:text-brand"
+                  className="line-clamp-2 break-words font-medium transition-colors hover:text-brand"
                 >
                   {r.title || "Без названия"}
                 </Link>
@@ -315,6 +315,21 @@ export function KbTrashClient({ rows }: { rows: TrashRow[] }) {
           mobile={{
             label: "Удалённые страницы",
             nameColumn: "title",
+            // Название открывает страницу, как в таблице; выбор — флажком.
+            onOpen: (row) => router.push(`/knowledge/${row.original.slug}`),
+            row: (r) => ({
+              media: <KbPageIcon icon={r.icon} color={r.iconColor} size={16} />,
+              title: r.title || "Без названия",
+              meta: [
+                r.deletedAt
+                  ? `удалена ${formatDistanceToNow(new Date(r.deletedAt), { addSuffix: true, locale: ru })}`
+                  : null,
+                r.deletedByName,
+                r.descendantsCount > 0
+                  ? `вместе с ${countRu(r.descendantsCount, "подстраницей", "подстраницами", "подстраницами")}`
+                  : null,
+              ],
+            }),
             // В шапке карточки уже флажок выбора, меню ⋯ — в подвале
             // (как в зарплате и документах).
             actionsPlacement: "footer",

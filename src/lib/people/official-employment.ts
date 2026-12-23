@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { docNumber } from "../format/number.ts";
 
 /**
  * Официальное трудоустройство в карточке сотрудника: проверка ввода перед
@@ -128,7 +129,7 @@ export function officialAmountLabel(agency: boolean): string {
 
 /** Строка договора в блоке: «№ 17 от 03.11.2026», «№ 17», «от 03.11.2026». */
 export function contractLabel(number: string | null, date: string | null): string | null {
-  const parts = [number?.trim() ? `№ ${number.trim()}` : null, date ? `от ${isoToCellDate(date)}` : null].filter(Boolean);
+  const parts = [number?.trim() ? docNumber(number.trim()) : null, date ? `от ${isoToCellDate(date)}` : null].filter(Boolean);
   return parts.length ? parts.join(" ") : null;
 }
 

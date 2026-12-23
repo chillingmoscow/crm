@@ -27,7 +27,8 @@ import { KpiStale, KpiTile } from "./kpi-tile";
  *   кто опоздал и кто ещё не пришёл, полоска пришедших;
  * - колонка «Смена сейчас» (`className`): кто сегодня работает по опубликованному
  *   графику — аватар, имя, должность и время смены, статус прихода (отметки табеля
- *   и станции), у именинника — значок торта. Длинный список прокручивается внутри карточки.
+ *   и станции), у именинника — значок торта,
+ *   у нового человека — «Сегодня первая смена». Длинный список прокручивается внутри карточки.
  * Статусы пересчитываются при каждом обновлении блока (раз в минуту) и сразу
  * после «Отметить приход» на станции.
  */
@@ -121,16 +122,25 @@ export function ShiftBlock({
                   style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
                 >
                   <PersonAvatar src={p.avatarUrl} name={p.name} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                      <span className="line-clamp-2 break-words">{p.name}</span>
-                      {p.birthday ? <BirthdayMark /> : null}
+                  {/* Не хватает имени 8.5rem рядом со статусом — статус уходит под имя. */}
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-[1_1_8.5rem]">
+                      <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                        <span className="line-clamp-2 break-words">{p.name}</span>
+                        {p.birthday ? <BirthdayMark /> : null}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>
+                      {p.firstShift ? (
+                        // Текстом, а не значком с подсказкой: команда должна заметить новичка сама.
+                        <StatusBadge tone="info" className="mt-1">
+                          Сегодня первая смена
+                        </StatusBadge>
+                      ) : null}
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>
+                    <StatusBadge tone={p.status.tone} className="shrink-0">
+                      {p.status.text}
+                    </StatusBadge>
                   </span>
-                  <StatusBadge tone={p.status.tone} className="shrink-0">
-                    {p.status.text}
-                  </StatusBadge>
                 </li>
               ))}
             </ul>

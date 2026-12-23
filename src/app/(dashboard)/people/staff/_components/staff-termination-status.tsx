@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Disclosure } from "@/components/shared/disclosure";
+import { docNumber } from "@/lib/format/number";
 import { retryStaffTermination } from "../actions";
 
 export function StaffTerminationStatus({
@@ -123,7 +124,7 @@ export function StaffTerminationStatus({
           <p className="rounded-lg bg-amber-500/5 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
             Если код был добавлен в физический замок, удалите{" "}
             {doorNumbers.length
-              ? `пользователя № ${doorNumbers.join(", ")}`
+              ? `пользователя ${docNumber(doorNumbers.join(", "))}`
               : "его"}{" "}
             из замка вручную.
           </p>

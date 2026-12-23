@@ -26,6 +26,10 @@ export type PayModel = {
 };
 export type PayEmployee = {
   avatar_url?: string | null;
+  /** Цвет подразделения должности (`departments.icon_color`): круг под инициалами. */
+  department_color?: string | null;
+  /** Сейчас на смене (график и отметки): точка на аватаре. Заполняет только обзор зарплаты. */
+  on_shift?: boolean;
   id: string;
   account_id: string;
   venue_id: string;
@@ -138,12 +142,6 @@ export type Accrual = {
   issues: string[];
   calculation_snapshot: Record<string, unknown>;
   updated_at: string;
-};
-export type PayPeriod = {
-  id: string;
-  month: string;
-  status: "draft" | "checked" | "closed";
-  version: number;
 };
 export type Adjustment = {
   medium?: "money" | "bonus" | "none";
@@ -361,7 +359,6 @@ export type PayrollData = {
   plannedShifts: import("@/lib/schedule/types").Shift[];
   attendance: Attendance[];
   accruals: Accrual[];
-  periods: PayPeriod[];
   adjustments: Adjustment[];
   cashbox: Cashbox[];
   payments: Payment[];

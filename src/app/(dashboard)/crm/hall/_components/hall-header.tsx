@@ -92,7 +92,13 @@ export function HallHeader() {
               </PopoverContent>
             </Popover>
           </PeriodStepper>
-          <Button variant="ghost" size="sm" onClick={() => hall.setDate(null)}>
+          {/* На телефоне сегодняшний день уже на экране — кнопка только уносила вид на вторую строку. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(!period && shown === hall.today && "max-md:hidden")}
+            onClick={() => hall.setDate(null)}
+          >
             Сегодня
           </Button>
           {ordersDown && (

@@ -4,18 +4,23 @@ import {
   Banknote,
   CalendarX2,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   ClipboardList,
+  CookingPot,
   HeartPulse,
   ClockAlert,
   KeyRound,
+  PackageMinus,
+  PackageOpen,
   RefreshCw,
   UserPlus,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { getAttentionItems, type AttentionItem, type AttentionKind } from "@/lib/home/attention";
+import { buttonVariants } from "@/components/ui/button";
+import { getAttentionItems, type AttentionKind } from "@/lib/home/attention";
 import { cn } from "@/lib/utils";
 
 import { HomeSection } from "./section";
@@ -28,17 +33,13 @@ const ICON: Record<AttentionKind, LucideIcon> = {
   shiftless_marks: ClockAlert,
   candidates: UserPlus,
   inventory_acts: ClipboardList,
+  stock_writeoffs: PackageMinus,
+  stock_cooking: CookingPot,
+  stock_processing: PackageOpen,
+  writeoff_payers: Users,
   payout_plan: Banknote,
   medical_books: HeartPulse,
   station_pins: KeyRound,
-};
-
-/** Подложка значка — тона `StatusBadge` (DS → «Статусные бейджи»). */
-const TONE: Record<AttentionItem["tone"], string> = {
-  danger: "bg-destructive/10 text-destructive",
-  warning: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  info: "bg-brand/10 text-brand",
-  neutral: "bg-muted text-muted-foreground",
 };
 
 /** Что не удалось проверить — словами, без технических названий. */
@@ -50,44 +51,71 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   shiftless_marks: "отметки без смены",
   candidates: "анкеты кандидатов",
   inventory_acts: "акты инвентаризации",
+  stock_writeoffs: "акты списаний",
+  stock_cooking: "акты приготовлений",
+  stock_processing: "акты переработки",
+  writeoff_payers: "плательщики списаний",
   payout_plan: "план выплат",
   medical_books: "медкнижки",
   station_pins: "ПИНы для рабочей станции",
 };
 
 /**
- * «Требует внимания»: одна очередь дел из разных разделов, у каждого пункта
- * своя кнопка — куда идти. Пустая очередь — спокойное «Всё в порядке».
+ * «Требует внимания»: одна очередь дел из разных разделов, вся строка — ссылка туда, где
+ * дело решается; справа подпись действия, на телефоне — стрелка. Просроченное и то, что
+ * мешает работать, — первым и с красным значком, остальное серым. Пустая очередь — спокойное «Всё в порядке».
  * Источник, который не ответил, не прячется молча: под очередью строка
  * «Не удалось проверить: …», чтобы пустота не выдавала себя за порядок.
+ * `hideEmpty` — у сотрудника: дел заведения нет, и блока нет.
  */
-export async function AttentionBlock() {
+export async function AttentionBlock({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const { items, failed } = await getAttentionItems();
+  if (hideEmpty && items.length === 0 && failed.length === 0) return null;
   return (
     <HomeSection title={items.length ? `Требует внимания · ${items.length}` : "Требует внимания"}>
       {items.length ? (
-        <ul className="-mx-2 divide-y">
+        <ul className="-mx-2 -my-1 divide-y">
           {items.map((item, i) => {
             const Icon = ICON[item.kind];
             return (
               <li
                 key={item.kind}
-                className="table-row-in flex flex-wrap items-center gap-x-3 gap-y-2 px-2 py-3 first:pt-0 last:pb-0 sm:flex-nowrap"
+                className="table-row-in"
                 style={{ animationDelay: `${i * 40}ms` }}
               >
-                <span className={cn("grid size-9 shrink-0 place-items-center rounded-md", TONE[item.tone])}>
-                  <Icon className="size-4" aria-hidden />
-                </span>
-                {/* На телефоне кнопка уходит под текст, чтобы не сжимать его в столбик. */}
-                <span className="min-w-0 flex-1 basis-[calc(100%-48px)] sm:basis-auto">
-                  <span className="block text-sm font-medium">{item.title}</span>
-                  {item.detail ? (
-                    <span className="block text-xs text-muted-foreground">{item.detail}</span>
-                  ) : null}
-                </span>
-                <Button asChild variant="outline" size="sm" className="ml-12 shrink-0 sm:ml-0">
-                  <Link href={item.href}>{item.action}</Link>
-                </Button>
+                <Link
+                  href={item.href}
+                  className="group/row flex items-center gap-3 rounded-md px-2 py-3 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <span
+                    className={cn(
+                      "grid size-9 shrink-0 place-items-center rounded-md",
+                      item.urgent ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    <Icon className="size-4" aria-hidden />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">
+                      {/* Цвет значка скринридеру не виден. */}
+                      {item.urgent ? <span className="sr-only">Срочно: </span> : null}
+                      {item.title}
+                    </span>
+                    {item.detail ? (
+                      <span className="block text-xs text-muted-foreground">{item.detail}</span>
+                    ) : null}
+                  </span>
+                  {/* Вид кнопки, но не кнопка: нажимается вся строка. */}
+                  <span
+                    className={cn(
+                      buttonVariants({ variant: "outline", size: "sm" }),
+                      "hidden shrink-0 group-hover/row:bg-accent sm:inline-flex",
+                    )}
+                  >
+                    {item.action}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground sm:hidden" aria-hidden />
+                </Link>
               </li>
             );
           })}

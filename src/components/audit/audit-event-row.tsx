@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { cn } from "@/lib/utils";
 import { describeAuditEvent } from "@/lib/audit/format";
+import { formatDateCell } from "@/lib/format/date";
 import { KbPageIcon } from "@/components/knowledge/kb-page-icon";
 import { KbRestoreIconButton } from "@/components/audit/kb-restore-icon-button";
 import type { AuditEvent } from "@/lib/audit/list";
@@ -23,12 +24,16 @@ interface AuditEventRowProps {
   /** `kb.delete_pages` — показывает компактную кнопку-восстановление
    *  у удалённой KB-страницы (которая ещё в корзине). */
   canRestoreKb?: boolean;
+  /** `settings.manage_integrations` — ссылка на «Общие настройки»: без
+   *  этого права страница не откроется. */
+  canOpenSettings?: boolean;
 }
 
 export function AuditEventRow({
   event,
   hideEntity = false,
   canRestoreKb = false,
+  canOpenSettings = false,
   exactTime = false,
   timeOnly = false,
   timeZone,
@@ -76,7 +81,7 @@ export function AuditEventRow({
             {event.details.source_precision === "day"
               ? timeOnly
                 ? "В течение дня"
-                : new Date(event.created_at).toLocaleDateString("ru-RU", { timeZone })
+                : formatDateCell(event.created_at, timeZone)
               : timeOnly
               ? new Date(event.created_at).toLocaleTimeString("ru-RU", {
                   timeZone,
@@ -85,19 +90,11 @@ export function AuditEventRow({
                   ...(exactTime ? { second: "2-digit" as const } : {}),
                 })
               : exactTime
-              ? new Date(event.created_at).toLocaleString("ru-RU", {
-                  timeZone,
-                  day: "2-digit",
-                  month: "2-digit",
-                  year: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })
-              : formatRelative(event.created_at)}
+              ? `${formatDateCell(event.created_at, timeZone)}, ${new Date(event.created_at).toLocaleTimeString("ru-RU", { timeZone })}`
+              : formatRelative(event.created_at, timeZone)}
           </time>
           {!hideEntity && (
-            <EntityReference event={event} canRestoreKb={canRestoreKb} />
+            <EntityReference event={event} canRestoreKb={canRestoreKb} canOpenSettings={canOpenSettings} />
           )}
         </div>
       </div>
@@ -108,9 +105,11 @@ export function AuditEventRow({
 function EntityReference({
   event,
   canRestoreKb = false,
+  canOpenSettings = false,
 }: {
   event: AuditEvent;
   canRestoreKb?: boolean;
+  canOpenSettings?: boolean;
 }) {
   const { entity } = event;
   if (!entity) return null;
@@ -143,10 +142,10 @@ function EntityReference({
         <span className="text-muted-foreground/50">·</span>
         <Link
           href={`/knowledge/${entity.slug}`}
-          className="inline-flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-brand"
+          className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground transition-colors hover:text-brand"
         >
           <KbPageIcon icon={entity.icon} color={entity.icon_color} size={12} />
-          <span className="truncate max-w-[200px]">
+          <span className="min-w-0 break-words">
             {entity.title || "Без названия"}
           </span>
         </Link>
@@ -312,14 +311,15 @@ function EntityReference({
   }
 
   if (entity.type === "account") {
+    if (!canOpenSettings) return null;
     return (
       <>
         <span className="text-muted-foreground/50">·</span>
         <Link
-          href="/org/account"
+          href="/settings/general"
           className="text-muted-foreground transition-colors hover:text-brand"
         >
-          открыть аккаунт
+          открыть общие настройки
         </Link>
       </>
     );
@@ -328,7 +328,7 @@ function EntityReference({
   return null;
 }
 
-function formatRelative(iso: string): string {
+function formatRelative(iso: string, timeZone?: string): string {
   const date = new Date(iso);
   const now = new Date();
   const diffMs = now.getTime() - date.getTime();
@@ -340,9 +340,5 @@ function formatRelative(iso: string): string {
   const diffDays = Math.round(diffHr / 24);
   if (diffDays === 1) return "вчера";
   if (diffDays < 7) return `${diffDays} дн назад`;
-  return date.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
+  return formatDateCell(date, timeZone) ?? "";
 }

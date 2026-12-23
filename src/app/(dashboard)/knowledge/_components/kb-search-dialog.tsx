@@ -306,7 +306,7 @@ function KbSearchDialog({ open, onOpenChange, aiAskEnabled }: KbSearchDialogProp
               className="flex w-full items-center gap-3 border-b bg-brand/10 px-5 py-3 text-left transition-colors hover:bg-brand/15 focus-visible:bg-brand/15 focus-visible:outline-none"
             >
               <Sparkles className="size-[18px] shrink-0 text-brand" />
-              <span className="min-w-0 flex-1 truncate text-sm font-medium text-brand">
+              <span className="min-w-0 flex-1 text-sm font-medium text-brand">
                 Спросить ИИ о базе знаний: задайте вопрос своими словами
               </span>
               <kbd className="hide-on-coarse-pointer inline-flex items-center rounded-sm border bg-background px-1.5 py-px font-mono text-xs font-semibold text-muted-foreground">
@@ -364,7 +364,7 @@ function KbSearchDialog({ open, onOpenChange, aiAskEnabled }: KbSearchDialogProp
                                   color={src.page_icon_color}
                                   size={14}
                                 />
-                                <span className="flex-1 truncate text-foreground">
+                                <span className="line-clamp-2 min-w-0 flex-1 break-words text-foreground">
                                   {src.page_title || "Без названия"}
                                 </span>
                                 <span className="text-xs tabular-nums text-muted-foreground">
@@ -415,7 +415,7 @@ function KbSearchDialog({ open, onOpenChange, aiAskEnabled }: KbSearchDialogProp
                   >
                     <KbPageIcon icon={hit.icon} color={hit.icon_color} size={16} />
                     <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                      <span className="truncate text-sm font-medium text-foreground">
+                      <span className="line-clamp-2 break-words text-sm font-medium text-foreground">
                         {hit.title || "Без названия"}
                       </span>
                       {hit.snippet && (

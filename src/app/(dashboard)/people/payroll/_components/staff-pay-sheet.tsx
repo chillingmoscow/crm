@@ -42,6 +42,7 @@ import { paymentJournalRows } from "@/lib/payroll/payment-journal";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { cancelPayrollPayment, cancelPayrollTransfer } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
+import { formatDateCell, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { PaymentDetails } from "./payroll-payments-table";
 import { PayrollTransferDrawer } from "./payroll-transfer-drawer";
 import { PayrollPaymentForm } from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form";
@@ -54,8 +55,11 @@ import { PayrollDetailDialog } from "./payroll-detail-dialog";
 const PREVIEW = 5;
 
 const shifts = (n: number) => countRu(n, "смена", "смены", "смен");
-const dayMonth = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
-const fullDate = (date: string) => date.slice(0, 10).split("-").reverse().join(".");
+/** «16 ноя»: год не пишем, он виден в выбранном месяце. */
+const dayMonth = (date: string) => {
+  const day = date.slice(0, 10);
+  return formatDateCell(day, undefined, { now: new Date(`${day}T12:00:00`) });
+};
 const monthName = (month: string, format: "long" | "short" = "long") =>
   new Date(`${monthKey(month)}-01T12:00:00Z`)
     .toLocaleDateString("ru-RU", { month: format, timeZone: "UTC" })
@@ -461,7 +465,7 @@ export function StaffPaySheet({
                   <StaticLine
                     key={item.key}
                     title={item.title}
-                    note={fullDate(item.date)}
+                    note={formatDateCell(item.date.slice(0, 10)) ?? ""}
                     onOpen={() => openItem(item)}
                     amount={
                       <Money value={item.amount ?? 0} signed />
@@ -492,9 +496,7 @@ export function StaffPaySheet({
                         )}
                       </>
                     }
-                    note={`${new Intl.DateTimeFormat("ru-RU", { timeZone: data.timezone }).format(
-                      new Date(p.date),
-                    )}${p.tax > 0 ? ` · налог ${formatRub(p.tax, { fraction: "auto" })}` : ""}`}
+                    note={`${formatDateCell(p.date, data.timezone)}${p.tax > 0 ? ` · налог ${formatRub(p.tax, { fraction: "auto" })}` : ""}`}
                     amount={
                       <span className={p.posted ? undefined : "text-muted-foreground line-through"}>
                         <Money value={p.amount} />
@@ -552,8 +554,8 @@ export function StaffPaySheet({
         open={Boolean(day)}
         onOpenChange={(open) => { if (!open) setDayId(null); }}
         title={day?.calculation_snapshot.kind === "monthly" ? "Оклад за месяц" : day && !isShiftAccrual(day) ? "Начисления за месяц" : "Расчёт смены"}
-        description={day ? fullDate(day.business_date) : ""}
-        employee={{ name: employee.name, role: day ? accrualRole(day, employee.role_name, data) : employee.role_name, avatarUrl: employee.avatar_url }}
+        description={day ? (formatDayMonth(day.business_date) ?? "") : ""}
+        employee={{ name: employee.name, role: day ? accrualRole(day, employee.role_name, data) : employee.role_name, avatarUrl: employee.avatar_url, tone: employee.department_color }}
         amount={day ? <Money value={isShiftAccrual(day) ? shiftSalary(day) : Number(day.salary)} /> : undefined}
         amountLabel="Начислено"
       >
@@ -584,7 +586,7 @@ export function StaffPaySheet({
               </div>
             )}
             <p className="mt-5 text-xs text-muted-foreground">
-              Сохранённый расчёт · {new Date(day.updated_at).toLocaleString("ru-RU", { timeZone: data.timezone })}
+              Сохранённый расчёт · {formatDayMonthTime(day.updated_at, undefined, data.timezone)}
             </p>
           </div>
         )}
@@ -728,7 +730,7 @@ function GroupLine({ group, onItem }: { group: PaySheetGroup; onItem: (item: Pay
       >
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-medium">{group.label}</span>
-          <span className="block truncate text-xs text-muted-foreground tabular-nums">
+          <span className="block text-xs text-muted-foreground tabular-nums">
             {group.amount === null ? "Часть данных ещё не получена" : groupNote(group)}
           </span>
         </span>
@@ -768,7 +770,7 @@ function ItemLine({ item, onOpen }: { item: PaySheetItem; onOpen: () => void }) 
       <button
         type="button"
         onClick={onOpen}
-        className="-mx-3 grid w-[calc(100%+1.5rem)] grid-cols-[2.75rem_minmax(0,1fr)_auto] items-baseline gap-3 px-3 py-2 text-left text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="-mx-3 grid w-[calc(100%+1.5rem)] grid-cols-[3.25rem_minmax(0,1fr)_auto] items-baseline gap-3 px-3 py-2 text-left text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="text-muted-foreground tabular-nums">{dayMonth(item.date)}</span>
         <span className="min-w-0">
@@ -929,7 +931,7 @@ function Conditions({
       : []),
     {
       label: "Надбавка за стаж",
-      value: tenureStart ? `С ${fullDate(tenureStart)}` : "Дата начала не назначена",
+      value: tenureStart ? `С ${formatDayMonth(tenureStart.slice(0, 10))}` : "Дата начала не назначена",
       note: "Сумма за выход — по шкале должности.",
     },
   ];
@@ -944,11 +946,11 @@ function Conditions({
     const until = new Date(new Date(`${newbie.until}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
     rows.push({
       label: "Ставка новичка",
-      value: `По ${fullDate(until)}`,
+      value: `По ${formatDayMonth(until.slice(0, 10))}`,
       note: [newbie.base ? `Выход меньше на ${formatRub(newbie.base)}` : null, newbie.percent ? `процент — на ${newbie.percent}%` : null].filter(Boolean).join(", ") + ". Срок — от даты приёма.",
     });
   }
-  if (employee.hired_on) rows.push({ label: "Дата приёма", value: fullDate(employee.hired_on) });
+  if (employee.hired_on) rows.push({ label: "Дата приёма", value: formatDayMonth(employee.hired_on.slice(0, 10)) ?? "—" });
   return (
     <dl className="flex flex-col">
       {rows.map((row) => (

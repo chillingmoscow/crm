@@ -34,11 +34,13 @@ import {
   TableFilterChip,
   TableSortPicker,
 } from "@/components/shared/table";
+import { ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { markInventoryDraftStarted, submitInventoryDocumentDraft } from "@/app/(dashboard)/inventory/_actions/draft";
 import { isInventoryFormLocked } from "@/lib/inventory/act-status";
+import { amountText, formSections } from "@/lib/inventory/form-groups";
 import {
   canAdoptLegacyDraft,
   inventoryDraftKey,
@@ -82,6 +84,8 @@ type EditorItem = {
   actualAmount: number | null;
   submittedAmount: number | null;
   imageUrl: string | null;
+  /** Вид позиции каталога — для значка вместо фото. */
+  kind: string | null;
   groupId: string | null;
   groupPath: string | null;
   needsRecount: boolean;
@@ -254,7 +258,7 @@ async function deleteDraft(key: string) {
 }
 
 function toInputValue(value: number | null) {
-  return value === null || value === undefined ? "" : String(value);
+  return value === null || value === undefined ? "" : amountText(String(value));
 }
 
 // Начальное значение поля акта. Приоритет — submittedAmount (подсчёт в нашем
@@ -295,7 +299,66 @@ function sanitizeAmountInput(raw: string) {
   const cleaned = raw.replace(/[^\d.,]/g, "");
   const firstSep = cleaned.search(/[.,]/);
   if (firstSep === -1) return cleaned;
-  return cleaned.slice(0, firstSep + 1) + cleaned.slice(firstSep + 1).replace(/[.,]/g, "");
+  // Точку с цифровой клавиатуры показываем запятой.
+  return `${cleaned.slice(0, firstSep)},${cleaned.slice(firstSep + 1).replace(/[.,]/g, "")}`;
+}
+
+/**
+ * Заголовок категории: сколько в ней посчитано. Прилипать ему не нужно — вверху уже
+ * закреплён общий прогресс.
+ */
+function SectionHeader({
+  title,
+  parent,
+  filled,
+  total,
+  first,
+}: {
+  title: string;
+  parent: string | null;
+  /** Первая категория: отступ сверху уже дала шапка формы. */
+  first: boolean;
+  /** `null` — счётчика нет: форма только для чтения. */
+  filled: number | null;
+  total: number;
+}) {
+  const done = filled !== null && total > 0 && filled === total;
+  return (
+    <div className={cn("flex items-end justify-between gap-3 px-1 pb-1", first ? "pt-1" : "pt-4")}>
+      <h2 className="min-w-0 break-words text-base font-semibold leading-tight">
+        {parent ? <span className="block text-xs font-normal text-muted-foreground">{parent}</span> : null}
+        {title}
+      </h2>
+      {filled !== null && total > 0 ? (
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1 text-sm tabular-nums",
+            done ? "font-medium text-green-700 dark:text-green-400" : "text-muted-foreground",
+          )}
+        >
+          {done ? <Check className="size-4" aria-hidden /> : null}
+          {filled} из {total}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Enter в поле количества — к следующему пустому полю: акт заполняют подряд, а
+ * уже введённое число не выделяется и не затирается набором вслепую.
+ */
+function focusNextAmount(current: HTMLInputElement) {
+  const fields = Array.from(
+    window.document.querySelectorAll<HTMLInputElement>("input[data-act-amount]:not(:disabled)"),
+  );
+  const next = fields.slice(fields.indexOf(current) + 1).find((field) => !field.value.trim());
+  if (!next) {
+    current.blur();
+    return;
+  }
+  next.focus();
+  next.scrollIntoView({ block: "center" });
 }
 
 /**
@@ -317,6 +380,8 @@ const ItemRow = memo(function ItemRow({
   value,
   disabled,
   needsRecount,
+  locked,
+  showGroup,
   onValueChange,
   onBlur,
   onPreview,
@@ -325,6 +390,10 @@ const ItemRow = memo(function ItemRow({
   value: string;
   disabled: boolean;
   needsRecount: boolean;
+  /** Форма только для чтения: число — итог, а не поле, подсветки «заполнено» нет. */
+  locked: boolean;
+  /** Категория подписью: только когда список не разбит по категориям. */
+  showGroup: boolean;
   onValueChange: (itemId: string, next: string) => void;
   onBlur: () => void;
   onPreview: (url: string, name: string) => void;
@@ -337,10 +406,10 @@ const ItemRow = memo(function ItemRow({
       // вернули, должна оставаться заметной и после того, как в неё ввели
       // новое число.
       className={cn(
-        "grid grid-cols-[64px_1fr_auto] items-center gap-3 rounded-lg border p-2 transition-colors",
+        "grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border p-2 transition-colors sm:grid-cols-[56px_minmax(0,1fr)_auto]",
         needsRecount
           ? "border-destructive/30 bg-destructive/5"
-          : isFilled
+          : isFilled && !locked
             ? "border-brand/30 bg-brand/5 dark:border-brand/40 dark:bg-brand/10"
             : "border-border bg-background",
       )}
@@ -349,7 +418,7 @@ const ItemRow = memo(function ItemRow({
         <button
           type="button"
           onClick={() => onPreview(imageUrl, item.productName)}
-          className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-md border bg-muted transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex size-11 items-center justify-center overflow-hidden rounded-md border bg-muted transition-opacity sm:size-14 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={`Открыть фото: ${item.productName}`}
         >
           <img
@@ -364,8 +433,8 @@ const ItemRow = memo(function ItemRow({
           />
         </button>
       ) : (
-        <div className="flex h-14 w-14 items-center justify-center overflow-hidden rounded-md border bg-muted">
-          <span className="text-xs text-muted-foreground">Нет фото</span>
+        <div className="flex size-11 items-center justify-center rounded-md border bg-muted text-muted-foreground sm:size-14">
+          <ProductKindIcon kind={item.kind} className="size-5" />
         </div>
       )}
       <div className="min-w-0">
@@ -377,8 +446,8 @@ const ItemRow = memo(function ItemRow({
             </StatusBadge>
           ) : null}
         </div>
-        {item.groupPath ? (
-          <div className="mt-1 truncate text-xs text-muted-foreground">{item.groupPath}</div>
+        {showGroup && item.groupPath ? (
+          <div className="mt-1 break-words text-xs text-muted-foreground">{item.groupPath}</div>
         ) : null}
         {needsRecount && item.recountNote ? (
           <div className="mt-1 text-xs italic text-destructive">
@@ -386,19 +455,36 @@ const ItemRow = memo(function ItemRow({
           </div>
         ) : null}
       </div>
-      <div className="flex items-center justify-end gap-1.5">
+      {/* Единица — внутри поля: на телефоне название позиции получает больше места. */}
+      <div className="relative">
         <Input
           inputMode="decimal"
+          enterKeyHint="next"
+          data-act-amount=""
           disabled={disabled}
           value={value}
           onChange={(event) => onValueChange(item.id, sanitizeAmountInput(event.target.value))}
           onBlur={onBlur}
-          aria-label={`Факт: ${item.productName}`}
-          className="w-20 text-right"
+          onFocus={(event) => event.target.select()}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            focusNextAmount(event.currentTarget);
+          }}
+          aria-label={
+            item.measureUnitName ? `Факт, ${item.measureUnitName}: ${item.productName}` : `Факт: ${item.productName}`
+          }
+          className={cn(
+            "h-12 w-32 pl-2 pr-10 text-right text-lg font-semibold tabular-nums sm:w-36 md:text-lg",
+            locked && "border-transparent bg-transparent disabled:cursor-default disabled:opacity-100",
+          )}
         />
-        {/* Фикс-слот единицы измерения — чтобы поля ввода были на одной
-            вертикали независимо от длины «шт»/«л»/«кг». */}
-        <span className="w-8 shrink-0 text-xs text-muted-foreground">{item.measureUnitName ?? ""}</span>
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
+        >
+          {item.measureUnitName ?? ""}
+        </span>
       </div>
     </div>
   );
@@ -626,10 +712,17 @@ export function InventoryDocumentEditor({
     };
   }, []);
 
+  // Форма только для чтения, когда акт ушёл на проверку / проведён /
+  // финализирован (статусная машина — см. @/lib/inventory/act-status).
+  // recount_pending сюда НЕ попадает: перерасчёт исполнителем легитимен.
+  const formLocked = isInventoryFormLocked(document.status, false);
+  // …или у человека нет права заполнять этот акт (см. canFill).
+  const readOnly = formLocked || !canFill;
+
   useEffect(() => {
-    // Тот, кто заполнять не может, черновик не трогает: ни своих значений,
-    // ни чужих (если на устройстве считали этот акт) ему не показываем.
-    if (!canFill) {
+    // Форма только для чтения черновик не трогает: ни своих значений, ни чужих (если на
+    // устройстве считали этот акт) не показываем — у отправленного акта верны числа сервера.
+    if (readOnly) {
       setLoaded(true);
       return;
     }
@@ -690,7 +783,11 @@ export function InventoryDocumentEditor({
           // sortValuesSnapshot оставался pre-draft → неправильный порядок
           // строк после загрузки (Codex P2 #388).
           setValues((prev) => {
-            const next = { ...prev, ...draft.values };
+            // Старые черновики хранят точку — показываем запятой.
+            const restored = Object.fromEntries(
+              Object.entries(draft.values).map(([id, v]) => [id, amountText(v)]),
+            );
+            const next = { ...prev, ...restored };
             setSortValuesSnapshot(next);
             return next;
           });
@@ -708,10 +805,10 @@ export function InventoryDocumentEditor({
     // смене документа (draftKey зависит от document.id), повторный run
     // при изменении syncedAt не нужен.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey]);
+  }, [draftKey, readOnly]);
 
   useEffect(() => {
-    if (!loaded || !canFill) return;
+    if (!loaded || readOnly) return;
     const timeout = window.setTimeout(() => {
       const nextSavedAt = new Date().toISOString();
       void writeDraft(draftKey, { values, savedAt: nextSavedAt });
@@ -731,7 +828,7 @@ export function InventoryDocumentEditor({
       }
     }, 250);
     return () => window.clearTimeout(timeout);
-  }, [canFill, document, draftKey, items, loaded, values]);
+  }, [document, draftKey, items, loaded, readOnly, values]);
 
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
@@ -849,7 +946,10 @@ export function InventoryDocumentEditor({
         toast.error("Ни одна позиция из файла не заполнена: проверьте колонки «ID» и «Факт»");
         return;
       }
-      setValues((prev) => ({ ...prev, ...result.updates }));
+      const updates = Object.fromEntries(
+        Object.entries(result.updates).map(([id, v]) => [id, amountText(v)]),
+      );
+      setValues((prev) => ({ ...prev, ...updates }));
       const notes = [
         result.blank ? `пустых «Факт»: ${result.blank}` : null,
         result.invalid ? `не числа: ${result.invalid}` : null,
@@ -908,10 +1008,6 @@ export function InventoryDocumentEditor({
     });
   };
 
-  // Форма только для чтения, когда акт ушёл на проверку / проведён /
-  // финализирован (статусная машина — см. @/lib/inventory/act-status).
-  // recount_pending сюда НЕ попадает: перерасчёт исполнителем легитимен.
-  const formLocked = isInventoryFormLocked(document.status, false);
   // Прогресс и гейт «Завершить пересчёт» считаем по тем же строкам, что
   // уходят на сервер, — иначе «4 из 54» и кнопку не нажать, хотя пересчитать
   // нужно было только 4.
@@ -928,15 +1024,50 @@ export function InventoryDocumentEditor({
   const unfilledCount = totalCount - filledCount;
   const hasUnfilled = totalCount > 0 && unfilledCount > 0;
 
-  // Форма только для чтения: акт ушёл дальше по статусу ИЛИ у человека нет
-  // права заполнять этот акт (см. canFill).
-  const readOnly = formLocked || !canFill;
+  // По категориям — пока человек не выбрал свою сортировку: она задаёт порядок сквозь категории.
+  const sections = useMemo(
+    () => (sorts.length === 0 && groups.length > 0 ? formSections(visibleItems, groups) : null),
+    [groups, sorts, visibleItems],
+  );
+  // Счётчик категории — по всем её позициям, а не только по видимым под фильтром.
+  const sectionProgress = useMemo(() => {
+    const progress = new Map<string, { filled: number; total: number }>();
+    for (const section of formSections(countableItems, groups)) {
+      progress.set(section.key, {
+        filled: section.items.filter((item) => parseAmount(values[item.id] ?? "") !== null).length,
+        total: section.items.length,
+      });
+    }
+    return progress;
+  }, [countableItems, groups, values]);
   // Фильтр «Только на пересчёт» — только когда акт реально вернули на
   // пересчёт. На первом счёте needs_recount ставит триггер по расхождению с
   // Quick Resto ещё до подсчёта: фильтр по нему показал бы исполнителю, какие
   // строки расходятся с расчётным остатком (подсветку там тоже не показываем).
   const showRecountFilter = isRecountPending && flaggedItemsCount > 0;
-  const draftLabel = savedAt ? formatDraftSavedAt(savedAt) : null;
+  const draftLabel = savedAt && !readOnly ? formatDraftSavedAt(savedAt) : null;
+
+  const renderItem = (item: EditorItem, showGroup: boolean) => (
+    <ItemRow
+      key={item.id}
+      item={item}
+      showGroup={showGroup}
+      value={values[item.id] ?? ""}
+      // На пересчёте редактируем только отмеченные строки; остальные
+      // read-only (исполнитель не трогает то, что не просили считать).
+      disabled={readOnly || (isRecountPending && !item.needsRecount)}
+      // Подсветку и бейдж «Пересчёт» показываем ТОЛЬКО когда акт реально
+      // вернули на пересчёт (recount_pending) — тогда это «куда смотреть
+      // в первую очередь». На первом счёте (Новый/Назначен/В работе)
+      // авто-флаг needs_recount (триггер ставит его по расхождению с QR
+      // ещё до подсчёта) — шум, его не показываем.
+      needsRecount={isRecountPending && item.needsRecount}
+      locked={readOnly}
+      onValueChange={handleValueChange}
+      onBlur={handleValueBlur}
+      onPreview={handlePreviewImage}
+    />
+  );
 
   return (
     // Поля страницы даёт PageFrame в layout акта — своих отступов нет.
@@ -977,9 +1108,9 @@ export function InventoryDocumentEditor({
           <div className="min-w-0">
             <div className="font-medium">Заполнение закрыто</div>
             <p className="mt-0.5 text-muted-foreground">
-              Акт уже отправлен на проверку, изменить факт нельзя: итоги ведёт
-              проверяющий. Если нужно пересчитать позиции, проверяющий вернёт
-              акт на пересчёт.
+              {document.processed
+                ? "Акт проведён, изменить факт нельзя. Здесь видно, что насчитали по каждой позиции."
+                : "Акт уже отправлен на проверку, изменить факт нельзя: итоги ведёт проверяющий. Если нужно пересчитать позиции, проверяющий вернёт акт на пересчёт."}
             </p>
           </div>
         </div>
@@ -1004,19 +1135,26 @@ export function InventoryDocumentEditor({
           (inventory/[id]/layout.tsx). Здесь: слева — черновик / офлайн,
           справа — контролы. */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           {!online ? (
             <StatusBadge tone="warning" icon={<WifiOff />}>
               Офлайн
             </StatusBadge>
           ) : null}
-          {draftLabel ? <span>{draftLabel}</span> : null}
+          {draftLabel ? <span className="whitespace-nowrap">{draftLabel}</span> : null}
+          {/* CSV — работа с файлом за компьютером: на телефоне кнопок нет. */}
           {!readOnly ? (
             <>
-              <Button type="button" variant="ghost" size="sm" onClick={exportCsv}>
+              <Button type="button" variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={exportCsv}>
                 Скачать CSV
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => csvInputRef.current?.click()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="hidden sm:inline-flex"
+                onClick={() => csvInputRef.current?.click()}
+              >
                 Загрузить CSV
               </Button>
               <input
@@ -1064,7 +1202,7 @@ export function InventoryDocumentEditor({
       {/* Ряд условий — общий TableConditions (DS «Страница-список и таблица»): правила
           видимости зашиты в нём, один поиск ряд не открывает. Выбранный
           фильтр виден и при свёрнутом ряде. */}
-      <div className="mb-4 empty:hidden">
+      <div className="has-[[data-open=true]]:mb-4">
         <TableConditions
           label="Условия формы акта"
           open={filtersVisible}
@@ -1146,25 +1284,23 @@ export function InventoryDocumentEditor({
               }
             />
           )
-        ) : visibleItems.map((item) => (
-          <ItemRow
-            key={item.id}
-            item={item}
-            value={values[item.id] ?? ""}
-            // На пересчёте редактируем только отмеченные строки; остальные
-            // read-only (исполнитель не трогает то, что не просили считать).
-            disabled={readOnly || (isRecountPending && !item.needsRecount)}
-            // Подсветку и бейдж «Пересчёт» показываем ТОЛЬКО когда акт реально
-            // вернули на пересчёт (recount_pending) — тогда это «куда смотреть
-            // в первую очередь». На первом счёте (Новый/Назначен/В работе)
-            // авто-флаг needs_recount (триггер ставит его по расхождению с QR
-            // ещё до подсчёта) — шум, его не показываем.
-            needsRecount={isRecountPending && item.needsRecount}
-            onValueChange={handleValueChange}
-            onBlur={handleValueBlur}
-            onPreview={handlePreviewImage}
-          />
-        ))}
+        ) : sections ? (
+          sections.map((section, index) => {
+            const progress = sectionProgress.get(section.key);
+            return (
+              <section key={section.key} aria-label={section.title} className="space-y-2">
+                <SectionHeader
+                  title={section.title}
+                  parent={section.parent}
+                  first={index === 0}
+                  filled={readOnly || !progress ? null : progress.filled}
+                  total={progress?.total ?? 0}
+                />
+                {section.items.map((item) => renderItem(item, false))}
+              </section>
+            );
+          })
+        ) : visibleItems.map((item) => renderItem(item, true))}
       </div>
 
       {/* Действие формы — в футере, правым выравниванием, default Button.
@@ -1202,7 +1338,7 @@ export function InventoryDocumentEditor({
       <Dialog open={previewImage !== null} onOpenChange={(open) => { if (!open) setPreviewImage(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="truncate text-base">{previewImage?.name}</DialogTitle>
+            <DialogTitle className="break-words pr-8 text-base">{previewImage?.name}</DialogTitle>
           </DialogHeader>
           {previewImage ? (
             <img

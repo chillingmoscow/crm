@@ -31,6 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Combobox } from "@/components/finance/combobox";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Money } from "@/components/shared/money";
 import {
@@ -126,7 +127,9 @@ export function NomenclatureSuppliers({
 
   const save = () => {
     if (drawer.mode !== "create" && drawer.mode !== "edit") return;
-    setSaveError(null);
+    const amount = amountsError(draft.price);
+    setSaveError(amount);
+    if (amount) return;
     const payload = {
       supplierArticle: draft.article.trim() || null,
       supplierPrice: draft.price,
@@ -221,12 +224,11 @@ export function NomenclatureSuppliers({
                   <Building2 className="size-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <button
                       type="button"
                       onClick={() => setDrawer({ mode: "view", supplier })}
-                      className="min-w-0 truncate text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
-                      data-tip={supplier.counterpartyName}
+                      className="min-w-0 break-words text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
                     >
                       {supplier.counterpartyName}
                     </button>
@@ -447,7 +449,7 @@ function SupplierMeta({ supplier }: { supplier: IngredientSupplier }) {
       .join(" · ") || (supplier.counterpartyInn ? `ИНН ${supplier.counterpartyInn}` : "");
   if (!text) return null;
   return (
-    <div className="truncate text-[13px] text-muted-foreground" data-tip={text}>
+    <div className="line-clamp-2 break-words text-[13px] text-muted-foreground" data-tip={text}>
       {text}
     </div>
   );

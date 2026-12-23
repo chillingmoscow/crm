@@ -200,7 +200,7 @@ export function KbOverviewPopular({ rows }: { rows: KbAnalyticsTopPage[] }) {
                 className="flex min-w-0 items-center gap-2 text-sm transition-colors hover:text-brand"
               >
                 <KbPageIcon icon={r.icon} color={r.icon_color} size={16} />
-                <span className="truncate">{r.title.trim() || "Без названия"}</span>
+                <span className="line-clamp-2 min-w-0 break-words">{r.title.trim() || "Без названия"}</span>
               </Link>
               <span className="text-right">
                 <span className="block text-sm font-medium tabular-nums">{minutes(r.total_seconds)}</span>

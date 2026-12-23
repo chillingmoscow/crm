@@ -13,6 +13,8 @@ import type { PayrollData, PayRule, Rates } from "@/lib/payroll/types";
 import { effectivePayModel, selectRule, hasShiftPay } from "@/lib/payroll/calculate";
 import { extrasEligible } from "@/lib/payroll/upsell-share";
 import { loadPayrollRules, saveRoleCompensation } from "../actions";
+import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { Skeleton } from "@/components/ui/skeleton";
 import { unwrapAction } from "@/lib/actions/result";
 import { PayrollDetailDialog } from "./payroll-detail-dialog";
 import { PayrollMonthPicker } from "./payroll-month-picker";
@@ -33,7 +35,7 @@ const monthsLabel = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? "м�
 /** Ставка новичка строкой: «−500 ₽ и −1%», пустая — null. */
 const probationLabel = (c: { probation_base_cut?: number; probation_percent_cut?: number }) =>
     [c.probation_base_cut ? `−${configRub(c.probation_base_cut)} выход` : null, c.probation_percent_cut ? `−${c.probation_percent_cut}% от продаж` : null].filter(Boolean).join(" и ") || null;
-const dateLabel = (value: string) => new Date(`${value.slice(0, 10)}T12:00:00Z`).toLocaleDateString("ru-RU", { timeZone: "UTC" });
+const dateLabel = (value: string) => formatDayMonth(value.slice(0, 10)) ?? value;
 function NumberField({ label, value, onChange, percent = false }: {
     label: string;
     value: number | null;
@@ -57,7 +59,14 @@ export function RoleCompensation({ roleId }: {
     if (error)
         return <p className={s.error}>{error}</p>;
     if (!data)
-        return <div className={s.loading}>Загружаем условия оплаты…</div>;
+        return <div role="status" aria-label="Загружаем условия оплаты" className={s.page}>
+            <Skeleton className="mb-6 h-7 w-44" />
+            <div className={s.card}>{Array.from({ length: 5 }, (_, i) => <div key={i} className="flex min-h-[88px] items-center gap-4 border-b px-4 py-5 last:border-b-0 sm:px-6">
+                <Skeleton className="size-5 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-2"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-3.5 w-1/2" /></div>
+                <Skeleton className="h-5 w-20 shrink-0" />
+            </div>)}</div>
+        </div>;
     const model = data.models.find(m => m.role_id === roleId && m.is_role_default && !m.archived);
     const versions = data.rules.filter(r => r.model_id === model?.id && !r.employee_id).sort((a, b) => b.valid_from.localeCompare(a.valid_from) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     const today = new Date().toLocaleDateString("en-CA", { timeZone: data.timezone });
@@ -125,7 +134,7 @@ export function RoleCompensation({ roleId }: {
   <RoleKpiTerms roleId={roleId} roleName={data.roles?.find(r => r.id === roleId)?.name ?? "Должность"} />
   <PayrollDetailDialog open={Boolean(panel)} onOpenChange={v => { if (!v && !busy)
         setPanel(null); }} title={panel ? titles[panel] : "Оплата должности"} description={data.roles?.find(r => r.id === roleId)?.name ?? "Правила начисления зарплаты"} footer={panel !== "history" ? <><Button variant="outline" disabled={busy} onClick={() => setPanel(null)}>Отмена</Button><Button disabled={busy || !from || reason.trim().length < 3 || Boolean(panel === "benefits" && draft?.config.experience && scaleError)} onClick={() => void save()}>{busy ? "Сохраняем…" : "Сохранить условия"}</Button></> : undefined}>
-   {panel === "history" ? <div className={s.history}>{versions.map(r => <button key={r.id} onClick={() => setViewed(viewed?.id === r.id ? null : r)}><span>С {dateLabel(r.valid_from)}</span><strong><Money value={r.monthly_amount ?? model?.monthly_amount ?? 0} fraction="auto" /> / месяц</strong><small>{r.change_reason ?? "Перенесённые условия"} · {new Date(r.created_at).toLocaleString("ru-RU", { timeZone: data.timezone })}{r.created_by ? ` · ${data.staff.find(p => p.user_id === r.created_by)?.name ?? "Пользователь системы"}` : r.change_reason ? " · система" : " · импорт"}</small>{viewed?.id === r.id && <div className={s.version}><p>{bases[r.config.basis ?? model?.basis ?? "none"]}</p>{Object.entries(r.rates).map(([count, days]) => <p key={count}>{count} сотрудника: {Object.entries(days).map(([day, rate]) => `${weekdays[Number(day) - 1]} ${configRub(rate.base)} + ${rate.percent ?? "—"}%`).join("; ")}</p>)}<p>Стаж: {Object.entries(r.experience_steps).map(([m, n]) => `${m} мес. — ${configRub(n)}`).join("; ") || "нет шкалы"}</p><p>Питание: {configRub(r.config.food_amount ?? model?.food_amount ?? 0)} · клининг: {configRub(r.config.cleaner_bonus ?? model?.cleaner_bonus ?? 0)}</p>{(r.config.probation_months ?? 0) > 0 && probationLabel(r.config) && <p>Ставка новичка: {probationLabel(r.config)}, первые {monthsLabel(r.config.probation_months ?? 0)}</p>}</div>}</button>)}{!versions.length && <p>Первая версия появится после сохранения условий.</p>}</div> : draft && <div className={form.form}>
+   {panel === "history" ? <div className={s.history}>{versions.map(r => <button key={r.id} onClick={() => setViewed(viewed?.id === r.id ? null : r)}><span>С {dateLabel(r.valid_from)}</span><strong><Money value={r.monthly_amount ?? model?.monthly_amount ?? 0} fraction="auto" /> / месяц</strong><small>{r.change_reason ?? "Перенесённые условия"} · {formatDayMonthTime(r.created_at, undefined, data.timezone)}{r.created_by ? ` · ${data.staff.find(p => p.user_id === r.created_by)?.name ?? "Пользователь системы"}` : r.change_reason ? " · система" : " · импорт"}</small>{viewed?.id === r.id && <div className={s.version}><p>{bases[r.config.basis ?? model?.basis ?? "none"]}</p>{Object.entries(r.rates).map(([count, days]) => <p key={count}>{count} сотрудника: {Object.entries(days).map(([day, rate]) => `${weekdays[Number(day) - 1]} ${configRub(rate.base)} + ${rate.percent ?? "—"}%`).join("; ")}</p>)}<p>Стаж: {Object.entries(r.experience_steps).map(([m, n]) => `${m} мес. — ${configRub(n)}`).join("; ") || "нет шкалы"}</p><p>Питание: {configRub(r.config.food_amount ?? model?.food_amount ?? 0)} · клининг: {configRub(r.config.cleaner_bonus ?? model?.cleaner_bonus ?? 0)}</p>{(r.config.probation_months ?? 0) > 0 && probationLabel(r.config) && <p>Ставка новичка: {probationLabel(r.config)}, первые {monthsLabel(r.config.probation_months ?? 0)}</p>}</div>}</button>)}{!versions.length && <p>Первая версия появится после сохранения условий.</p>}</div> : draft && <div className={form.form}>
     {panel === "salary" && <NumberField label="Оклад за полный месяц, ₽" value={draft.monthly_amount ?? 0} onChange={v => setDraft({ ...draft, monthly_amount: v ?? 0 })}/>}
     {panel === "base" && <label className={s.toggle}><span>Начислять оплату за смены</span><Switch checked={draft.config.shift_pay ?? shiftEnabled} onCheckedChange={v => patchConfig({ shift_pay: v })}/></label>}
     {(panel === "base" || panel === "percent") && <>

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /** Ошибка загрузки списка сотрудников: в рамке раздела, без технических слов, с повтором. */
 export default function StaffError({
@@ -17,6 +18,7 @@ export default function StaffError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -27,7 +29,7 @@ export default function StaffError({
         icon={AlertCircle}
         title="Не удалось открыть список сотрудников"
         description="Проверьте соединение и повторите попытку"
-        action={<Button onClick={reset}>Повторить</Button>}
+        action={<Button onClick={retry}>Повторить</Button>}
       />
     </PageFrame>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { countRu } from "@/lib/format/plural";
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -145,7 +146,20 @@ export function KbOverviewPagesTable({
       numeric={["views", "seconds", "read"]}
       onRowClick={(row) => router.push(`/knowledge/overview/${row.original.slug}`)}
       empty="Страниц пока нет"
-      mobile={{ label: "Страницы", nameColumn: "title" }}
+      mobile={{
+        label: "Страницы",
+        nameColumn: "title",
+        row: (r) => ({
+          media: <KbPageIcon icon={r.icon} color={r.iconColor} size={16} />,
+          title: r.title.trim() || "Без названия",
+          value: r.views > 0 ? countRu(r.views, "просмотр", "просмотра", "просмотров") : null,
+          meta: [
+            r.read ? `прочитали ${r.read.read} из ${r.read.total}` : null,
+            r.seconds > 0 ? minutes(r.seconds) : null,
+            r.updatedAt ? `обновлена ${formatDateCell(r.updatedAt, timeZone)}` : null,
+          ],
+        }),
+      }}
     />
   );
 }

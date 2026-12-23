@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { unwrapAction } from "@/lib/actions/result";
-import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { formatDateCell } from "@/lib/format/date";
 import { countRu, pluralRu } from "@/lib/format/plural";
 import type { MyUpsellsSummary } from "@/lib/sales/my-upsells";
 import { loadMyUpsells } from "./actions";
@@ -81,7 +81,7 @@ export function MyUpsells({ initial, currentMonth }: { initial: { month: string 
               />
             </PeriodStepper>
             {month !== currentMonth ? (
-              <Button variant="ghost" size="sm" onClick={() => setMonth(currentMonth)}>
+              <Button variant="ghost" className="max-sm:hidden" size="sm" onClick={() => setMonth(currentMonth)}>
                 Сегодня
               </Button>
             ) : null}
@@ -131,7 +131,7 @@ export function MyUpsells({ initial, currentMonth }: { initial: { month: string 
             <ul className="divide-y">
               {data.days.map((d) => (
                 <li key={d.date} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-                  <span className="first-letter:uppercase">{formatWeekdayDayMonth(d.date) ?? d.date}</span>
+                  <span className="tabular-nums">{formatDateCell(d.date, undefined, { weekday: true }) ?? d.date}</span>
                   {d.amount === null ? (
                     <span className="text-muted-foreground">не посчитано</span>
                   ) : (

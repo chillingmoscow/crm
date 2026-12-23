@@ -6,6 +6,7 @@ import {
   adeskRelatedDate,
   decideBeforeCreate,
   verifyCreated,
+  withoutClaimed,
   type AdeskExpense,
   type AdeskTransaction,
 } from "./adesk.ts";
@@ -115,4 +116,16 @@ test("премия не привязывается к зарплатной оп�
 test("банковский импорт блокирует и создание премии", () => {
   const imported = tx({ id: 7, description: "Перевод", category: null, project: null, contractor: { name: "ВОЛКОВ НИКИТА ИВАНОВИЧ" } });
   assert.equal(decideBeforeCreate([imported], bonus, null).kind, "review");
+});
+
+test("операция другой выплаты не считается своей: ни привязки, ни удаления", () => {
+  // Выплату завели дважды и одну отменили: операция в Adesk принадлежит оставшейся.
+  const free = withoutClaimed([tx(), tx({ id: 101 })], [100]);
+  assert.deepEqual(free.map((t) => t.id), [101]);
+  assert.deepEqual(withoutClaimed([tx()], [100]), []);
+  assert.deepEqual(decideBeforeCreate(withoutClaimed([tx()], [100]), expense, null), { kind: "create" });
+});
+
+test("номер операции из базы и из Adesk сравнивается как число", () => {
+  assert.deepEqual(withoutClaimed([tx({ id: "100" })], ["100"]), []);
 });

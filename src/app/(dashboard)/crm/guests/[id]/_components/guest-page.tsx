@@ -231,7 +231,7 @@ export function GuestPage({
   );
   const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
-  // Статус по визитам в этом заведении и с какого дня он такой («с 12.11»), если известно.
+  // Статус по визитам в этом заведении и с какого дня он такой («с 12 ноя»), если известно.
   const status = guestStatus(guest.status);
   const statusSince = status ? guestStatusSinceText(guest.statusSince, today) : null;
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;

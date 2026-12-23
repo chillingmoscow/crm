@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { useSaveSection } from "@/components/shared/save-bar";
 import { updateVenueRecountThresholds } from "../../actions";
@@ -51,6 +52,8 @@ export function RecountThresholdsSection({
   const percent = parsePercent(percentText);
   const dirty = canEdit && (sum !== saved.sum || percent !== saved.percent);
   const sumError = sum === null ? "Укажите порог по сумме" : null;
+  // Причину непрочитанной суммы пишет само поле, полосе — общий текст.
+  const sumInvalid = amountsError(sum);
   const percentError =
     percent === null
       ? "Укажите порог по проценту"
@@ -61,13 +64,13 @@ export function RecountThresholdsSection({
   const saveBar = useSaveSection({
     dirty,
     saving: saving || refreshing,
-    blocked: dirty ? sumError ?? percentError : null,
+    blocked: dirty ? sumError ?? sumInvalid ?? percentError : null,
     reset: () => {
       setSum(saved.sum);
       setPercentText(String(saved.percent).replace(".", ","));
     },
     save: async () => {
-      if (sum === null || percent === null || sumError || percentError) return false;
+      if (sum === null || percent === null || sumError || sumInvalid || percentError) return false;
       setSaving(true);
       try {
         const { error } = await updateVenueRecountThresholds(venueId, { sum, percent });

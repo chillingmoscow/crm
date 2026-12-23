@@ -7,6 +7,9 @@ import Link from "next/link";
 import { Eye, EyeOff, KeyRound, Loader2, PartyPopper } from "lucide-react";
 import { toast } from "sonner";
 
+import { PasswordStrength } from "@/app/(auth)/_components/auth-ui";
+import { isPasswordAcceptable } from "@/lib/auth/password";
+
 import { acceptInvitation } from "../actions";
 
 interface Props {
@@ -45,8 +48,7 @@ export function AcceptForm({
   const [showPassword, setShowPassword] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const minLen = 6;
-  const passwordOk = password.length >= minLen;
+  const passwordOk = existingUser ? password.length > 0 : isPasswordAcceptable(password);
   const confirmOk = existingUser || password === confirm;
   const canSubmit = passwordOk && confirmOk && !isPending;
 
@@ -108,10 +110,10 @@ export function AcceptForm({
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
-          {password && !passwordOk && (
-            <p className="text-xs text-destructive pl-1 -mt-2">
-              Пароль должен быть не короче {minLen} символов
-            </p>
+          {!existingUser && (
+            <div className="-mt-1 px-1 text-xs text-muted-foreground">
+              <PasswordStrength password={password} />
+            </div>
           )}
 
           {/* Confirm password (только для нового юзера) */}

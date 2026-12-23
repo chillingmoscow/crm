@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmployeeIdentity } from "@/components/shared/employee-identity";
 import { Money } from "@/components/shared/money";
 import { unwrapAction } from "@/lib/actions/result";
-import { countRu } from "@/lib/format/plural";
+import { countRu, pluralRu } from "@/lib/format/plural";
 import type { RankingEntry } from "@/lib/sales/upsell-ranking";
 import { cn } from "@/lib/utils";
 import { loadUpsellRanking, type UpsellRanking } from "./actions";
@@ -172,7 +172,7 @@ export function UpsellRankingCard({
                       {countRu(e.shifts, "смена", "смены", "смен")}
                       {e.unknown > 0 && (
                         <span data-tip="Допродажи этих смен ещё не посчитаны: день не закрыт или ждёт пересчёта. В сумму они пока не входят">
-                          {` · ${e.unknown} ждут расчёта`}
+                          {`, ${e.unknown} ${pluralRu(e.unknown, "ждёт", "ждут", "ждут")} расчёта`}
                         </span>
                       )}
                     </span>

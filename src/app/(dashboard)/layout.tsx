@@ -1,3 +1,4 @@
+import { readAccess } from "@/lib/supabase/access";
 import { redirect } from "next/navigation";
 import { cookies, headers } from "next/headers";
 import { CardAsideProvider } from "@/components/shared/card-layout";
@@ -60,15 +61,24 @@ export default async function DashboardLayout({
   // решаем, куда уйти; закрывают входы /workstation и база.
   // Ошибка проверки — не повод решать: исправный вход не закрываем.
   // profile + venues + вход станции параллельно — один круг до базы.
-  const [stationState, stationKey, { data: profile }, { data: venues }] = await Promise.all([
+  // База не ответила — исключение (экран «Нет связи с сервером»), а не «профиля
+  // нет»: иначе сотрудник попадал бы в создание аккаунта.
+  const [stationState, stationKey, profile, venues] = await Promise.all([
     getCachedWorkstationState(),
     readStation(),
-    supabase
-      .from("profiles")
-      .select("first_name, last_name, active_venue_id, avatar_url")
-      .eq("id", user.id)
-      .maybeSingle(),
-    supabase.rpc("get_user_venues"),
+    readAccess(() =>
+      supabase
+        .from("profiles")
+        .select("first_name, last_name, active_venue_id, avatar_url")
+        .eq("id", user.id)
+        .maybeSingle(),
+    ) as Promise<{
+      first_name: string | null;
+      last_name: string | null;
+      active_venue_id: string | null;
+      avatar_url: string | null;
+    } | null>,
+    readAccess(() => supabase.rpc("get_user_venues")),
   ]);
   if (stationKey && stationState.kind === "none") {
     // Браузер станции, а вход не станции (прошёл рабочий день, вход по почте,
@@ -104,13 +114,15 @@ export default async function DashboardLayout({
 
     // After syncing invitations, try to resolve an active venue immediately to avoid
     // rendering dashboard shell and then redirecting in nested pages.
-    const { data: membership } = await supabase
-      .from("user_venue_roles")
-      .select("venue_id")
-      .eq("user_id", user.id)
-      .eq("status", "active")
-      .limit(1)
-      .maybeSingle();
+    const membership = (await readAccess(() =>
+      supabase
+        .from("user_venue_roles")
+        .select("venue_id")
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .limit(1)
+        .maybeSingle(),
+    )) as { venue_id: string } | null;
 
     if (membership?.venue_id) {
       await supabase

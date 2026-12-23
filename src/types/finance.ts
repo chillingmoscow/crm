@@ -168,3 +168,15 @@ export type RecurringTemplateInput = {
 };
 
 export type RecurringTemplateListItem = RecurringTemplateRow & { next_due: string | null };
+
+/** Очередь «На разбор» по частям: `overdue` входит в `payments`, `urgentPayouts` — в `payouts`. */
+export type InboxParts = {
+  /** Ожидаемые повторяющиеся платежи. */
+  payments: number;
+  overdue: number;
+  /** Официальная часть зарплаты, которую не удалось провести автоматически. */
+  official: number;
+  /** Карточки выплат зарплаты. */
+  payouts: number;
+  urgentPayouts: number;
+};

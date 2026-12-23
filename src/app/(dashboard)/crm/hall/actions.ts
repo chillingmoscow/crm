@@ -19,7 +19,6 @@ import {
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { MAX_PERIOD_DAYS, normalizePeriod } from "@/lib/hall/period";
 import type { HallPeriodData } from "@/lib/hall/period-rows";
-import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { mediaUrl } from "@/lib/storage/media";
@@ -333,7 +332,7 @@ export async function reservationHookah(id: string, handed: boolean): Promise<Ac
     const { data, error } = await asLooseDb(supabase).rpc("crm_hall_hookah_handed", {
       p_venue: venueId, p_reservation: rid, p_handed: on,
     });
-    if (error) throw new Error(hookahRightText(error.message));
+    if (error) throw new Error(error.message);
     return z.object({ id: z.string(), handed: z.boolean() }).parse(data);
   }, "Не удалось сохранить отметку кальяна");
 }

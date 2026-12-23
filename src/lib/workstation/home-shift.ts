@@ -96,12 +96,19 @@ export type ShiftRow = {
   status: ShiftStatusLabel;
   /** Значок торта у имени. */
   birthday: boolean;
+  /** «Сегодня первая смена». Нет в снимках, сохранённых прежней сборкой. */
+  firstShift?: boolean;
 };
 
 const genderOf = (value: string | null): ShiftGender => (value === "male" || value === "female" ? value : null);
 
 /** Строки блока в порядке из базы (по началу смены и имени). */
-export function shiftRows(raw: StationShiftRaw[], now: Date, timezone: string): ShiftRow[] {
+export function shiftRows(
+  raw: StationShiftRaw[],
+  now: Date,
+  timezone: string,
+  firstShifts: readonly string[] = [],
+): ShiftRow[] {
   return raw.map((p) => ({
     key: p.shiftId,
     name: p.name?.trim() || "Сотрудник",
@@ -109,6 +116,7 @@ export function shiftRows(raw: StationShiftRaw[], now: Date, timezone: string): 
     sub: [p.role, `${clock(p.startsAt, timezone)}–${clock(p.endsAt, timezone)}`].filter(Boolean).join(" · "),
     status: shiftStatusLabel(shiftStatus(p, now), genderOf(p.gender), timezone),
     birthday: p.birthday === true,
+    firstShift: firstShifts.includes(p.shiftId),
   }));
 }
 

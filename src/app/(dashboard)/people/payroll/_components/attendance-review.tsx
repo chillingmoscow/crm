@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
+import { formatDateCell } from "@/lib/format/date";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { TableFilterChip } from "@/components/shared/table/table-filter-chip";
 import { TableBulkBar, TableIconButton } from "@/components/shared/table";
@@ -67,7 +68,7 @@ const labels = {
 type Row = AttendanceReviewRow;
 type Pending = { rows: Row[]; decision: AttendanceDecision };
 const search = (r: Row) => `${r.employee} ${r.role} ${r.date}`;
-const formatDay = (date: string) => date.split("-").reverse().join(".");
+const formatDay = (date: string) => formatDateCell(date, undefined, { weekday: true }) ?? date;
 
 const decisionLabel: Record<AttendanceDecision, string> = {
   confirm: "Подтвердить",
@@ -137,10 +138,7 @@ export function AttendanceReview({
   // Строки, по которым решение уже отправлено: убираем их из очереди сразу,
   // не дожидаясь перезагрузки всей зарплаты. Не прошедшие возвращаются.
   const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set());
-  const period = data.periods.find((period) => period.month === `${month}-01`);
-  const canReview =
-    data.permissions.includes("payroll.review") &&
-    (!period || period.status === "draft");
+  const canReview = data.permissions.includes("payroll.review");
   const ctx = useMemo(
     () => ({ canReviewSchedule: data.permissions.includes("schedule.view_all") }),
     [data.permissions],
@@ -283,7 +281,7 @@ export function AttendanceReview({
         accessorKey: "employee",
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-3">
-            <PersonAvatar name={row.original.employee} src={row.original.avatar} />
+            <PersonAvatar name={row.original.employee} src={row.original.avatar} tone={row.original.tone} />
             <span className="min-w-0 break-words text-left">
               <span className="block font-medium">{row.original.employee}</span>
               <span className="block text-xs text-muted-foreground">
@@ -399,6 +397,23 @@ export function AttendanceReview({
         labels={labels}
         searchText={search}
         onRow={open}
+        mobileDate={(r) => r.date}
+        mobileRow={(r) => {
+          const status = statusView(r);
+          return {
+            title: r.employee,
+            meta: [r.plan ? `план ${r.plan}` : null, r.actual ? `факт ${r.actual}` : null],
+            status: <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
+            // Решение — в самой записи; здесь только то, чего в ней нет.
+            actions: null,
+            badges:
+              canReview && needsAttendanceReview(r) && r.attendance && !r.attendance.employee_id ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/people/staff">Связать сотрудника</Link>
+                </Button>
+              ) : null,
+          };
+        }}
         toolbarTargetId={toolbarTargetId}
         externalSearch={{ value: query, onChange: setQuery }}
         selection={

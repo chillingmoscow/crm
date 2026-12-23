@@ -12,10 +12,12 @@ import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TimeInput, normalizeTimeInput } from "@/components/ui/time-input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   filterEligibleOptions,
@@ -263,7 +265,7 @@ export function CreateActDrawer({
         return;
       }
       // Позиции добавляются в фоне: о готовности скажет уведомление.
-      toast.success(`Акт № ${result.number ?? ""} создаётся`, {
+      toast.success(`Акт ${docNumber(result.number)} создаётся`, {
         description:
           result.warning ??
           "Позиции добавляются в Quick Resto в фоне — ход виден в списке. Когда всё будет готово, придёт уведомление.",
@@ -325,9 +327,15 @@ export function CreateActDrawer({
         }
       >
         {loading && !options ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Загружаем склады и группы…
+          // Скелетон по форме акта: поля и список групп.
+          <div role="status" aria-label="Загружаем склады и группы" className="space-y-5">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="space-y-2">
+                <Skeleton className="h-3.5 w-24" />
+                <Skeleton className="h-10 w-full" />
+              </div>
+            ))}
+            <Skeleton className="h-48 w-full" />
           </div>
         ) : loadError && !options ? (
           <div className="space-y-3">
@@ -452,7 +460,7 @@ export function CreateActDrawer({
                                     onClick={() => toggleExpanded(group.id)}
                                     aria-expanded={isOpen}
                                     aria-label={isOpen ? `Свернуть «${group.name}»` : `Показать подгруппы «${group.name}»`}
-                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+                                    className="touch-target flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
                                   >
                                     <ChevronRight
                                       className={cn("h-4 w-4 transition-transform duration-200", isOpen && "rotate-90")}
@@ -463,7 +471,7 @@ export function CreateActDrawer({
                                 )}
                                 <label
                                   className={cn(
-                                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5",
+                                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 [@media(pointer:coarse)]:py-2.5",
                                     isImplied && "cursor-default",
                                   )}
                                 >
@@ -472,7 +480,7 @@ export function CreateActDrawer({
                                     disabled={isImplied || pending}
                                     onCheckedChange={(value) => toggle(group.id, value === true)}
                                   />
-                                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                                  <span className="min-w-0 flex-1 break-words">{group.name}</span>
                                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                                     {group.itemCount}
                                   </span>

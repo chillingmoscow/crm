@@ -97,7 +97,7 @@ test("строки блока: время смены, должность, неи
       arrivedAt: null,
     },
   ];
-  const rows = shiftRows(raw, at("15:30:00"), "Europe/Moscow");
+  const rows = shiftRows(raw, at("15:30:00"), "Europe/Moscow", ["s2"]);
   assert.deepEqual(rows[0], {
     key: "s1",
     name: "Игорь Савин",
@@ -105,7 +105,9 @@ test("строки блока: время смены, должность, неи
     sub: "Кальянный мастер · 16:00–02:00",
     status: { text: "Пришёл 15:52", tone: "success" },
     birthday: false,
+    firstShift: false,
   });
+  assert.equal(rows[1].firstShift, true);
   assert.equal(rows[1].sub, "18:00–04:00");
   assert.deepEqual(rows[1].status, { text: "Не отметился(ась)", tone: "danger" });
 });

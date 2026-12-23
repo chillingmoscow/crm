@@ -152,6 +152,10 @@ export type ScheduleData = {
   userId: string;
   permissions: string[];
   shifts: Shift[];
+  /** Первые смены людей в заведении, сегодня и позже: только признак, без дат и истории. */
+  firstShiftIds: string[];
+  /** Час начала рабочего дня заведения (настройка продаж). */
+  dayStartHour: number;
   candidateTrials?: CandidateCalendarTrial[];
   templates: ShiftTemplate[];
   checklists: Checklist[];
@@ -179,7 +183,8 @@ export type ScheduleData = {
   }[];
   /** С этой даты в своём подразделении сотрудник получает свою ставку. */
   sameDepartmentRateFrom?: string | null;
-  departments: { id: string; name: string }[];
+  /** `icon_color` — цвет подразделения для аватара без фото; без права на должности его нет. */
+  departments: { id: string; name: string; icon_color?: string | null }[];
   roles: { id: string; name: string; department_id: string | null }[];
   /**
    * Заявки на замену, видимые пользователю: свои, адресованные ему и —

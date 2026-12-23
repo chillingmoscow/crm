@@ -8,21 +8,23 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { resolvePayoutAlert } from "@/lib/finance/payout-inbox";
 import type { PayoutAlertItem } from "@/lib/finance/payout-inbox-data";
+import { formatDateCell } from "@/lib/format/date";
 
 export type PayoutAlertResolution = { kind: "resolved" } | { kind: "gone" };
 
 const NETWORK_ERROR = "Нет связи с сервером. Проверьте соединение и повторите";
 
+/** Вид записи в строке «Зарплата: …»: со строчной, «KPI» — прописными. */
 const KIND_LABEL: Record<PayoutAlertItem["kind"], string> = {
-  reconcile: "Сверка с кассой",
-  short: "Выдача по плану",
-  failed: "Выдача по плану",
-  message: "Сообщение менеджерам",
-  transfer: "Выплата переводом",
-  carry: "Перенос остатка",
+  reconcile: "сверка с кассой",
+  short: "выдача по плану",
+  failed: "выдача по плану",
+  message: "сообщение менеджерам",
+  transfer: "выплата переводом",
+  carry: "перенос остатка",
   kpi: "KPI старших",
-  kpi_plan: "План продаж",
-  sales_plan: "План продаж",
+  kpi_plan: "план продаж",
+  sales_plan: "план продаж",
 };
 
 /**
@@ -32,13 +34,11 @@ const KIND_LABEL: Record<PayoutAlertItem["kind"], string> = {
  * Карточки сверки, переводов и переноса закрываются и сами, когда причина
  * уходит.
  */
-export function PayoutAlertCard({ item, canResolve, onResolved, today }: {
+export function PayoutAlertCard({ item, canResolve, onResolved }: {
   item: PayoutAlertItem;
   /** Право на выплаты зарплаты в заведении. */
   canResolve: boolean;
   onResolved: (result: PayoutAlertResolution) => void;
-  /** Сегодня `YYYY-MM-DD` в поясе аккаунта. */
-  today: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export function PayoutAlertCard({ item, canResolve, onResolved, today }: {
       <div className="min-w-0 space-y-1">
         <h2 className="break-words text-xl font-semibold tracking-normal">{item.title}</h2>
         <p className="text-[13px] text-muted-foreground">
-          Зарплата · {KIND_LABEL[item.kind]} · {formatDay(date, today)}
+          Зарплата: {KIND_LABEL[item.kind]}, {formatDateCell(date)}
         </p>
       </div>
 
@@ -132,10 +132,4 @@ export function PayoutAlertCard({ item, canResolve, onResolved, today }: {
       </div>
     </section>
   );
-}
-
-/** «05.12»; год дописывается, только если он не текущий. */
-function formatDay(day: string, today: string): string {
-  const [y, m, d] = day.split("-");
-  return y === today.slice(0, 4) ? `${d}.${m}` : `${d}.${m}.${y}`;
 }

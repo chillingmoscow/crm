@@ -4,14 +4,14 @@ import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { financeSource } from "@/lib/sales/finance-source";
-import { cashMovementDefaults, normalizeCashMovements } from "@/lib/sales/cash-movements";
+import { cashMovementDefaults, normalizeCashMovements, tipsRegExp } from "@/lib/sales/cash-movements";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { attention, closeAlert, closePlanAlerts, raiseAlert } from "./payout-alerts";
 import { carryAlert, kpiAlert, reconcileAlert, rub, salesPlanAlert, transferAlert } from "./payout-alert-text";
 import { permissionRecipients } from "@/lib/notifications/recipients";
 import { KPI_START } from "./kpi";
 import { kpiMonthPeople, reviewNeedsRecount, termsWithPlan } from "./kpi-month";
-import { carryItems, carryWaiting } from "./payout-carry";
+import { carryItems, carryWaiting, lateCarryTarget } from "./payout-carry";
 import {
   buildContext,
   cashPlan,
@@ -33,7 +33,8 @@ import { loadVenuePayoutData } from "./payout-source";
 //
 // 1. Сверка: выдача наличными за прошлые дни ↔ изъятие из кассы Quick Resto.
 // 2. Выплаты переводом: окно прошло, а выплаты за месяц нет.
-// 3. Автоперенос остатка месяца после второй выплаты.
+// 3. Автоперенос остатка месяца после второй выплаты и поправок, которые внесли
+//    в месяц уже после него: месяцы не закрываются.
 // 4. Дни выплат по графику: план, который ещё идёт, сверяется с расписанием
 //    (замены, пропущенная вчера выдача), чтобы главная и план с утра
 //    показывали верный день, даже если план никто не открывал.
@@ -91,10 +92,11 @@ async function movementPatterns(s: VenueHandle) {
   const config = r.error ? {} : (r.data?.[0]?.config ?? {});
   const pick = (key: "tipsPattern" | "safePattern" | "taxiPattern") => {
     const value = config[key];
+    const compile = (source: string) => (key === "tipsPattern" ? tipsRegExp(source) : new RegExp(source, "iu"));
     try {
-      return new RegExp(typeof value === "string" && value ? value : cashMovementDefaults[key], "iu");
+      return compile(typeof value === "string" && value ? value : cashMovementDefaults[key]);
     } catch {
-      return new RegExp(cashMovementDefaults[key], "iu");
+      return compile(cashMovementDefaults[key]);
     }
   };
   return { tips: pick("tipsPattern"), other: [pick("safePattern"), pick("taxiPattern")] };
@@ -352,20 +354,91 @@ async function carry(s: VenueHandle, initial: PayoutSourceData, today: string, v
       continue;
     }
     if (today < addDays(p.window_to, CARRY_GRACE_DAYS)) continue;
-    const text = carryAlert(p.month, reasons.map((r) => ({
-      name: r.employee_id ? (names.get(r.employee_id) ?? "Сотрудник") : "Весь план",
-      reason: r.reason,
-    })));
-    // Ключ — план и набор причин: закрытая «Всё верно» карточка молчит, пока
-    // причины те же, а новая причина — новая карточка (старая закрывается).
-    const key = `${p.id}:${createHash("md5").update(text.lines.join("\n")).digest("hex").slice(0, 12)}`;
-    await closePlanAlerts(s, "carry", p.id, key);
-    const seen = await attention(
-      s,
-      { kind: "carry", key, planId: p.id, ...text },
-      `Зарплата, ${venueName}: ${text.title}. Подробности — в «Финансы → На разбор».`,
-    );
-    if (!seen.seen) out.unseen = true;
+    await raiseCarry(s, p, reasons, names, venueName, out);
+  }
+}
+
+/** Карточка «Перенос остатка ждёт» с причинами по сотрудникам. */
+async function raiseCarry(
+  s: VenueHandle,
+  p: { id: string; month: string },
+  reasons: { employee_id: string | null; reason: string }[],
+  names: Map<string, string>,
+  venueName: string,
+  out: CheckResult,
+) {
+  const text = carryAlert(p.month, reasons.map((r) => ({
+    name: r.employee_id ? (names.get(r.employee_id) ?? "Сотрудник") : "Весь план",
+    reason: r.reason,
+  })));
+  // Ключ — план и набор причин: закрытая «Всё верно» карточка молчит, пока
+  // причины те же, а новая причина — новая карточка (старая закрывается).
+  const key = `${p.id}:${createHash("md5").update(text.lines.join("\n")).digest("hex").slice(0, 12)}`;
+  await closePlanAlerts(s, "carry", p.id, key);
+  const seen = await attention(
+    s,
+    { kind: "carry", key, planId: p.id, ...text },
+    `Зарплата, ${venueName}: ${text.title}. Подробности — в «Финансы → На разбор».`,
+  );
+  if (!seen.seen) out.unseen = true;
+}
+
+/**
+ * Поправки после переноса. Остаток месяца переносится один раз на план, но сам
+ * месяц остаётся открытым: разница, которая появилась позже, уходит в месяц
+ * после последнего перенесённого — туда, где вторая выплата ещё впереди.
+ * Данные читаем заново: их мог изменить основной перенос этого же утра.
+ */
+async function carryLate(s: VenueHandle, _data: PayoutSourceData, _today: string, venueName: string, out: CheckResult) {
+  const plans = await s.admin
+    .from<{ id: string; month: string }[]>("payroll_payout_plans")
+    .select("id,month")
+    .eq("account_id", s.accountId)
+    .eq("venue_id", s.venueId)
+    .eq("schedule", "main")
+    .eq("payout_no", 2)
+    .eq("state", "approved")
+    .not("carried_at", "is", null)
+    .order("month", { ascending: true });
+  if (plans.error) throw new Error(plans.error.message);
+  const target = lateCarryTarget((plans.data ?? []).map((p) => p.month));
+  if (!target) return;
+  const data = await loadVenuePayoutData(s.admin, s.accountId, s.venueId);
+  const names = new Map(data.employees.map((e) => [e.id, e.name]));
+  for (const p of plans.data ?? []) {
+    const rows = await planRows(s, p.id);
+    const { items, held } = carryItems(data, p.month, rows.map((row) => row.employee_id), target);
+    let reasons: { employee_id: string | null; reason: string }[] = [];
+    let carried: CarryResponse["carried"] = [];
+    if (items.length || held.length) {
+      const r = await s.admin.rpc("payroll_payout_carry_late_system", {
+        p_account: s.accountId,
+        p_venue: s.venueId,
+        p_plan: p.id,
+        p_to: target,
+        p_items: [...items, ...held],
+      });
+      if (r.error) {
+        reasons = [{ employee_id: null, reason: errorText(r.error, "перенос не удался, повторим завтра") }];
+      } else {
+        const response = r.data as Omit<CarryResponse, "done">;
+        carried = response.carried;
+        reasons = response.blocked.map((b) => ({ employee_id: b.employee_id, reason: errorText({ message: b.reason }, "перенос не удался, повторим завтра") }));
+      }
+    }
+    if (carried.length) {
+      await payoutAudit(s, null, "payroll.payout_plan.carried", p.id, {
+        month: p.month,
+        to_month: target,
+        late: true,
+        lines: carried.map((c) => ({ employee_id: c.employee_id, name: names.get(c.employee_id) ?? "Сотрудник", amount: Number(c.amount) })),
+        total: money(carried.reduce((sum, c) => sum + Number(c.amount), 0)),
+        automatic: true,
+      }).catch(() => console.error(`[payroll-payout-check] ${s.venueId}: журнал переноса не записан`));
+      out.carried.push({ planId: p.id, people: carried.length, done: !reasons.length });
+    }
+    if (reasons.length) await raiseCarry(s, p, reasons, names, venueName, out);
+    else await closePlanAlerts(s, "carry", p.id);
   }
 }
 
@@ -528,7 +601,7 @@ export async function runPayoutChecks(now = new Date()): Promise<CheckResult[]> 
       continue;
     }
     // Каждая проверка — отдельно: сбой Quick Resto не мешает переносу.
-    for (const [label, step] of [["сверка", reconcile], ["переводы", checkTransfers], ["перенос", carry], ["планы и KPI", checkPlansAndKpi], ["дни", followDays]] as const) {
+    for (const [label, step] of [["сверка", reconcile], ["переводы", checkTransfers], ["перенос", carry], ["поправки после переноса", carryLate], ["планы и KPI", checkPlansAndKpi], ["дни", followDays]] as const) {
       try {
         await step(s, data, today, venueName, out);
       } catch (e) {

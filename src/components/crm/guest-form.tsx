@@ -66,8 +66,10 @@ function birthdayIso(d: Draft): string {
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
-function Field({ label, hint, error, id, className, children }: {
+function Field({ label, labelHidden = false, hint, error, id, className, children }: {
   label: string;
+  /** Подпись не рисуется: её повторил бы заголовок раздела. Имя поля для чтения с экрана — у самого поля. */
+  labelHidden?: boolean;
   hint?: string;
   /** Ошибка у поля — красной строкой вместо подсказки. */
   error?: string | null;
@@ -79,7 +81,7 @@ function Field({ label, hint, error, id, className, children }: {
 }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-2 text-sm", className)}>
-      {id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
+      {labelHidden ? null : id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
       {children}
       {error ? (
         <span role="alert" className="text-xs text-destructive">{error}</span>
@@ -149,8 +151,9 @@ function OneOf({ label, value, options, onChange }: {
   );
 }
 
-function ManyOf({ label, value, options, onChange, disabled, hint }: {
+function ManyOf({ label, labelHidden, value, options, onChange, disabled, hint }: {
   label: string;
+  labelHidden?: boolean;
   value: string[] | undefined;
   options: readonly string[];
   onChange: (v: string[]) => void;
@@ -159,7 +162,7 @@ function ManyOf({ label, value, options, onChange, disabled, hint }: {
 }) {
   const all = withCurrent(options, value);
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} labelHidden={labelHidden} hint={hint}>
       <MultiOptionPicker
         label={label}
         options={all.map((o) => ({ id: o, label: o }))}
@@ -334,7 +337,7 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
     >
       {rows.length === 0 && !other && legacyChannels.length === 0 && <p className="text-sm text-muted-foreground">Контактов пока нет</p>}
       {rows.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3 sm:gap-2">
           {rows.map((r) => {
             const label = CONTACT_LABEL[r.kind];
             const liked = preferred.has(label);
@@ -342,8 +345,9 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
             const incomplete = r.kind === "phone" && partial.has(r.key);
             return (
               <div key={r.key} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
+                {/* На телефоне подпись строкой выше: рядом с ней номер не помещался. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+                  <span className="flex w-full shrink-0 items-center gap-2 sm:w-28 text-sm text-muted-foreground">
                     {ICON[r.kind]}
                     {label}
                   </span>
@@ -401,9 +405,9 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
                     <X />
                   </Button>
                 </div>
-                {incomplete && <p role="alert" className="pl-[120px] text-xs text-destructive">Допишите телефон или удалите строку</p>}
+                {incomplete && <p role="alert" className="text-xs sm:pl-[120px] text-destructive">Допишите телефон или удалите строку</p>}
                 {isLogin(r.kind) && r.value.length >= 200 && (
-                  <p className="pl-[120px] text-xs text-muted-foreground">Не больше 200 знаков</p>
+                  <p className="text-xs sm:pl-[120px] text-muted-foreground">Не больше 200 знаков</p>
                 )}
               </div>
             );
@@ -612,6 +616,7 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
         <Section title="Исключения из правил">
           <ManyOf
             label="Исключения из правил"
+            labelHidden
             value={draft.benefits}
             options={GUEST_BENEFITS}
             onChange={(v) => set("benefits", v)}

@@ -4,6 +4,8 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
+import { HydrationSlot } from "./hydration-slot";
+
 /**
  * Мягкая смена страницы (docs/motion.md, «Переход между страницами»).
  *
@@ -60,7 +62,7 @@ export function PageTransition({
 
   return (
     <main ref={ref} className={cn(className)}>
-      {children}
+      <HydrationSlot>{children}</HydrationSlot>
     </main>
   );
 }

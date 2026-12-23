@@ -126,7 +126,7 @@ const labels: Record<ColKey, string> = {
 const activityColumns: ColKey[] = ["operations", "lastDate", "expense", "income"];
 const columnConfig = [
   { id: "name", defaultSize: 300 },
-  { id: "inn", defaultSize: 140 },
+  { id: "inn", defaultSize: 156 },
   { id: "status", defaultSize: 130 },
   // Группы остались для правил разнесения; статус и тип — основная разбивка.
   { id: "group", defaultSize: 170, defaultVisible: false },
@@ -425,13 +425,14 @@ export function CounterpartiesClient({
     {
       id: "inn",
       header: labels.inn,
-      size: 140,
-      minSize: 120,
+      // 12 цифр ИНН предпринимателя помещаются целиком и при самом узком столбце.
+      size: 156,
+      minSize: 148,
       accessorFn: (row) => row.inn ?? undefined,
       sortUndefined: "last",
       cell: ({ row }) =>
         row.original.inn ? (
-          <span className="block truncate tabular-nums" data-tip={row.original.kpp ? `КПП ${row.original.kpp}` : undefined}>
+          <span className="whitespace-nowrap tabular-nums" data-tip={row.original.kpp ? `КПП ${row.original.kpp}` : undefined}>
             {row.original.inn}
           </span>
         ) : (
@@ -723,7 +724,33 @@ export function CounterpartiesClient({
           onRowClick={(row) => router.push(cardHref(row.original.id))}
           totals={totals}
           empty={null}
-          mobile={{ label: "Карточки контрагентов", nameColumn: "name" }}
+          mobile={{
+            label: "Карточки контрагентов",
+            nameColumn: "name",
+            row: (item) => {
+              const status = COUNTERPARTY_STATUSES.find((s) => s.value === item.status);
+              return {
+                title: item.name,
+                value: showActivity && item.expenseTotal ? <Money value={item.expenseTotal} /> : null,
+                meta: [
+                  item.archivedAt
+                    ? `в архиве с ${formatDateCell(item.archivedAt)}`
+                    : (item.groupName ?? LEGAL_FORM_LABELS[item.legalForm]),
+                  item.contactPerson ?? (item.phone ? formatPhoneDisplay(item.phone) : null),
+                  item.certificateAlert ? (
+                    <span
+                      className={
+                        item.certificateAlert === "expired" ? "text-destructive" : "text-amber-700 dark:text-amber-400"
+                      }
+                    >
+                      {item.certificateAlert === "expired" ? "сертификат просрочен" : "сертификат истекает"}
+                    </span>
+                  ) : null,
+                ],
+                status: status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null,
+              };
+            },
+          }}
         />
         <TablePagination
           pageIndex={st.pagination.pageIndex}
@@ -817,7 +844,7 @@ export function CounterpartiesClient({
               canManage ? (
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                   <Plus className="size-4" />
-                  Новый контрагент
+                  <span className="max-sm:sr-only">Новый контрагент</span>
                 </Button>
               ) : null
             }
@@ -914,7 +941,7 @@ export function CounterpartiesClient({
       ) : null}
 
       {/* Пока считается новый период, старые цифры приглушены. */}
-      <div aria-busy={periodPending} className={cn("min-w-0 transition-opacity", periodPending && "opacity-60")}>
+      <div aria-busy={periodPending} className={cn("min-w-0 space-y-4 transition-opacity", periodPending && "opacity-60")}>
         {body}
       </div>
 

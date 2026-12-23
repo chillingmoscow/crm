@@ -172,7 +172,7 @@ export function PhoneMatchesClient({
           className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm"
         >
           <p className="min-w-0 flex-1">{loadError}</p>
-          <Button variant="outline" size="sm" className="h-8" disabled={reloading} onClick={() => void reload()}>
+          <Button variant="outline" size="sm" className="h-8 [@media(pointer:coarse)]:h-10" disabled={reloading} onClick={() => void reload()}>
             Повторить
           </Button>
         </div>
@@ -347,7 +347,7 @@ function Side({ guest }: { guest: GuestPhoneMatchSide }) {
   );
 }
 
-/** «№ 3378, 2 чека на 8 330 ₽, последний 05.06.2022» или «№ 963, чеков не было». */
+/** «№ 3378, 2 чека на 8 330 ₽, последний 5 июн 2022» или «№ 963, чеков не было». */
 function qrCardText(card: GuestQrCard) {
   if (card.checks === 0) return `№ ${card.qrId}, чеков не было`;
   const last = card.lastCheckAt ? formatDateCell(card.lastCheckAt) : null;

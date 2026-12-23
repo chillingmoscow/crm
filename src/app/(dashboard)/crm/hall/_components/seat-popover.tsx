@@ -9,6 +9,7 @@ import { checksCount } from "@/lib/hall/open-orders";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
+import { formatRub } from "@/components/shared/money";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -135,7 +136,7 @@ export function SeatPopover({
     },
     ...(table.console ? [{ key: "console", icon: <Gamepad2 />, text: table.console.toUpperCase() }] : []),
     ...(table.isVip
-      ? [{ key: "vip", icon: <Crown />, text: table.vipHourPrice ? `VIP · ${table.vipHourPrice.toLocaleString("ru-RU")} ₽/ч` : "VIP" }]
+      ? [{ key: "vip", icon: <Crown />, text: table.vipHourPrice ? `VIP · ${formatRub(table.vipHourPrice)}/ч` : "VIP" }]
       : []),
   ];
 
@@ -213,7 +214,7 @@ export function SeatPopover({
             ))}
           </div>
         </div>
-        <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 shrink-0" aria-label="Закрыть" onClick={onClose}>
+        <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 [@media(pointer:coarse)]:size-10 shrink-0" aria-label="Закрыть" onClick={onClose}>
           <X />
         </Button>
       </div>
@@ -562,7 +563,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                     <span className="line-clamp-2 break-words text-sm font-medium">{g.name}</span>
                     <GuestMarks guest={g} />
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
+                  <span className="block break-words text-xs text-muted-foreground">
                     {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
                   </span>
                   <GuestBriefLine guest={g} />
@@ -588,7 +589,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
           <GuestMarks guest={guest} />
           <GuestHitStatus guest={guest} />
         </div>
-        <div className="truncate text-xs text-muted-foreground">
+        <div className="break-words text-xs text-muted-foreground">
           {[guest.phone && formatPhoneDisplay(guest.phone), guestVisitsText(guest.stats), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]
             .filter(Boolean)
             .join(" · ")}
@@ -601,7 +602,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
           </div>
         )}
       </div>
-      <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Выбрать другого гостя" onClick={onClear}>
+      <Button variant="ghost" size="icon" className="size-8 [@media(pointer:coarse)]:size-10 shrink-0" aria-label="Выбрать другого гостя" onClick={onClear}>
         <X />
       </Button>
     </div>

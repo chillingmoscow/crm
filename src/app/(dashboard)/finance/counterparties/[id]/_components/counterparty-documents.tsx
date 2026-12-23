@@ -184,7 +184,7 @@ export function CounterpartyDocuments({
                 <Loader2 className="size-4 animate-spin" />
               </span>
               <div className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{name}</span>
+                <span className="block break-words text-sm font-medium">{name}</span>
                 <span className="block text-xs text-muted-foreground">Загружаем…</span>
               </div>
             </li>
@@ -355,8 +355,7 @@ function DocumentRow({
             <button
               type="button"
               onClick={onOpen}
-              className="block max-w-full truncate text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={doc.name}
+              className="block max-w-full break-words text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
             >
               {doc.name}
             </button>

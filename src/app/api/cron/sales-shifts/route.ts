@@ -39,13 +39,14 @@ import { refreshDueGuestMetrics } from "@/lib/guests/metrics";
 import { processDueBotSync } from "@/lib/guests/bot-sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
+import { runStockActsStep } from "@/lib/stock/acts/runtime";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
 import { runFirstOpenOrdersTick, runSecondOpenOrdersTick } from "@/lib/hall/open-orders-sync";
 import type { OpenOrdersTotal } from "@/lib/hall/open-orders";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-/** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
+/** Бюджет полосы тика: полосы с циклом и бюджетом (3–11) не начинают новую часть после
  * него. Тик ручного чтения гостей полосу не запускает (см. MANUAL_GUEST_BUDGET_MS). */
 const LANE_BUDGET_MS = 25000;
 /**
@@ -258,6 +259,24 @@ export async function POST(request: NextRequest) {
         error instanceof Error ? error.message : error,
       );
     }
+    // Акты списания из Sheerly (src/lib/stock/acts): досылка черновиков в Quick Resto, сверка
+    // статусов (провели или удалили прямо в Quick Resto) и уборка черновиков удалённых актов.
+    // Шаг, не полоса: ротацию не занимает и идёт после ответа тика (`after()`, как гости из
+    // бота) — ни ответ, ни бюджет полосы он не задерживает. Бюджет — 20 с от начала самого
+    // шага (STOCK_ACTS_STEP_BUDGET_MS): ответ тика бывает почти в минуту, и срок от начала
+    // тика оставлял бы шагу ноль. Наложение на следующий тик безопасно — операции над одним
+    // актом идут по очереди. Сбой пишется в лог и тик не роняет.
+    after(async () => {
+      try {
+        const r = await runStockActsStep();
+        if (r.checked + r.posted + r.unposted + r.deleted + r.sent + r.sendFailed + r.removed + r.errors + r.venueErrors > 0)
+          console.log(
+            `[stock-acts] заведений ${r.venues}, проверено ${r.checked}, проведено в Quick Resto ${r.posted}, отмена проведения в Quick Resto ${r.unposted}, удалено ${r.deleted}, отправлено ${r.sent}, не отправлено ${r.sendFailed}, черновиков убрано ${r.removed}, сбоев ${r.errors + r.venueErrors}, отложено ${r.deferred}`,
+          );
+      } catch (error) {
+        console.error("[stock-acts] шаг сверки актов:", error instanceof Error ? error.message : error);
+      }
+    });
     // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: пока ручное задание
     // живо, тик отдан ему (части подряд до MANUAL_GUEST_BUDGET_MS), полоса ждёт следующего
     // тика, ротация не сдвигается. Пока синк номенклатуры занимает тик, ручное чтение ждёт.
@@ -452,12 +471,21 @@ export async function POST(request: NextRequest) {
         }
       }
     } else if (lane === 3) {
-      try {
-        const r = await processStockWriteoff();
-        if (!r.idle) stockSlices++;
-        if (r.error) stockErrors++;
-      } catch {
-        stockErrors++;
+      // Списания: акты месяца подряд. По одному акту за ход (раз в 12 тиков) месяц
+      // обновлялся почти сутки, а журнал всё это время показывал прежние суммы.
+      while (Date.now() - started < LANE_BUDGET_MS && stockSlices < 100) {
+        try {
+          const r = await processStockWriteoff();
+          if (r.idle) break;
+          stockSlices++;
+          if (r.error) {
+            stockErrors++;
+            break;
+          }
+        } catch {
+          stockErrors++;
+          break;
+        }
       }
     } else if (lane === 2) {
       try {

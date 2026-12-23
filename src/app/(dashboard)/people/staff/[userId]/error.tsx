@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /** Ошибка загрузки карточки сотрудника: остаёмся в рамке раздела, есть повтор. */
 export default function StaffCardError({
@@ -18,6 +19,7 @@ export default function StaffCardError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const retry = useErrorRetry(reset);
   // Устаревшая версия приложения после выкладки: перезагружаемся, как и
   // общий обработчик ошибок (src/app/error.tsx).
   useEffect(() => {
@@ -35,7 +37,7 @@ export default function StaffCardError({
             <Button variant="outline" asChild>
               <Link href="/people/staff">К списку сотрудников</Link>
             </Button>
-            <Button onClick={reset}>Повторить</Button>
+            <Button onClick={retry}>Повторить</Button>
           </div>
         }
       />

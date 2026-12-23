@@ -11,6 +11,7 @@ import {
   callQuickRestoBackOfficeData,
   createInventoryItemBackOffice,
   QuickRestoRateLimitError,
+  listRouteCardBackOffice,
 } from "./client.ts";
 
 const URL_UNDER_TEST = "https://id.quickresto.ru/realms/QR/protocol/openid-connect/auth";
@@ -261,3 +262,80 @@ for (const [name, read] of [
     assert.equal(failed, true);
   });
 }
+
+test("техкарта: строки отдаются как есть, чтение до пустой страницы", async (t) => {
+  const pages = [[{ object: { cardProduct: { id: 90 }, cardProductQty: 0.7 } }], [{ cardProduct: null }], []];
+  const starts: string[] = [];
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    starts.push(new URL(url).searchParams.get("start") ?? "");
+    return Promise.resolve(Response.json({ ds: pages[starts.length - 1] ?? [] }));
+  });
+  const rows = await listRouteCardBackOffice({
+    layerName: "routecard-rows", authorization: "Bearer hidden", timeZoneOffset: -180,
+    productClassName: "x.SemiProduct", productId: 1231,
+  });
+  // Строку, которую разбор не понял бы, чтение не отбрасывает и не роняет.
+  assert.deepEqual(rows, [{ cardProduct: { id: 90 }, cardProductQty: 0.7 }, { cardProduct: null }]);
+  assert.deepEqual(starts, ["0", "150", "300"]);
+});
+
+test("финальное ревью II п. 13: техкарта на потолке страниц — ошибка, а не обрезанный состав", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", () => {
+    calls += 1;
+    return Promise.resolve(Response.json([{ cardProduct: { id: calls }, cardProductQty: 1 }]));
+  });
+  await assert.rejects(
+    listRouteCardBackOffice({
+      layerName: "routecard-cap", authorization: "Bearer hidden", timeZoneOffset: -180,
+      productClassName: "x.SemiProduct", productId: 1231,
+    }),
+    /Не удалось прочитать техкарту Quick Resto до конца/,
+  );
+  assert.equal(calls, 20);
+});
+
+test("остатки склада читаются одним запросом: на любую «страницу» Quick Resto отдаёт весь список", async () => {
+  const { listStoreStockBackOffice } = await import("./client.ts");
+  const real = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    urls.push(String(url));
+    const rows = [
+      { productId: 2376, productQuantityMU: 2 },
+      { productId: 2841, productQuantityMU: 0 },
+      { productId: 5, productQuantityMU: null },
+    ];
+    return new Response(JSON.stringify({ ds: rows.map((object) => ({ object })) }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const stock = await listStoreStockBackOffice({ layerName: "qa", authorization: "Bearer qa", timeZoneOffset: -180, storeExternalId: 16 });
+    assert.deepEqual([...stock], [[2376, 2], [2841, 0]]);
+    assert.equal(urls.length, 1);
+    assert.match(urls[0], /ownerContextId=16/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("расход приготовления читается одним запросом: Quick Resto не листает его и отдаёт заново на любой start", async (t) => {
+  const { readCookingInvoiceBackOffice } = await import("./client.ts");
+  const component = { product: { id: 7 }, productName: "Сахар / Песок", actualAmount: 0.08889, storeQuantity: 2.79975 };
+  const calls: Array<{ path: string; start: string | null }> = [];
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    const u = new URL(url);
+    const start = u.searchParams.get("start");
+    calls.push({ path: u.pathname, start });
+    if (u.pathname.endsWith("/read")) return Promise.resolve(Response.json({ id: 11084, documentNumber: "ПР799" }));
+    if (u.pathname.includes("items.cooking.components/select"))
+      return Promise.resolve(Response.json({ ds: [{ object: { ...component, id: 0 } }] }));
+    return Promise.resolve(Response.json({ ds: start === "0" ? [{ object: { id: 1, actualAmount: 0.1 } }] : [] }));
+  });
+  const doc = await readCookingInvoiceBackOffice({
+    layerName: "cooking-components", authorization: "Bearer hidden", timeZoneOffset: -180, documentId: 11084,
+  });
+  assert.equal(doc.components.length, 1);
+  assert.equal(doc.components[0].actualAmount, 0.08889);
+  assert.equal(calls.filter((c) => c.path.includes("items.cooking.components/select")).length, 1);
+  assert.equal(doc.invoiceItems.length, 1);
+});

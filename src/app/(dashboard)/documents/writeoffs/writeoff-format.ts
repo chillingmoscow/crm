@@ -1,15 +1,17 @@
 import type { StatusTone } from "@/components/ui/status-badge";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { withoutNumberSign } from "@/lib/format/number";
 import {
   filterWriteoffs,
   type WriteoffPoolFilter,
-  type WriteoffRow,
 } from "@/lib/stock/writeoff-view";
+import type { JournalRow } from "@/lib/stock/writeoff-acts";
 
 /** Тон статуса акта или записи: один для таблицы, карточек и панели. */
 export function writeoffStatusTone(status: string): StatusTone {
   if (status === "Проведён") return "success";
-  if (status.startsWith("Удал") || status === "Нет в источнике") return "danger";
+  // Пропал в Quick Resto — стоит проверить, но срочного действия нет; удалённый никого не ждёт.
+  if (status === "Нет в источнике") return "warning";
   return "neutral";
 }
 
@@ -50,27 +52,28 @@ export function writeoffStamp(value: string, timeZone: string): string {
 }
 
 /**
- * Условия списка поверх общего `filterWriteoffs`: «» у типа и разнесения —
+ * Условия списка поверх общего `filterWriteoffs`: «» у плательщика —
  * «не выбрано». Поиск дополнительно находит акт по его номеру в Quick Resto
  * (`external_id`), который в общий поиск не входит.
  */
 export function applyWriteoffConditions(
-  rows: WriteoffRow[],
+  rows: JournalRow[],
   month: string,
-  kind: string,
   pool: WriteoffPoolFilter | "",
   search: string,
-): WriteoffRow[] {
-  const base = filterWriteoffs(rows, month, kind || "all", "", pool || "all");
-  const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+): JournalRow[] {
+  const base: JournalRow[] = filterWriteoffs(rows, month, "", pool || "all");
+  const needle = withoutNumberSign(search).normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   if (!needle) return base;
   const hits = new Set(
-    filterWriteoffs(base, month, "all", search, "all").map((r) => r.id),
+    filterWriteoffs(base, month, search, "all").map((r) => r.id),
   );
   return base.filter(
     (r) =>
       hits.has(r.id) ||
-      (!!r.native && String(r.native.external_id).includes(needle)),
+      (!!r.native && String(r.native.external_id).includes(needle)) ||
+      (!!r.act &&
+        [r.act.author.name, ...r.act.lines.map((l) => l.name)].join(" ").toLocaleLowerCase("ru-RU").includes(needle)),
   );
 }
 

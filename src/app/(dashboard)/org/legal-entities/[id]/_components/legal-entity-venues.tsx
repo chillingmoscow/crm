@@ -106,9 +106,9 @@ export function LegalEntityVenues({
                       }
                       className="flex w-full flex-col items-start gap-0.5 rounded-md px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
                     >
-                      <span className="w-full truncate">{v.name}</span>
+                      <span className="w-full break-words">{v.name}</span>
                       {current ? (
-                        <span className="w-full truncate text-xs text-muted-foreground">
+                        <span className="w-full break-words text-xs text-muted-foreground">
                           Сейчас: {current}
                         </span>
                       ) : null}
@@ -132,7 +132,7 @@ export function LegalEntityVenues({
               <VenueTile />
               <Link
                 href={`/org/venues/${v.id}`}
-                className="min-w-0 flex-1 truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
+                className="min-w-0 flex-1 break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
                 data-tip={v.name}
               >
                 {v.name}

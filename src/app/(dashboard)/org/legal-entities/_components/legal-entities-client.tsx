@@ -263,7 +263,7 @@ export function LegalEntitiesClient({
   const createButton = canManage ? (
     <Button size="sm" className="h-9 gap-2" onClick={() => setCreateOpen(true)}>
       <Plus className="size-4" />
-      Добавить юрлицо
+      <span className="max-sm:sr-only">Добавить юрлицо</span>
     </Button>
   ) : null;
 
@@ -419,7 +419,26 @@ export function LegalEntitiesClient({
             sortable={sortFields}
             onRowClick={(row) => router.push(`/org/legal-entities/${row.original.id}`)}
             empty={null}
-            mobile={{ label: "Карточки юрлиц", nameColumn: "name" }}
+            mobile={{ label: "Карточки юрлиц", nameColumn: "name",
+              row: (r) => ({
+                media: (
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <FileBadge2 className="size-4" />
+                  </span>
+                ),
+                title: displayName(r),
+                meta: [
+                  LEGAL_FORM_LABELS[r.legal_form],
+                  r.inn ? `ИНН ${r.inn}` : null,
+                  r.tax_system ? TAX_SYSTEM_SHORT[r.tax_system] : null,
+                  r.venues.length === 1
+                    ? r.venues[0]
+                    : r.venues.length > 1
+                      ? countRu(r.venues.length, "заведение", "заведения", "заведений")
+                      : null,
+                ],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

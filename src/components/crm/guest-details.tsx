@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { CONTACT_LABEL, splitContacts, type ContactKind } from "@/lib/guests/options";
-import { formatGuestBirthday } from "@/lib/guests/source";
+import { formatGuestBirthday } from "@/lib/guests/card";
 import type { GuestDetail, GuestFriend, GuestNote } from "@/lib/guests/types";
 import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "./guest-notes";
 import { cn } from "@/lib/utils";

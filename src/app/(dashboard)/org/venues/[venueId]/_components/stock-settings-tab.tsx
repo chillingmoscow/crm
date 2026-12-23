@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { DatePicker } from "@/components/ui/date-picker";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { formatRub } from "@/components/shared/money";
 import { useSaveSection } from "@/components/shared/save-bar";
@@ -83,10 +84,10 @@ function ShareSummary({
             >
               <Link
                 href={`/people/departments/${d.id}`}
-                className="min-w-0 truncate transition-colors duration-200 hover:text-brand"
+                className="min-w-0 break-words transition-colors duration-200 hover:text-brand"
               >
                 {d.name}
-                {d.archived_at ? " · в архиве" : ""}
+                {d.archived_at ? " (в архиве)" : ""}
               </Link>
               <span className="w-14 text-right tabular-nums">
                 {shares[i].participates
@@ -176,9 +177,8 @@ function RulesForm({
   const blocked =
     form.companyAllowance === null || form.ingredientTolerance === null
       ? "Укажите лимит и погрешность"
-      : !form.reason.trim()
-        ? "Укажите основание изменения"
-        : null;
+      : (amountsError(form.companyAllowance, form.ingredientTolerance) ??
+        (!form.reason.trim() ? "Укажите основание изменения" : null));
 
   async function save() {
     if (!canEdit || blocked) return false;

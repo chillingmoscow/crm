@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { HardDeleteConfirmDialog } from "@/components/shared/hard-delete-confirm-dialog";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState } from "@/components/shared/table";
 import { unwrapAction } from "@/lib/actions/result";
+import { formatMoney } from "@/lib/format/amount";
 import { countRu } from "@/lib/format/plural";
 import { capacityText } from "@/lib/hall/capacity";
 import type { QuickRestoTableOption } from "@/lib/hall/quickresto-tables-parse";
@@ -217,8 +218,8 @@ export function VenueTablesTab({
         header: LABELS.name,
         minSize: MIN_SIZE.name,
         cell: ({ row }) => (
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate">{row.original.name}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="max-w-full truncate" data-tip={row.original.name}>{row.original.name}</span>
             {row.original.archived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
           </span>
         ),
@@ -237,12 +238,12 @@ export function VenueTablesTab({
           const t = row.original;
           if (!t.isVip && !t.console) return <span className="text-muted-foreground">—</span>;
           return (
-            <span className="flex min-w-0 items-center gap-1.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {t.isVip ? <StatusBadge tone="accent">VIP</StatusBadge> : null}
               {t.console ? <StatusBadge tone="neutral">{t.console.toUpperCase()}</StatusBadge> : null}
               {t.isVip && t.vipHourPrice != null ? (
-                <span className="truncate whitespace-nowrap tabular-nums text-muted-foreground">
-                  {t.vipHourPrice.toLocaleString("ru-RU")} ₽/ч
+                <span className="whitespace-nowrap tabular-nums text-muted-foreground">
+                  {formatMoney(t.vipHourPrice)}/ч
                 </span>
               ) : null}
             </span>
@@ -537,7 +538,19 @@ export function VenueTablesTab({
               </span>
             ),
           }}
-          mobile={{ label: "Столы заведения", nameColumn: "name", actionsPlacement: "footer" }}
+          mobile={{ label: "Столы заведения", nameColumn: "name", actionsPlacement: "footer",
+            canOpen: (t) => !t.archived,
+            row: (t) => ({
+              title: `${t.code}, ${t.name}`,
+              value: capacityText(t),
+              meta: [
+                t.isVip ? (t.vipHourPrice != null ? `VIP, ${formatMoney(t.vipHourPrice)}/ч` : "VIP") : null,
+                t.console ? t.console.toUpperCase() : null,
+                t.seatingNote,
+                t.archived ? "в архиве" : null,
+              ],
+            }),
+          }}
         />
       )}
 
@@ -766,7 +779,7 @@ export function VenueTablesTab({
           entityGenitive="стол"
           entityName={archiveRow.name}
           impact={[]}
-          description="Стол пропадёт из выбора при записи гостей, брони на него сохранятся. Вернуть его можно в списке: включите «Показывать архивные»."
+          description="Стол пропадёт из выбора при записи гостей, резервы на него сохранятся. Вернуть его можно в списке: включите «Показывать архивные»."
           onConfirm={async () => {
             const res = await archiveVenueTable(venueId, archiveRow.id);
             if (!res.ok) return { error: res.error };

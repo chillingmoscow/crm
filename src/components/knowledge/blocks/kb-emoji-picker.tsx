@@ -7,6 +7,7 @@ import type { Theme as EmojiTheme, EmojiClickData } from "emoji-picker-react";
 import { Theme as EmojiThemeEnum } from "emoji-picker-react";
 import { useTheme } from "next-themes";
 
+import { Skeleton } from "@/components/ui/skeleton";
 import type { BlockNoteEditor } from "@blocknote/core";
 
 // emoji-picker-react ~16KB gzip + sprite-данные. SSR-skip + lazy чтобы
@@ -14,9 +15,7 @@ import type { BlockNoteEditor } from "@blocknote/core";
 const EmojiPicker = dynamic(() => import("emoji-picker-react"), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center w-[360px] h-[420px] text-sm text-muted-foreground">
-      Загрузка эмодзи…
-    </div>
+    <Skeleton className="h-[420px] w-[360px] max-w-full" />
   ),
 });
 

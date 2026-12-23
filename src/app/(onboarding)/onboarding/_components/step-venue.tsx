@@ -295,6 +295,7 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
                   <div key={key} className="flex items-center gap-3">
                     <span className="w-7 text-sm font-medium text-muted-foreground shrink-0">{label}</span>
                     <Switch
+                      aria-label={`${label}: рабочий день`}
                       checked={!isClosed}
                       onCheckedChange={() => toggleDay(key)}
                     />

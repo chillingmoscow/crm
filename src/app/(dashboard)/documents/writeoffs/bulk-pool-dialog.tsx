@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { countRu } from "@/lib/format/plural";
+import { sortEmployees } from "@/lib/people/employee-order";
 import type { WriteoffPoolAssignment } from "@/lib/stock/writeoff-pools";
 import type { WriteoffPoolTargets } from "./actions";
 import { poolNames } from "./pool-section";
@@ -15,7 +16,7 @@ const acts = (n: number) => countRu(n, "акт", "акта", "актов");
 /**
  * «Кто платит» для выбранных актов. Подтверждение массовой операции (DS «Modal»):
  * называет число актов и условия; ошибка остаётся в диалоге. Выбор тот же, что
- * в карточке акта, но без снятия разнесения: снимают по одному акту.
+ * в карточке акта, но без возврата к автоматическому выбору: он — по одному акту.
  */
 export function BulkPoolDialog({
   open,
@@ -48,7 +49,7 @@ export function BulkPoolDialog({
   const complete =
     noKey || ((pool === "department" || pool === "personal") && !!key);
   const departments = targets.departments.filter((d) => !d.archived);
-  const employees = targets.employees.filter((e) => e.active);
+  const employees = sortEmployees(targets.employees.filter((e) => e.active));
 
   function close(next: boolean) {
     if (busy) return;
@@ -72,7 +73,7 @@ export function BulkPoolDialog({
       setError(
         e instanceof Error && e.message
           ? e.message
-          : "Не удалось разнести акты",
+          : "Не удалось сохранить, кто платит",
       );
     } finally {
       setBusy(false);
@@ -93,8 +94,8 @@ export function BulkPoolDialog({
           Черновики и акты, которых нет в Quick Resto, пропускаются.
         </>
       }
-      confirmLabel={`Разнести ${acts(count)}`}
-      pendingLabel="Разносим…"
+      confirmLabel="Сохранить"
+      pendingLabel="Сохраняем…"
       busy={busy}
       confirmDisabled={!complete}
       error={error}

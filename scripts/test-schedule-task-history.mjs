@@ -1,24 +1,20 @@
-/** Local integration: old returned reports remain accessible in the calendar. */
+/**
+ * Local integration: old unfinished reports stay reachable (docs/handbook/schedule).
+ * Нужны локальный Supabase и запущенное приложение: TEST_SITE_URL, по умолчанию http://localhost:3001.
+ */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
-const env = Object.fromEntries(
-  readFileSync(new URL("../.env.local", import.meta.url), "utf8")
-    .split(/\r?\n/)
-    .filter((l) => /^[A-Z_]+=/.test(l))
-    .map((l) => {
-      const i = l.indexOf("=");
-      return [l.slice(0, i), l.slice(i + 1).replace(/^['"]|['"]$/g, "")];
-    }),
-);
+import { assertLocal, localEnv } from "./local-env.mjs";
+const env = localEnv();
 const site = process.env.TEST_SITE_URL || "http://localhost:3001";
-for (const url of [env.NEXT_PUBLIC_SUPABASE_URL, site])
-  assert(
-    ["localhost", "127.0.0.1"].includes(new URL(url).hostname),
-    "Only a local test environment is allowed",
-  );
+assertLocal(site);
+// До первой записи в базу: без запущенного приложения проверять нечего.
+await fetch(`${site}/login`).catch(() => {
+  console.error(`Приложение не отвечает на ${site}: запустите его или задайте TEST_SITE_URL`);
+  process.exit(2);
+});
 const admin = createClient(
   env.NEXT_PUBLIC_SUPABASE_URL,
   env.SUPABASE_SERVICE_ROLE_KEY,
@@ -45,7 +41,8 @@ const check = (r) => {
   return r.data;
 };
 const definitionId = randomUUID(),
-  returnedId = randomUUID();
+  returnedId = randomUUID(),
+  submittedId = randomUUID();
 try {
   const { user } = check(
     await client.auth.signInWithPassword({
@@ -80,21 +77,32 @@ try {
   check(await admin.from("schedule_task_definitions").insert(definition));
   const date = (days) =>
     new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  const marker = `TEST old returned report ${returnedId}`;
+  const returnedMarker = `TEST old returned report ${returnedId}`;
+  const submittedMarker = `TEST old submitted report ${submittedId}`;
+  // Свой отчёт на приёмку не показывают — сдавшим записан другой сотрудник заведения.
+  const { user_id: colleague } = check(
+    await admin
+      .from("user_venue_roles")
+      .select("user_id")
+      .eq("venue_id", venue)
+      .neq("user_id", user.id)
+      .limit(1)
+      .single(),
+  );
   check(
-    await admin.from("schedule_task_occurrences").insert([
-      {
-        id: returnedId,
+    await admin.from("schedule_task_occurrences").insert(
+      [
+        { id: returnedId, name: returnedMarker, status: "returned", user_id: user.id, business_date: date(45) },
+        { id: submittedId, name: submittedMarker, status: "submitted", user_id: colleague, business_date: date(46) },
+      ].map(({ name, ...row }) => ({
+        ...row,
         venue_id: venue,
         account_id: source.account_id,
         definition_id: definitionId,
-        business_date: date(45),
-        snapshot: { ...definition, name: marker },
-        status: "returned",
-        user_id: user.id,
+        snapshot: { ...definition, name },
         deadline_at: new Date(Date.now() + 86400000).toISOString(),
-      },
-    ]),
+      })),
+    ),
   );
   const cookie = jar.map((c) => `${c.name}=${c.value}`).join("; ");
   const legacy = await fetch(`${site}/schedule?tab=tasks`, {
@@ -110,29 +118,26 @@ try {
     headers: { cookie },
   });
   assert.equal(response.status, 200);
-  assert(
-    (await response.text()).includes(marker),
-    "The pending report outside the 31-day window was omitted",
-  );
-  for (const targetDate of [date(0), date(45)]) {
-    const calendar = await fetch(
-      `${site}/schedule?showTasks=1&date=${targetDate}`,
-      { headers: { cookie } },
-    );
-    assert.equal(calendar.status, 200);
-    const body = await calendar.text();
-    assert(body.includes(marker), "Calendar omitted the old pending report");
-    assert(
-      body.includes("Показать задачи"),
-      "Calendar task display option is missing",
-    );
-  }
+  const tasksPage = await response.text();
+  for (const marker of [returnedMarker, submittedMarker])
+    assert(tasksPage.includes(marker), "The pending report outside the 31-day window was omitted");
+  const calendar = async (day) => {
+    const page = await fetch(`${site}/schedule?showTasks=1&date=${day}`, { headers: { cookie } });
+    assert.equal(page.status, 200);
+    return page.text();
+  };
+  // Отчёты на приёмке — за все дни, с любой недели; остальные задачи — в своей неделе.
+  const current = await calendar(date(0));
+  assert(current.includes(submittedMarker), "Calendar omitted the old report awaiting review");
+  assert(current.includes("Отчёты на приёмке"), "The review queue button is missing");
+  const own = await calendar(date(45));
+  assert(own.includes(returnedMarker), "The report's own week omitted the returned report");
   console.log(
-    "PASS: legacy redirect and template screen; current/historical calendar retains the 45-day-old pending report",
+    "PASS: legacy redirect; tasks screen keeps 45-day-old unfinished reports; review queue is visible from the current week; a returned report stays in its own week",
   );
 } finally {
   check(
-    await admin.from("schedule_task_occurrences").delete().eq("id", returnedId),
+    await admin.from("schedule_task_occurrences").delete().in("id", [returnedId, submittedId]),
   );
   check(
     await admin
@@ -144,7 +149,7 @@ try {
     await admin
       .from("schedule_task_history")
       .delete()
-      .in("entity_id", [definitionId, returnedId]),
+      .in("entity_id", [definitionId, returnedId, submittedId]),
   );
   await client.auth.signOut({ scope: "local" });
 }

@@ -14,7 +14,7 @@ import { guestItemsText, lastContactText, visitsYearText } from "@/lib/guests/wi
 
 /**
  * Столбцы списка гостей на вкладках статусов (507) и общие ячейки обоих видов списка: имя с
- * пометкой о контакте, статус «с дд.мм», «Визитов» и меню строки («Связались», «Не беспокоить»).
+ * пометкой о контакте, статус «с 12 ноя», «Визитов» и меню строки («Связались», «Не беспокоить»).
  */
 
 export const guestHref = (id: string) => `/crm/guests/${id}`;
@@ -42,13 +42,13 @@ export function GuestNameCell({ g, today }: { g: GuestListRow; today: string | n
   );
 }
 
-/** Статус бейджем и рядом «с 12.11»; визитов нет или не посчитан — пусто. */
+/** Статус бейджем и рядом «с 12 ноя»; визитов нет или не посчитан — пусто. */
 export function GuestStatusCell({ g, today }: { g: GuestListRow; today: string | null }) {
   const s = guestStatus(g.status);
   if (!s) return EMPTY;
   const since = guestStatusSinceText(g.statusSince, today);
   return (
-    // «с 12.11» уходит под бейдж, если столбец узкий.
+    // «с 12 ноя» уходит под бейдж, если столбец узкий.
     <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <GuestStatusBadge status={s} tip={GUEST_STATUSES[s].hint} />
       {since && <span className="text-[13px] tabular-nums text-muted-foreground">{since}</span>}

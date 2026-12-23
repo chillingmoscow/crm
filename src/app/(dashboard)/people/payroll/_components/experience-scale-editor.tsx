@@ -114,7 +114,7 @@ export function ExperienceScaleEditor({
       {rows.length > 0 ? (
         <div className="overflow-hidden rounded-lg border">
           <div
-            className="grid grid-cols-[76px_minmax(0,1fr)_32px] items-end gap-3 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+            className="grid grid-cols-[76px_minmax(0,1fr)_40px] sm:grid-cols-[76px_minmax(0,1fr)_32px] items-end gap-3 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
             aria-hidden="true"
           >
             <span>Стаж от, мес.</span>
@@ -129,7 +129,7 @@ export function ExperienceScaleEditor({
             {rows.map((row, index) => (
               <div
                 key={row.id}
-                className="grid grid-cols-[76px_minmax(0,1fr)_32px] items-center gap-3"
+                className="grid grid-cols-[76px_minmax(0,1fr)_40px] sm:grid-cols-[76px_minmax(0,1fr)_32px] items-center gap-3"
               >
                 <Input
                   ref={index === rows.length - 1 ? lastMonthInput : undefined}
@@ -162,7 +162,7 @@ export function ExperienceScaleEditor({
                   type="button"
                   size="icon"
                   variant="ghost"
-                  className="size-8 text-muted-foreground hover:text-destructive"
+                  className="size-10 text-muted-foreground hover:text-destructive sm:size-8"
                   disabled={disabled}
                   aria-label={`Убрать ступень ${index + 1}`}
                   onClick={() => update(rows.filter((r) => r.id !== row.id))}

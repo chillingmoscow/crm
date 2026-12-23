@@ -49,7 +49,8 @@ import {
 } from "@/app/(dashboard)/inventory/_actions/documents";
 import { InventorySyncButton } from "@/app/(dashboard)/inventory/_components/inventory-sync-button";
 import { setStoreArchived } from "../actions";
-import { StoreDrawer, type StoreDrawerData } from "./store-drawer";
+import { formatDateCell } from "@/lib/format/date";
+import { STORE_PAYER_UNSET, StoreDrawer, type StoreDrawerData } from "./store-drawer";
 
 export type StoreRow = {
   id: string;
@@ -109,15 +110,10 @@ const NO_VENUE = "Не привязан";
 const UNDO_WINDOW_MS = 15_000;
 
 /**
- * Дата акта — ДД.ММ.ГГГГ в поясе Quick Resto. Пояс задан явно: строку
- * рисуют и сервер (UTC), и браузер, и без пояса они разошлись бы на гидратации.
+ * Дата акта («16 ноя») в поясе Quick Resto. Пояс задан явно: строку рисуют и
+ * сервер (UTC), и браузер, и без пояса они разошлись бы на гидратации.
  */
-const actDate = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  timeZone: "Europe/Moscow",
-});
+const actDate = (iso: string) => formatDateCell(iso, "Europe/Moscow") ?? "—";
 
 /** Строка таблицы: склад с уже вычисленными подписями — по ним сортировка и поиск. */
 type StoreView = StoreRow & {
@@ -142,8 +138,8 @@ type StoreView = StoreRow & {
 
 /**
  * Три состояния привязки в одном значении селекта: «unset» (ещё не
- * настроено), «shared» (платит общий пул) и «department:<id>». «Не задано»
- * — рабочее состояние: владелец настраивает склады по ходу, и оно должно
+ * настроено), «shared» (платит общий пул) и «department:<id>». «Плательщик не
+ * выбран» — рабочее состояние: владелец настраивает склады по ходу, и оно должно
  * быть видно в списке, а не выглядеть как «общий склад».
  */
 const departmentValueOf = (store: StoreRow) =>
@@ -323,7 +319,7 @@ export function StoresClient({
           departmentValue === "shared"
             ? "Общий склад"
             : departmentValue === "unset"
-              ? "Не задано"
+              ? STORE_PAYER_UNSET
               : currentDepartmentLabel;
 
         const stats = actStats[store.id] ?? null;
@@ -652,7 +648,7 @@ export function StoresClient({
             value={store.departmentValue}
             onValueChange={(next) => void updateDepartment(store, next)}
             options={[
-              { value: "unset", label: "Не задано" },
+              { value: "unset", label: STORE_PAYER_UNSET },
               { value: "shared", label: "Общий склад" },
             ]}
             groups={[{ label: "Подразделения", options: store.departmentOptions }]}
@@ -670,7 +666,7 @@ export function StoresClient({
       cell: ({ row }) => {
         const store = row.original;
         if (!store.stats?.lastActAt) return <span className="text-muted-foreground">—</span>;
-        const text = actDate.format(new Date(store.stats.lastActAt));
+        const text = actDate(store.stats.lastActAt);
         const tip = `Актов инвентаризации: ${store.stats.count}`;
         return canViewDocuments ? (
           <Link
@@ -698,7 +694,7 @@ export function StoresClient({
       cell: ({ row }) => {
         const store = row.original;
         if (store.archived_at) {
-          const since = actDate.format(new Date(store.archived_at));
+          const since = actDate(store.archived_at);
           return store.newActsAfterArchive ? (
             <StatusBadge
               tone="warning"
@@ -957,7 +953,30 @@ export function StoresClient({
             sortable={sortFields}
             onRowClick={(row) => setOpenStoreId(row.original.id)}
             empty={null}
-            mobile={{ label: "Карточки складов", nameColumn: "title", statusColumn: "status" }}
+            mobile={{ label: "Карточки складов", nameColumn: "title", statusColumn: "status",
+              row: (store) => ({
+                title: store.title,
+                meta: [
+                  store.venueLabel,
+                  store.departmentLabel,
+                  store.missingInSource && !store.archived_at ? (
+                    <span className="text-amber-700 dark:text-amber-400">нет в Quick Resto</span>
+                  ) : null,
+                ],
+                status: store.archived_at ? (
+                  <StatusBadge tone={store.newActsAfterArchive ? "warning" : "neutral"}>
+                    {store.newActsAfterArchive ? "Новые акты" : "В архиве"}
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge
+                    tone={store.status === "ready" ? "success" : "warning"}
+                    tip={STORE_SETUP_STATUS_HINT[store.status]}
+                  >
+                    {STORE_SETUP_STATUS_LABEL[store.status]}
+                  </StatusBadge>
+                ),
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

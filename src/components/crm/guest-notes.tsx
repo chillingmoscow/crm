@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
+import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { personInitials } from "@/lib/format/initials";
 import { cn } from "@/lib/utils";
 import type { GuestFriend, GuestNote } from "@/lib/guests/types";
@@ -39,11 +41,6 @@ export function FriendAvatar({ friend, className }: { friend: GuestFriend; class
  * перечитать данные после записи (CLAUDE.md, запись адреса во время действия).
  */
 
-const DAY_MONTH = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
-const WHEN = (iso: string) =>
-  new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-
 /** Лента заметок: текст, автор и время, визит (если из резерва); удалить — автор или владелец. */
 export function GuestNotesFeed({ notes, onDelete, empty }: {
   notes: GuestNote[];
@@ -52,6 +49,7 @@ export function GuestNotesFeed({ notes, onDelete, empty }: {
   empty?: string;
 }) {
   const { confirm, dialog } = useConfirm();
+  const timeZone = useRenderTimeZone();
   const [busy, setBusy] = useState<string | null>(null);
   if (notes.length === 0) return empty ? <p className="text-sm text-muted-foreground">{empty}</p> : null;
   return (
@@ -62,8 +60,8 @@ export function GuestNotesFeed({ notes, onDelete, empty }: {
             <div className="min-w-0 flex-1 space-y-1">
               <p className="whitespace-pre-wrap break-words text-sm">{n.body}</p>
               <p className="text-xs text-muted-foreground">
-                {n.author} · {WHEN(n.createdAt)}
-                {n.reservationDate ? ` · визит ${DAY_MONTH(n.reservationDate)}` : ""}
+                {n.author} · {formatDayMonthTime(n.createdAt, new Date(), timeZone)}
+                {n.reservationDate ? ` · визит ${formatDayMonth(n.reservationDate)}` : ""}
               </p>
             </div>
             {n.canDelete && onDelete && (
@@ -192,7 +190,7 @@ export function GuestSearch({ find, exclude, onSelect, className }: {
         {hits.map((g) => (
           <CommandItem key={g.id} value={g.id} onSelect={() => onSelect(g)}>
             <FriendAvatar friend={g} className="size-7 text-[11px]" />
-            <span className="min-w-0 flex-1 truncate">{g.name}</span>
+            <span className="min-w-0 flex-1 break-words">{g.name}</span>
             {g.hint && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.hint}</span>}
           </CommandItem>
         ))}

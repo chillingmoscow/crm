@@ -11,6 +11,7 @@ import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { MultiCombobox } from "@/components/finance/multi-combobox";
@@ -27,6 +28,7 @@ import {
 import { getFileDownloadUrl } from "@/lib/files/signed-urls";
 import { CERTIFICATES_CHANGED_EVENT } from "@/lib/finance/use-certificate-alert-count";
 import { formatDateCell } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import type { CounterpartyDocument } from "./counterparty-documents";
 import { DocumentPreviewDialog } from "./document-preview-dialog";
 
@@ -207,7 +209,7 @@ export function CounterpartyCertificates({
             {certificates.map((certificate) => {
               const status = certificateStatus(certificate.validUntil, today);
               const file = certificate.fileId ? documentById.get(certificate.fileId) : undefined;
-              const title = `${certificateKindLabel(certificate.kind)}${certificate.number ? ` № ${certificate.number}` : ""}`;
+              const title = `${certificateKindLabel(certificate.kind)}${certificate.number ? ` ${docNumber(certificate.number)}` : ""}`;
               const period = certificate.validUntil
                 ? `${certificate.validFrom ? `с ${formatDateCell(certificate.validFrom)} ` : ""}до ${formatDateCell(certificate.validUntil)}`
                 : "бессрочно";
@@ -218,23 +220,22 @@ export function CounterpartyCertificates({
                   </span>
                   <div className="min-w-0 flex-1">
                     {readOnly ? (
-                      <span className="block truncate text-sm font-medium" data-tip={title}>
+                      <span className="block break-words text-sm font-medium">
                         {title}
                       </span>
                     ) : (
                       <button
                         type="button"
-                        className="block max-w-full truncate text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
+                        className="block max-w-full break-words text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
                         onClick={() => {
                           setError(null);
                           setDraft(draftFrom(certificate));
                         }}
-                        data-tip={title}
                       >
                         {title}
                       </button>
                     )}
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block break-words text-xs text-muted-foreground">
                       {[
                         certificate.items.length > 0
                           ? `на ${certificate.items
@@ -246,7 +247,7 @@ export function CounterpartyCertificates({
                         period,
                       ]
                         .filter(Boolean)
-                        .join(" · ")}
+                        .join(", ")}
                     </span>
                   </div>
                   {status.tone !== "ok" && status.tone !== "none" ? (
@@ -359,22 +360,26 @@ export function CounterpartyCertificates({
                   : "Из номенклатуры. Сертификат появится в карточке каждой выбранной позиции"
               }
             >
-              {(control) => (
-                <MultiCombobox
-                  id={control.id}
-                  values={draft.ingredientIds}
-                  onChange={(value) => set("ingredientIds", value)}
-                  placeholder={products === null && !productsFailed ? "Загружаем номенклатуру…" : "Выберите позиции"}
-                  searchPlaceholder="Поиск по названию или артикулу"
-                  disabled={products === null}
-                  options={(products ?? []).map((p) => ({
-                    value: p.id,
-                    label: p.name,
-                    hint: [ITEM_KIND_LABELS[p.kind] ?? null, p.article].filter(Boolean).join(" · ") || undefined,
-                    keywords: p.article ? [p.article] : undefined,
-                  }))}
-                />
-              )}
+              {(control) =>
+                products === null && !productsFailed ? (
+                  <Skeleton className="h-9 w-full" />
+                ) : (
+                  <MultiCombobox
+                    id={control.id}
+                    values={draft.ingredientIds}
+                    onChange={(value) => set("ingredientIds", value)}
+                    placeholder="Выберите позиции"
+                    searchPlaceholder="Поиск по названию или артикулу"
+                    disabled={products === null}
+                    options={(products ?? []).map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      hint: [ITEM_KIND_LABELS[p.kind] ?? null, p.article].filter(Boolean).join(" · ") || undefined,
+                      keywords: p.article ? [p.article] : undefined,
+                    }))}
+                  />
+                )
+              }
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field id="cert-from" label="Действует с">

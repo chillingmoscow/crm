@@ -16,11 +16,15 @@ import type { PayAssignment, PayEmployee, PayModel } from "./types";
 
 export type KpiVenue = { admin: LooseDb; accountId: string; venueId: string };
 
+type KpiRole = { id: string; name: string; departments: { icon_color: string | null } | null };
+
 export type KpiMonthPerson = {
   employeeId: string;
   name: string;
   /** Фото профиля сотрудника (если он связан с пользователем). */
   avatarUrl: string | null;
+  /** Цвет подразделения должности: круг под инициалами. */
+  tone: string | null;
   roleName: string;
   since: string | null;
   termsId: string;
@@ -41,8 +45,8 @@ export type KpiMonthPerson = {
   } | null;
   /** Ручные надбавки и премии за месяц с названием должности в основании — риск заплатить дважды. */
   manual: { amount: number; reason: string }[];
-  /** Почему итог сейчас не сохранить (перенесён остаток). */
-  blocked: string | null;
+  /** Остаток месяца уже перенесён: куда попадёт изменение итога. */
+  note: string | null;
 };
 
 export type KpiMonthView = {
@@ -53,7 +57,7 @@ export type KpiMonthView = {
   canPlan: boolean;
   /** Месяц ещё идёт: итоги можно отмечать, план засчитается после конца месяца. */
   inProgress: boolean;
-  /** Почему итоги месяца сейчас не сохранить: будущий месяц, период зафиксирован. */
+  /** Почему итоги месяца сейчас не сохранить: месяц ещё не начался. */
   blocked: string | null;
   people: KpiMonthPerson[];
   /** План и факт доли алкоголя в очищенном обороте, %. */
@@ -175,7 +179,7 @@ export async function loadKpiMonthView(
 ): Promise<KpiMonthView> {
   const { admin, accountId, venueId } = s;
   const end = dayBefore(shift(month, 1));
-  const [base, alcohol, adjustments, documents, period, carried, venue, hours] = await Promise.all([
+  const [base, alcohol, adjustments, documents, carried, venue, hours] = await Promise.all([
     kpiMonthPeople(s, month),
     alcoholMonth(s, month),
     fetchAllRows<{ employee_id: string; kind: string; amount: number; reason: string; origin: string | null; deleted_at: string | null }>(() =>
@@ -187,7 +191,6 @@ export async function loadKpiMonthView(
       .eq("account_id", accountId).eq("venue_id", venueId).eq("document_kind", "inventory").eq("processed", true)
       // Дата акта — момент (timestamptz): берём с запасом в сутки и режем по дню заведения ниже.
       .is("archived_at", null).gte("invoice_date", dayBefore(month)).lt("invoice_date", `${shift(month, 1)}T23:59:59Z`),
-    admin.from<{ status: string }>("payroll_periods").select("status").eq("account_id", accountId).eq("venue_id", venueId).eq("month", month).maybeSingle(),
     admin.from<{ id: string }[]>("payroll_payout_plans").select("id")
       .eq("account_id", accountId).eq("venue_id", venueId).eq("month", month).eq("payout_no", 2).not("carried_at", "is", null),
     admin.from<{ timezone: string }>("venues").select("timezone").eq("id", venueId).single(),
@@ -201,13 +204,10 @@ export async function loadKpiMonthView(
   const timezone = check(venue)?.timezone ?? "Europe/Moscow";
   const today = businessDate(new Date(), timezone, check(hours)?.day_start_hour ?? 9);
   const label = transferMonthLabel(month);
-  const nextLabel = transferMonthLabel(shift(month, 1));
   // Итоги можно отмечать в течение месяца; будущий месяц — рано.
   const blocked = today < month
     ? `Итоги за ${label} подводить рано`
-    : check(period) && check(period)!.status !== "draft"
-      ? "Период зафиксирован. Итоги KPI за этот месяц менять нельзя"
-      : null;
+    : null;
 
   const overrideBy = [...base.reviews.values()].flatMap((r) =>
     Object.values((r.overrides && typeof r.overrides === "object" ? r.overrides : {}) as Record<string, { by?: unknown }>)
@@ -224,8 +224,8 @@ export async function loadKpiMonthView(
     : new Map<string, string | null>();
   const roleIds = [...new Set(base.people.map((p) => p.roleId))];
   const roles = roleIds.length
-    ? new Map((check(await admin.from<{ id: string; name: string }[]>("roles").select("id,name").in("id", roleIds)) ?? []).map((r) => [r.id, r.name]))
-    : new Map<string, string>();
+    ? new Map((check(await admin.from<KpiRole[]>("roles").select("id,name,departments!roles_department_id_fkey(icon_color)").in("id", roleIds)) ?? []).map((r) => [r.id, r]))
+    : new Map<string, KpiRole>();
 
   const people: KpiMonthPerson[] = base.people.flatMap((p) => {
     const employee = base.employees.get(p.employeeId);
@@ -237,13 +237,15 @@ export async function loadKpiMonthView(
     } catch {
       return [];
     }
-    const roleName = roles.get(p.roleId) ?? employee.role_name;
+    const role = roles.get(p.roleId);
+    const roleName = role?.name ?? employee.role_name;
     const review = base.reviews.get(p.employeeId);
     const needle = roleName.toLowerCase();
     return [{
       employeeId: p.employeeId,
       name: employee.name,
       avatarUrl: employee.local_user_id ? avatars.get(employee.local_user_id) ?? null : null,
+      tone: role?.departments?.icon_color ?? null,
       roleName,
       since: p.since,
       termsId: p.termsId,
@@ -266,7 +268,7 @@ export async function loadKpiMonthView(
         .filter((a) => a.employee_id === p.employeeId && a.origin !== "kpi" && !a.deleted_at && Number(a.amount) > 0 &&
           (a.kind === "allowance" || a.reason.toLowerCase().includes(needle)))
         .map((a) => ({ amount: Number(a.amount), reason: a.reason })),
-      blocked: carriedIds.has(p.employeeId) ? `Остаток за ${label} уже перенесён — поправку внесите премией за ${nextLabel}` : null,
+      note: carriedIds.has(p.employeeId) ? `Выплаты за ${label} уже прошли. Если изменить итог, разница сама попадёт в следующую выплату` : null,
     }];
   });
 

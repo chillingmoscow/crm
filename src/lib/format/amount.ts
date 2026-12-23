@@ -18,11 +18,21 @@ export function normalizeAmountRoundingScale(value: unknown): AmountRoundingScal
   return DEFAULT_AMOUNT_ROUNDING_SCALE;
 }
 
+/**
+ * Сколько знаков показать у суммы: `scale` — верхняя граница («Округление сумм» аккаунта),
+ * но у суммы, которая после округления целая, дробной части нет: «480 000», а не «480 000,0».
+ */
+export function amountDigits(value: number, scale: AmountRoundingScale): AmountRoundingScale {
+  const factor = 10 ** scale;
+  return Math.round(Math.abs(value) * factor) % factor === 0 ? 0 : scale;
+}
+
 export function formatAmount(value: number | null | undefined, scale: AmountRoundingScale): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const digits = amountDigits(value, scale);
   return new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: scale,
-    maximumFractionDigits: scale,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(value);
 }
 
@@ -79,6 +89,16 @@ export function formatSignedInventoryQuantity(
   return `${sign}${formatInventoryQuantity(Math.abs(value), measureUnitName)}`;
 }
 
+/** Знак валюты после суммы; у валюты без знака пишем код. */
+const CURRENCY_SIGN: Record<string, string> = {
+  RUB: "₽",
+  USD: "$",
+  EUR: "€",
+  KZT: "₸",
+  BYN: "Br",
+  GBP: "£",
+};
+
 export function formatMoney(
   value: number | null | undefined,
   currency = "RUB",
@@ -86,10 +106,7 @@ export function formatMoney(
 ): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const formatted = formatAmount(value, scale);
-  if (currency === "RUB") return `${formatted} ₽`;
-  if (currency === "USD") return `${formatted} $`;
-  if (currency === "EUR") return `${formatted} €`;
-  return `${formatted} ${currency}`;
+  return `${formatted} ${CURRENCY_SIGN[currency] ?? currency}`;
 }
 
 export function formatSignedMoney(

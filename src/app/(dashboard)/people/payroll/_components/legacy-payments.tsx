@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
 import type { PayrollData } from "@/lib/payroll/types";
 import { Money } from "@/components/shared/money";
+import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { confirmLegacyPayment } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
@@ -31,7 +32,7 @@ export function LegacyPayments({
     <div className="space-y-4">
       <div>
         <h3 className="text-sm font-semibold">
-          Прежние выплаты · требуется подтверждение
+          Прежние выплаты ждут подтверждения
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">
           {countRu(rows.length, "запись", "записи", "записей")} ·{" "}
@@ -85,9 +86,7 @@ export function LegacyPayments({
                 <Money value={Number(p.amount)} fraction={!Number.isInteger(Number(p.amount))} />
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {new Date(p.occurred_at).toLocaleDateString("ru-RU", {
-                  timeZone: data.timezone,
-                })}{" "}
+                {formatDateCell(p.occurred_at, data.timezone)}{" "}
                 · {p.source_bank}
               </p>
             </div>

@@ -56,7 +56,7 @@ import {
  */
 function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
   return [
-    { label: "Брони", count: impact.reservations, tone: "cascade" },
+    { label: "Резервы", count: impact.reservations, tone: "cascade" },
     { label: "Столы", count: impact.tables, tone: "cascade" },
     { label: "Залы", count: impact.halls, tone: "cascade" },
     { label: "Подразделения", count: impact.departments, tone: "cascade" },
@@ -410,7 +410,22 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
             sortable={sortFields}
             onRowClick={(row) => router.push(`/org/venues/${row.original.id}`)}
             empty={null}
-            mobile={{ label: "Карточки заведений в архиве", nameColumn: "name" }}
+            mobile={{ label: "Карточки заведений в архиве", nameColumn: "name",
+              row: (r) => ({
+                media: (
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <Building2 className="size-4" />
+                  </span>
+                ),
+                title: displayName(r),
+                meta: [
+                  venueTypeLabel(r.type),
+                  r.address,
+                  `в архиве с ${formatDateCell(r.archived_at) ?? "—"}`,
+                  r.archived_by_name,
+                ],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

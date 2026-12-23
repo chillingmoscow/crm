@@ -1,25 +1,18 @@
 // Integration check against a running LOCAL Supabase. Only comparison jobs/runs are created.
-// node --env-file=.env.local scripts/test-native-automation-worker.mjs
+// Нужны включённая зарплата и сохранённые настройки мотивации хотя бы у одного заведения стенда.
+// Настройки, сохранённые сегодня до 08:15 по заведению, дадут первую сверку только после 08:15.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
-import ts from "typescript";
+import { loadTs } from "./load-ts.mjs";
+import { localEnv } from "./local-env.mjs";
 
-const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
-assert.ok(
-  ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
-  "Local Supabase is required",
-);
-assert.equal(url.protocol, "http:", "Local HTTP Supabase is required");
-assert.ok(
-  process.env.SUPABASE_SERVICE_ROLE_KEY,
-  "Local service role is required",
-);
-const db = createClient(url.href, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+const env = localEnv();
+// Обработчик берёт адрес и ключ из окружения, как в приложении.
+process.env.NEXT_PUBLIC_SUPABASE_URL = env.NEXT_PUBLIC_SUPABASE_URL;
+process.env.SUPABASE_SERVICE_ROLE_KEY = env.SUPABASE_SERVICE_ROLE_KEY;
+delete process.env.SUPABASE_INTERNAL_URL;
+const db = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 async function financialHash() {
@@ -46,87 +39,45 @@ async function financialHash() {
   return hash.digest("hex");
 }
 const before = await financialHash();
-const dir = await mkdtemp(join(tmpdir(), "automation-worker-"));
-try {
-  await symlink(resolve("node_modules"), join(dir, "node_modules"));
-  const modules = {
-    worker: "src/lib/automations/worker.ts",
-    state: "src/lib/automations/state.ts",
-    "payroll-rules": "src/lib/automations/payroll-rules.ts",
-    settings: "src/lib/payroll/automation-settings.ts",
-    time: "src/lib/sales/time.ts",
-  };
-  for (const [name, path] of Object.entries(modules)) {
-    let source = ts.transpileModule(await readFile(path, "utf8"), {
-      compilerOptions: {
-        module: ts.ModuleKind.ES2022,
-        target: ts.ScriptTarget.ES2022,
-      },
-    }).outputText;
-    source = source
-      .replace('import "server-only";', "")
-      .replaceAll("@/lib/supabase/admin", "./admin.mjs")
-      .replaceAll("@/lib/supabase/loose", "./loose.mjs")
-      .replaceAll("@/lib/sales/time", "./time.mjs")
-      .replaceAll("@/lib/payroll/automation-settings", "./settings.mjs")
-      .replaceAll('"./state"', '"./state.mjs"')
-      .replaceAll('"./payroll-rules"', '"./payroll-rules.mjs"');
-    source = source.replace(
-      /import defaults from [^;]+;/,
-      "const defaults = " +
-        (await readFile("src/lib/payroll/automation-defaults.json", "utf8")) +
-        ";",
-    );
-    await writeFile(join(dir, name + ".mjs"), source);
-  }
-  await writeFile(
-    join(dir, "admin.mjs"),
-    `import {createClient} from "@supabase/supabase-js";
-export const createAdminClient=()=>createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});`,
-  );
-  await writeFile(join(dir, "loose.mjs"), "export const asLooseDb=x=>x;");
-  const worker = await import(pathToFileURL(join(dir, "worker.mjs")).href);
-  const started = new Date().toISOString();
-  await worker.scheduleAutomationComparisons();
-  let processed = 0;
-  for (; processed < 100; processed++) {
-    const result = await worker.processAutomationComparison();
-    assert.ok(!result.error, "Comparison worker returned an error");
-    assert.ok(!result.superseded, "Unchanged HTTP snapshot was marked stale");
-    if (result.idle) break;
-  }
-  assert.ok(processed < 100, "Local comparison queue did not finish");
-  const runs = await db
-    .from("payroll_automation_runs")
-    .select("mode,applied_count")
-    .gte("created_at", started);
-  assert.ifError(runs.error);
-  assert.ok(
-    runs.data.every((r) => r.mode === "comparison" && r.applied_count === 0),
-  );
-  const done = await db
-    .from("payroll_automation_jobs")
-    .select("run_id", { count: "exact", head: true })
-    .eq("state", "done");
-  assert.ifError(done.error);
-  assert.ok(
-    done.count > 0,
-    "No comparison job has completed; save local settings first",
-  );
-  await worker.scheduleAutomationComparisons();
-  assert.equal(
-    (await worker.processAutomationComparison()).idle,
-    true,
-    "Unchanged sources scheduled a duplicate",
-  );
-  assert.equal(
-    await financialHash(),
-    before,
-    "Comparison changed financial history",
-  );
-  console.log(
-    `PASS: real local worker, ${processed} jobs, ${runs.data.length} comparison runs, repeat deduplication, unchanged financial history`,
-  );
-} finally {
-  await rm(dir, { recursive: true, force: true });
+const worker = await loadTs("src/lib/automations/worker.ts");
+const started = new Date().toISOString();
+await worker.scheduleAutomationComparisons();
+let processed = 0;
+for (; processed < 100; processed++) {
+  const result = await worker.processAutomationComparison();
+  assert.ok(!result.error, "Comparison worker returned an error");
+  assert.ok(!result.superseded, "Unchanged HTTP snapshot was marked stale");
+  if (result.idle) break;
 }
+assert.ok(processed < 100, "Local comparison queue did not finish");
+const runs = await db
+  .from("payroll_automation_runs")
+  .select("mode,applied_count")
+  .gte("created_at", started);
+assert.ifError(runs.error);
+assert.ok(
+  runs.data.every((r) => r.mode === "comparison" && r.applied_count === 0),
+);
+const done = await db
+  .from("payroll_automation_jobs")
+  .select("run_id", { count: "exact", head: true })
+  .eq("state", "done");
+assert.ifError(done.error);
+assert.ok(
+  done.count > 0,
+  "Сверок нет: сохраните на стенде настройки мотивации (payroll_automation_settings)",
+);
+await worker.scheduleAutomationComparisons();
+assert.equal(
+  (await worker.processAutomationComparison()).idle,
+  true,
+  "Unchanged sources scheduled a duplicate",
+);
+assert.equal(
+  await financialHash(),
+  before,
+  "Comparison changed financial history",
+);
+console.log(
+  `PASS: real local worker, ${processed} jobs, ${runs.data.length} comparison runs, repeat deduplication, unchanged financial history`,
+);

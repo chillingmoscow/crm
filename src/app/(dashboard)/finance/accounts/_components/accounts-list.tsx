@@ -548,7 +548,8 @@ export function AccountsList({
   const createButton = canManage && !showArchive ? (
     <Button size="sm" onClick={() => setCreateOpen(true)}>
       <Plus className="size-4" />
-      Добавить счёт
+      <span className="sm:hidden">Добавить</span>
+      <span className="hidden sm:inline">Добавить счёт</span>
     </Button>
   ) : null;
 
@@ -768,7 +769,19 @@ export function AccountsList({
                     ),
                   }
             }
-            mobile={{ label: "Карточки счетов", nameColumn: "name", statusColumn: "balance" }}
+            mobile={{ label: "Карточки счетов", nameColumn: "name", statusColumn: "balance",
+              row: (a) => ({
+                media: <BankAccountIcon type={a.type} />,
+                title: a.name,
+                value: <span className={balanceClass(Number(a.balance))}>{money(a)}</span>,
+                meta: [
+                  a.subtitle || a.typeLabel,
+                  a.legalEntityLabel,
+                  a.excluded_from_balance ? "вне общего баланса" : null,
+                  showArchive && a.deleted_at ? `в архиве с ${formatDateCell(a.deleted_at)}` : null,
+                ],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

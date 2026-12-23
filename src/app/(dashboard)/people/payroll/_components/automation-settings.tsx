@@ -17,12 +17,19 @@ import {
   loadAutomationSettings,
   saveAutomationSettings,
 } from "../automation-actions";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { selectClass } from "./select-class";
 import { formatRub } from "@/components/shared/money";
 import { ProfileSection } from "@/components/shared/profile-section";
-import { useSaveSection } from "@/components/shared/save-bar";
-import { SettingsDisclosure } from "./settings-disclosure";
+import { SettingsEditDrawer, SettingsList, SettingsRow, SettingsRowsSkeleton } from "@/components/shared/settings-list";
+import {
+  holidaysSummary,
+  medicalSummary,
+  tasksSummary,
+  tenureSummary,
+  uniformSummary,
+} from "@/lib/payroll/settings-summary";
 
 function NumberField({
   id,
@@ -80,23 +87,16 @@ function Toggle({
     </label>
   );
 }
-function Section({
-  title,
-  summary,
-  children,
-  open = false,
-}: {
-  title: string;
-  summary: string;
-  children: React.ReactNode;
-  open?: boolean;
-}) {
-  return (
-    <SettingsDisclosure title={title} summary={summary} defaultOpen={open}>
-      {children}
-    </SettingsDisclosure>
-  );
-}
+/** Что правит открытая панель; запись настроек в базе одна на все строки. */
+type Part = "medical" | "uniform" | "tasks" | "holidays" | "tenure" | "history";
+const PART_TITLE: Record<Part, string> = {
+  medical: "Медицинские книжки",
+  uniform: "Рабочая форма",
+  tasks: "Задачи",
+  holidays: "Дни рождения и праздники",
+  tenure: "Подарки за стаж",
+  history: "История настроек",
+};
 function RolesField({
   id,
   roles,
@@ -120,12 +120,7 @@ function RolesField({
 }
 /** Сумма из настроек: копейки — только если они заданы. */
 const money = (n: number) => formatRub(n, { fraction: !Number.isInteger(n) });
-const date = (value: string) =>
-  new Date(value).toLocaleString("ru-RU", {
-    timeZone: "Europe/Moscow",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
+const date = (value: string) => formatDayMonthTime(value, undefined, "Europe/Moscow") ?? "—";
 
 export function AutomationSettings({ venueId }: { venueId: string }) {
   const [record, setRecord] = useState<Extract<
@@ -135,13 +130,20 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Содержимое панели держим и после закрытия: она уезжает заполненной.
+  const [part, setPart] = useState<Part>("medical");
+  const [open, setOpen] = useState(false);
+  const edit = (next: Part) => {
+    setPart(next);
+    setOpen(true);
+  };
   const reload = useCallback(async () => {
     const data = unwrapAction(await loadAutomationSettings(venueId));
     setRecord(data);
     setConfig(data.current.config);
   }, [venueId]);
   // Изменения — только правки пользователя. Настройки, заполненные по
-  // прежним (версия 0), полосу не показывают и уход не держат: их можно
+  // прежним (версия 0), правкой не считаются: их можно
   // сохранить как есть кнопкой у пояснения.
   const dirty =
     !!record &&
@@ -175,16 +177,6 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
         setBusy(false);
       }
   };
-  // Сохранение — общей полосой `SaveBar` экрана настроек оплаты.
-  const saveBar = useSaveSection({
-    dirty,
-    saving: busy,
-    blocked,
-    reset: () => {
-      if (record) setConfig(record.current.config);
-    },
-    save: saveSettings,
-  });
   useEffect(() => {
     let alive = true;
     void loadAutomationSettings(venueId)
@@ -213,11 +205,11 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
     );
   if (!record || !config)
     return (
-      <div
-        aria-busy="true"
-        aria-label="Загрузка настроек автоматизаций"
-        className="h-40 animate-pulse rounded-[14px] border bg-muted/30"
-      />
+      <ProfileSection title="Медкнижки, форма и мотивация">
+        <SettingsList>
+          <SettingsRowsSkeleton rows={5} label="Загружаем медкнижки, форму и мотивацию" />
+        </SettingsList>
+      </ProfileSection>
     );
   function change<K extends keyof Config>(
     section: K,
@@ -248,18 +240,12 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
     change("gifts", {
       tenure: g.tenure.map((r, i) => (i === index ? { ...r, ...patch } : r)),
     });
+  // Строки списка показывают сохранённое, а не правки в открытой панели.
+  const saved = record.current.config;
   return (
     <ProfileSection
       title="Медкнижки, форма и мотивация"
-      description="Общие правила медкнижек и удержаний за форму. Медкнижка лежит во вкладке «Документы» сотрудника, покупки формы во вкладке «Оплата»."
-    >
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(event) => {
-        // Enter в поле сохраняет, как кнопка в полосе.
-        event.preventDefault();
-        if (dirty && !blocked && !busy) void saveSettings();
-      }}
+      description="Общие правила. Медкнижка лежит во вкладке «Документы» сотрудника, покупки формы — во вкладке «Оплата»."
     >
       {record.current.version === 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -280,13 +266,62 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
           )}
         </div>
       )}
-      <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-        <Section
-          title="Медицинские книжки"
-          summary={`Просрочка — ${money(m.expiry_amount)} один раз за случай`}
-          open
-        >
+      <SettingsList>
+        <SettingsRow
+          title={PART_TITLE.medical}
+          on={saved.medical.reminders || saved.medical.submission_fine || saved.medical.expiry_fine || saved.medical.reimbursement}
+          value={medicalSummary(saved.medical)}
+          onAction={() => edit("medical")}
+        />
+        <SettingsRow
+          title={PART_TITLE.uniform}
+          on={saved.uniform.enabled}
+          value={uniformSummary(saved.uniform)}
+          onAction={() => edit("uniform")}
+        />
+        <SettingsRow
+          title={PART_TITLE.tasks}
+          on={saved.tasks.missing_enabled || saved.tasks.extra_reward_enabled}
+          value={tasksSummary(saved.tasks)}
+          onAction={() => edit("tasks")}
+        />
+        <SettingsRow
+          title={PART_TITLE.holidays}
+          on={saved.gifts.enabled}
+          value={holidaysSummary(saved.gifts)}
+          onAction={() => edit("holidays")}
+        />
+        <SettingsRow
+          title={PART_TITLE.tenure}
+          on={saved.gifts.enabled}
+          value={tenureSummary(saved.gifts)}
+          onAction={() => edit("tenure")}
+        />
+        <SettingsRow
+          title={PART_TITLE.history}
+          value={
+            record.current.updated_at
+              ? `Версия ${record.current.version}, сохранена ${date(record.current.updated_at)}`
+              : "Настройки ещё не сохранены"
+          }
+          action="Открыть"
+          onAction={record.history.length ? () => edit("history") : undefined}
+        />
+      </SettingsList>
+      <SettingsEditDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title={PART_TITLE[part]}
+        dirty={dirty}
+        saving={busy}
+        blocked={blocked}
+        readOnly={part === "history"}
+        onSave={saveSettings}
+        onReset={() => setConfig(record.current.config)}
+      >
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+          {part === "medical" && (
+            <>
           <Toggle
             label="Напоминать о медкнижке"
             checked={m.reminders}
@@ -395,11 +430,10 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
               }
             />
           </div>
-        </Section>
-        <Section
-          title="Рабочая форма"
-          summary={`${u.installments} удержания · ${u.payment_days.join(" и ")} числа`}
-        >
+            </>
+          )}
+          {part === "uniform" && (
+            <>
           <Toggle
             label="Возмещать стоимость формы частями"
             checked={u.enabled}
@@ -474,11 +508,10 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
             Стоимость указывается при выдаче формы. Последнее удержание
             покрывает остаток; повторного расхода при удержании нет.
           </p>
-        </Section>
-        <Section
-          title="Задачи"
-          summary="Невыполнение и выполнение перенесённых задач"
-        >
+            </>
+          )}
+          {part === "tasks" && (
+            <>
           <Toggle
             label="Учитывать невыполненные задачи"
             checked={t.missing_enabled}
@@ -543,16 +576,18 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
               подтверждено.
             </p>
           </div>
-        </Section>
-        <Section
-          title="Дни рождения и праздники"
-          summary={`${g.holidays.length} событий · подарки бонусами`}
-        >
-          <Toggle
-            label="Подарки за праздники и стаж"
-            checked={g.enabled}
-            onChange={(enabled) => change("gifts", { enabled })}
-          />
+            </>
+          )}
+          {/* Один переключатель на праздники и стаж: он есть в обеих панелях. */}
+          {(part === "holidays" || part === "tenure") && (
+            <Toggle
+              label="Подарки за праздники и стаж"
+              checked={g.enabled}
+              onChange={(enabled) => change("gifts", { enabled })}
+            />
+          )}
+          {part === "holidays" && (
+            <>
           <NumberField
             id="gift-tenure-boundary"
             label="Повышенный подарок при стаже от"
@@ -671,11 +706,10 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
             <Plus className="mr-2 h-4 w-4" />
             Добавить событие
           </Button>
-        </Section>
-        <Section
-          title="Подарки за стаж"
-          summary={`${g.tenure.length} порогов · отдельно от надбавок к зарплате`}
-        >
+            </>
+          )}
+          {part === "tenure" && (
+            <>
           <p className="text-sm text-muted-foreground">
             Надбавки к выходу настраиваются в должности. Здесь — бонусный
             подарок и целевая скидка сотрудника. Автоматическое назначение
@@ -757,15 +791,10 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
             <Plus className="mr-2 h-4 w-4" />
             Добавить порог
           </Button>
-        </Section>
-      </fieldset>
-      <p className="text-xs text-muted-foreground">
-        {record.current.updated_at
-          ? `Версия ${record.current.version} · ${date(record.current.updated_at)}`
-          : "Настройки ещё не сохранены"}
-      </p>
-      {record.history.length > 0 && (
-        <SettingsDisclosure title="История настроек">
+            </>
+          )}
+          {part === "history" && (
+            <>
           <ol className="space-y-4">
             {record.history.map((row) => (
               <li key={row.version} className="text-sm">
@@ -791,10 +820,10 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
             журнал событий.
             {record.history.length === 30 && " Показаны последние 30 версий."}
           </p>
-        </SettingsDisclosure>
-      )}
-      {saveBar}
-    </form>
+            </>
+          )}
+        </fieldset>
+      </SettingsEditDrawer>
     </ProfileSection>
   );
 }

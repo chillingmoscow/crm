@@ -226,11 +226,11 @@ function MonthCalendar({
     <div className="pt-3">
       <div className="max-w-[340px] rounded-[10px] border p-3">
         <div className="mb-1.5 flex items-center justify-between">
-          <Button variant="ghost" size="icon" className="size-8" aria-label="Прошлый месяц" disabled={!canPrev} onClick={() => setMonth((m) => addMonths(m, -1))}>
+          <Button variant="ghost" size="icon" className="size-8 [@media(pointer:coarse)]:size-10" aria-label="Прошлый месяц" disabled={!canPrev} onClick={() => setMonth((m) => addMonths(m, -1))}>
             <ChevronLeft />
           </Button>
           <span className="text-sm font-semibold" aria-live="polite">{monthTitle(month)}</span>
-          <Button variant="ghost" size="icon" className="size-8" aria-label="Следующий месяц" disabled={!canNext} onClick={() => setMonth((m) => addMonths(m, 1))}>
+          <Button variant="ghost" size="icon" className="size-8 [@media(pointer:coarse)]:size-10" aria-label="Следующий месяц" disabled={!canNext} onClick={() => setMonth((m) => addMonths(m, 1))}>
             <ChevronRight />
           </Button>
         </div>

@@ -233,15 +233,16 @@ export function InstructionPagePicker({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <Label htmlFor="instruction-page">Инструкция из базы знаний</Label>
+        <Label htmlFor="instruction-page" className="leading-5">Инструкция из базы знаний</Label>
         {!value && canCreate && !disabled && (
           <button
             type="button"
-            className="text-[13px] text-brand hover:underline disabled:opacity-50"
+            className="shrink-0 whitespace-nowrap text-[13px] text-brand hover:underline disabled:opacity-50"
+            aria-label={creating ? undefined : "Создать инструкцию"}
             disabled={creating}
             onClick={() => void create()}
           >
-            {creating ? "Создаём…" : "Новая инструкция"}
+            {creating ? "Создаём…" : "Создать"}
           </button>
         )}
         {selected && !editing && (

@@ -9,6 +9,7 @@
  * Чистые функции — их гоняет `node --test`, запрос — в `attention.ts`.
  */
 
+import { formatDateCell } from "../format/date.ts";
 import { countRu } from "../format/plural.ts";
 
 export type ShiftlessMarkRow = {
@@ -24,13 +25,13 @@ export type ShiftlessMarkRow = {
 export type ShiftlessMark = { name: string; date: string; startsAt: string };
 
 /**
- * Отметки станции без смены, по которым ещё нет решения, в открытых месяцах
- * до текущего рабочего дня включительно; по времени отметки.
+ * Отметки станции без смены, по которым ещё нет решения, до текущего
+ * рабочего дня включительно; по времени отметки.
  */
 export function pickShiftlessMarks(
   rows: readonly ShiftlessMarkRow[],
   names: ReadonlyMap<string, string>,
-  { closedMonths, businessDay }: { closedMonths: ReadonlySet<string>; businessDay: string },
+  { businessDay }: { businessDay: string },
 ): ShiftlessMark[] {
   return rows
     .filter(
@@ -39,8 +40,7 @@ export function pickShiftlessMarks(
         r.status === "unplanned" &&
         !r.shift_id &&
         !r.reviewed_by &&
-        r.business_date <= businessDay &&
-        !closedMonths.has(r.business_date.slice(0, 7)),
+        r.business_date <= businessDay,
     )
     .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
     .map((r) => ({
@@ -50,14 +50,17 @@ export function pickShiftlessMarks(
     }));
 }
 
-/** «Иван, 19:52»; не за текущий рабочий день — с датой: «Иван, 28.11 19:52». */
+/** «Иван, 19:52»; не за текущий рабочий день — с датой: «Иван, 28 ноя, 19:52». */
 export function shiftlessMarkLabel(mark: ShiftlessMark, businessDay: string, timeZone: string): string {
   const time = new Date(mark.startsAt).toLocaleTimeString("ru-RU", {
     timeZone,
     hour: "2-digit",
     minute: "2-digit",
   });
-  const day = mark.date === businessDay ? "" : `${mark.date.slice(8, 10)}.${mark.date.slice(5, 7)} `;
+  const day =
+    mark.date === businessDay
+      ? ""
+      : `${formatDateCell(mark.date, undefined, { now: new Date(`${businessDay}T12:00:00Z`) })}, `;
   return `${mark.name}, ${day}${time}`;
 }
 
@@ -77,7 +80,7 @@ export function shiftlessMarksText(
       title: `Отметка без смены: ${labels[0]}`,
       detail: "Поставьте смену в графике или не учитывайте отметку",
     };
-  const shown = labels.length > 3 ? `${labels.slice(0, 3).join(" · ")} и ещё ${labels.length - 3}` : labels.join(" · ");
+  const shown = labels.length > 3 ? `${labels.slice(0, 3).join("; ")} и ещё ${labels.length - 3}` : labels.join("; ");
   return {
     title: `${countRu(labels.length, "отметка", "отметки", "отметок")} без смены`,
     detail: shown,

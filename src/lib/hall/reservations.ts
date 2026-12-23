@@ -67,6 +67,13 @@ export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
   return [...rs].sort((a, b) => order(a) - order(b) || a.startMin - b.startMin || a.id.localeCompare(b.id));
 }
 
+/** Ближайшая бронь на столах этой брони после её начала — «дальше бронь в 22:00». */
+export function nextOnTables<R extends HallReservation>(r: HallReservation, rs: R[]): R | null {
+  return rs
+    .filter((o) => o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin && o.tableIds.some((id) => r.tableIds.includes(id)))
+    .sort((a, b) => a.startMin - b.startMin)[0] ?? null;
+}
+
 /**
  * Статус брони в списке. Сегодня — как на карточке стола (ждём, опаздывают,
  * сидят, заканчивают, время вышло); бронь впереди и другой день —
@@ -85,12 +92,10 @@ export function reservationBadge(
     case "no_show": return { label: r.cashResolved ? "Не пришли (автоматически)" : "Не пришли", tone: "neutral" };
     case "seated": {
       if (!isToday) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
-      // «Заканчивают» — только если за этими столами дальше есть бронь (как на карточке).
-      const hasNext = rs.some((o) =>
-        o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin
-        && o.tableIds.some((id) => r.tableIds.includes(id)));
-      const st = reservationStatus(r, nowMin, hasNext);
-      return { label: statusLabel(st.status, st.minutes), tone: statusTone(st.status) };
+      // «Заканчивают» и красное «Время вышло» — только если за этими столами дальше есть бронь.
+      const nextStartMin = nextOnTables(r, rs)?.startMin ?? null;
+      const st = reservationStatus(r, nowMin, nextStartMin !== null);
+      return { label: statusLabel(st.status, st.minutes), tone: statusTone(st.status, { nextStartMin, nowMin }) };
     }
     case "booked": {
       if (isToday) {

@@ -45,11 +45,6 @@ export function showHookahMark(r: HookahSubject, nowMin: number, isToday: boolea
   return main || nowMin >= r.startMin - HOOKAH_LEAD_MIN;
 }
 
-/** Отказ права из общей проверки «Резервов» (432) говорит «брони» — на экране слово «резерв». */
-export function hookahRightText(message: string): string {
-  return message.replace("Нет права менять брони", "Нет права менять резервы");
-}
-
 /** Резерв, чью отметку кальяна показывает карточка стола: сначала резерв в теле, потом следующий. */
 export function hookahCardFor<R extends HookahSubject>(main: R | null, following: R | null, nowMin: number, isToday: boolean): R | null {
   if (main && showHookahMark(main, nowMin, isToday, true)) return main;

@@ -44,7 +44,7 @@ test("quickRestoDeleteStep: уже удалён или не найден — у�
 });
 
 test("тексты ошибок: номер акта как есть", () => {
-  assert.match(processedNeedsConfirmMessage("СВ397"), /^Акт № СВ397 проведён в Quick Resto/);
-  assert.match(quickRestoDeleteFailedMessage("СВ397"), /^Quick Resto не удалил акт № СВ397 — у нас он тоже остался/);
+  assert.match(processedNeedsConfirmMessage("СВ397"), /^Акт №\u00a0СВ397 проведён в Quick Resto/);
+  assert.match(quickRestoDeleteFailedMessage("СВ397"), /^Quick Resto не удалил акт №\u00a0СВ397 — у нас он тоже остался/);
   assert.match(quickRestoDeleteFailedMessage(null), /^Quick Resto не удалил акт — у нас/);
 });

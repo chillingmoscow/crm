@@ -1,5 +1,6 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { Combobox } from "@/components/finance/combobox";
 import { PayrollEmployeePicker } from "@/app/(dashboard)/people/payroll/_components/payroll-employee-picker";
 
@@ -56,8 +57,12 @@ import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { zonedParts } from "@/lib/sales/time";
 import { formatQuantityAmount, signedAmountClass } from "@/lib/format/amount";
 import { Money, formatRub } from "@/components/shared/money";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDateCell, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { transferMonthLabel } from "@/lib/payroll/transfer-reason";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
+import { sortEmployees } from "@/lib/people/employee-order";
 import { PaymentOperation, usePaymentOperation } from "./payroll-payment-operation";
 import style from "./payroll-journal.module.css";
 import formStyle from "./payroll-payment-form.module.css";
@@ -101,7 +106,20 @@ const labels = {
 /** Бонусы Quick Resto — баллы, не рубли: «+150 б.», «−20 б.». */
 const bonusPoints = (n: number, signed = true) =>
   `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : n < 0 ? "−" : ""}${formatQuantityAmount(Math.abs(n), 2)} б.`;
-const dateLabel = (d: string) => d.slice(0, 10).split("-").reverse().join(".");
+/** Надбавка — за месяц («ноябрь 2026»), остальные записи — за день. */
+const entryDate = (r: Adjustment, format: (day: string) => string | null) =>
+  r.kind === "allowance" ? transferMonthLabel(r.business_date.slice(0, 10)) : (format(r.business_date.slice(0, 10)) ?? "—");
+/** Заготовка истории и комментариев, пока запись читается. */
+const RecordsSkeleton = ({ label }: { label: string }) => (
+  <div role="status" aria-label={label} className="space-y-4">
+    {Array.from({ length: 3 }, (_, i) => (
+      <div key={i} className="space-y-2">
+        <Skeleton className="h-4 w-2/3" />
+        <Skeleton className="h-3.5 w-28" />
+      </div>
+    ))}
+  </div>
+);
 /** Статус записи в журнале: куда она ушла — в зарплату, в бонусы Quick Resto — и что с ней сейчас. */
 type EntryStatus = { label: string; tone: StatusTone; tip: string };
 /** Короткая метка — столбец узкий; пояснение — в подсказке при наведении. */
@@ -342,11 +360,11 @@ export function PayrollJournal({
                   : r[id as "amount" | "reason"],
         cell: ({ row }) => {
           const r = row.original;
-          if (id === "date") return r.kind === "allowance" ? new Date(`${r.business_date}T12:00:00Z`).toLocaleDateString("ru-RU", {month:"long",year:"numeric",timeZone:"UTC"}) : dateLabel(r.business_date);
+          if (id === "date") return entryDate(r, (day) => formatDateCell(day));
           if (id === "employee") {
             const e = data.employees.find((e) => e.id === r.employee_id);
             return (
-              <PayrollEmployeeCell name={e?.name ?? "Сотрудник"} role={e?.role_name} avatarUrl={e?.avatar_url} href={e ? `/people/payroll/${e.id}?month=${month.slice(0, 7)}` : undefined} />
+              <PayrollEmployeeCell name={e?.name ?? "Сотрудник"} role={e?.role_name} avatarUrl={e?.avatar_url} tone={e?.department_color} href={e ? `/people/payroll/${e.id}?month=${month.slice(0, 7)}` : undefined} />
             );
           }
           if (id === "kind")
@@ -442,6 +460,26 @@ export function PayrollJournal({
           `${data.employees.find((e) => e.id === r.employee_id)?.name} ${r.reason} ${kindLabels[r.kind]}`
         }
         onRow={(r) => setSelectedId(r.id)}
+        mobileDate={(r) => r.business_date}
+        mobileRow={(r) => {
+          const e = data.employees.find((x) => x.id === r.employee_id);
+          const status = entryStatus(r);
+          return {
+            media: employeeId ? undefined : <PersonAvatar src={e?.avatar_url} name={e?.name ?? "Сотрудник"} tone={e?.department_color} />,
+            title: employeeId ? (kindLabels[r.kind] ?? r.kind) : (e?.name ?? "Сотрудник"),
+            value: r.deleted_at ? (
+              <span className="font-normal text-muted-foreground line-through">{entryAmountText(r)}</span>
+            ) : (
+              entryAmount(r)
+            ),
+            meta: [
+              employeeId ? null : (kindLabels[r.kind] ?? r.kind),
+              r.reason ? <span className="line-clamp-2">{r.reason}</span> : null,
+              paidBonuses.has(r.id) ? "выплачена" : null,
+            ],
+            status: status.tone === "success" ? null : <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
+          };
+        }}
         actions={
           <>
             {actions}
@@ -466,7 +504,7 @@ export function PayrollJournal({
                   onChange={(v) => setEmployee(v || "all")}
                   options={[
                     { value: "", label: "Все сотрудники" },
-                    ...data.employees.map((e) => ({ value: e.id, label: e.name })),
+                    ...sortEmployees(data.employees).map((e) => ({ value: e.id, label: e.name })),
                   ]}
                 />
               )}
@@ -512,8 +550,8 @@ export function PayrollJournal({
         open={Boolean(selected)}
         onOpenChange={(open) => { if (!open && !busy) setSelectedId(null); }}
         title={selected ? (editing ? (editTitles[selected.kind] ?? "Редактирование записи") : (kindLabels[selected.kind] ?? "Запись")) : "Запись"}
-        description={selected ? selected.kind === "allowance" ? new Date(`${selected.business_date}T12:00:00Z`).toLocaleDateString("ru-RU", {month:"long",year:"numeric",timeZone:"UTC"}) : dateLabel(selected.business_date) : ""}
-        employee={selected ? (() => { const e = data.employees.find((e) => e.id === selected.employee_id); return {name:e?.name ?? "Сотрудник", role:e?.role_name, avatarUrl:e?.avatar_url}; })() : undefined}
+        description={selected ? entryDate(selected, (day) => formatDayMonth(day)) : ""}
+        employee={selected ? (() => { const e = data.employees.find((e) => e.id === selected.employee_id); return {name:e?.name ?? "Сотрудник", role:e?.role_name, avatarUrl:e?.avatar_url, tone:e?.department_color}; })() : undefined}
         amount={selected && !editing ? entryAmount(selected, true) : undefined}
         amountLabel={selected?.kind === "warning" ? "Без денежного удержания" : selected?.kind === "allowance" ? "Надбавка за месяц" : selected?.kind === "bonus" ? "Сумма премии" : selected?.kind === "correction" ? "Сумма корректировки" : "Сумма удержания"}
         status={selected && (selected.deleted_at || selectedPaid || detail?.notification || bonusReturn) ? <span className="flex flex-wrap items-center justify-end gap-2">
@@ -605,9 +643,6 @@ export function PayrollJournal({
               {error && (
                 <p className="mt-4 text-sm text-destructive">{error}</p>
               )}
-              {!detail && !error && (
-                <p className="mt-4 text-sm text-muted-foreground">Загружаем…</p>
-              )}
               <TabsContent value="details" className="space-y-4">
                 {selectedPaid && canWrite && <p className="text-xs text-muted-foreground">
                   Чтобы изменить сумму или удалить премию, сначала отмените её в разделе «Выплаты».
@@ -644,46 +679,53 @@ export function PayrollJournal({
                   Изменения состояния бонусной операции сохраняются в истории записи.
                 </p>
               )}
-                <section className="space-y-3 border-t pt-4">{Boolean(detail?.photos.length) && <h3 className="text-xs font-medium text-muted-foreground">Фотографии</h3>}
+                {!detail && !error ? (
+                  <section role="status" aria-label="Загружаем фотографии" className="border-t pt-4">
+                    <Skeleton className="h-12 w-full rounded-lg" />
+                  </section>
+                ) : (
+                  <section className="space-y-3 border-t pt-4">{Boolean(detail?.photos.length) && <h3 className="text-xs font-medium text-muted-foreground">Фотографии</h3>}
 
-                <div className={detail?.photos.length ? style.photos : undefined}>
-                  {detail?.photos.map((p) => (
-                    <button type="button" key={p.id} aria-label={`Открыть фотографию ${p.name}`} onClick={() => setPhotoPreview(p)}>
-                      <Image
-                        src={p.url}
-                        alt={p.name}
-                        width={150}
-                        height={150}
-                        unoptimized
+                  <div className={detail?.photos.length ? style.photos : undefined}>
+                    {detail?.photos.map((p) => (
+                      <button type="button" key={p.id} aria-label={`Открыть фотографию ${p.name}`} onClick={() => setPhotoPreview(p)}>
+                        <Image
+                          src={p.url}
+                          alt={p.name}
+                          width={150}
+                          height={150}
+                          unoptimized
+                        />
+                      </button>
+                    ))}
+                  {canWrite && !selected.deleted_at && (
+                    <label className={`${style.upload} ${detail?.photos.length ? style.addPhoto : ""}`}>
+                      {detail?.photos.length ? <Plus size={24} /> : <><Camera size={17} />Прикрепить фотографию</>}
+                      <input
+                        type="file"
+                        aria-label="Прикрепить фотографию"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={busy}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f)
+                            void run(async () => {
+                              const form = new FormData();
+                              form.set("file", f);
+                              unwrapAction(await uploadPayrollPhoto(selected.id, form));
+                              await reloadDetail();
+                            });
+                          e.target.value = "";
+                        }}
                       />
-                    </button>
-                  ))}
-                {canWrite && !selected.deleted_at && (
-                  <label className={`${style.upload} ${detail?.photos.length ? style.addPhoto : ""}`}>
-                    {detail?.photos.length ? <Plus size={24} /> : <><Camera size={17} />Прикрепить фотографию</>}
-                    <input
-                      type="file"
-                      aria-label="Прикрепить фотографию"
-                      accept="image/jpeg,image/png,image/webp"
-                      disabled={busy}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f)
-                          void run(async () => {
-                            const form = new FormData();
-                            form.set("file", f);
-                            unwrapAction(await uploadPayrollPhoto(selected.id, form));
-                            await reloadDetail();
-                          });
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
+                    </label>
+                  )}
+                  </div>
+                  </section>
                 )}
-                </div>
-                </section>
               </TabsContent>
               <TabsContent value="history" className="space-y-2">
+                {!detail && !error && <RecordsSkeleton label="Загружаем историю" />}
                 {detail?.history.map((h) => (
                   <div className={style.history} key={h.id}>
                     <span className={style.historyDot} />
@@ -708,26 +750,20 @@ export function PayrollJournal({
                         <p>{String(h.details.delete_reason)}</p>
                       ) : null}
                       <time>
-                        {new Date(h.created_at).toLocaleString("ru-RU", {
-                          timeZone: data.timezone,
-                          ...(h.details.source_precision === "day" ? { dateStyle: "short" as const } : {}),
-                        })}
+                        {(h.details.source_precision === "day" ? formatDayMonth : formatDayMonthTime)(h.created_at, undefined, data.timezone)}
                       </time>
                     </div>
                   </div>
                 ))}
               </TabsContent>
               <TabsContent value="comments" className="space-y-5">
+                {!detail && !error && <RecordsSkeleton label="Загружаем комментарии" />}
                 {detail?.comments.map((c) => (
                   <div key={c.id} className={style.comment}>
                     <div>
                       <strong>{c.author_name}</strong>
                       <time>
-                        {new Date(c.created_at).toLocaleString("ru-RU", {
-                          timeZone: data.timezone,
-                          dateStyle: "short",
-                          timeStyle: "short",
-                        })}
+                        {formatDayMonthTime(c.created_at, undefined, data.timezone)}
                       </time>
                     </div>
                     <p>{c.body}</p>
@@ -995,7 +1031,7 @@ export function PayrollEntryForm({
               {selected.map((e) => (
                 <div key={e.id} className={formStyle.person}>
                   <div className={formStyle.identity}>
-                    <PayrollEmployeeCell name={e.name} role={e.role_name} avatarUrl={e.avatar_url} />
+                    <PayrollEmployeeCell name={e.name} role={e.role_name} avatarUrl={e.avatar_url} tone={e.department_color} />
                     {issuing && !e.role_id && <small className="text-destructive">Укажите должность сотрудника</small>}
                   </div>
                   <div className={formStyle.amountInput}>

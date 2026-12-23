@@ -8,7 +8,7 @@ import { ExternalLink } from "lucide-react";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatMoney, type AmountRoundingScale } from "@/lib/format/amount";
+import { formatInventoryQuantity, formatMoney, type AmountRoundingScale } from "@/lib/format/amount";
 import { getInventoryIngredientOverview } from "@/app/(dashboard)/inventory/_actions/catalog";
 import type { IngredientDetail } from "@/lib/inventory/ingredients";
 
@@ -70,9 +70,8 @@ export function IngredientOverviewSheet({
       }
     >
       {loading ? (
-        // Скелетон по форме обзора: фото и сетка полей 2×3.
+        // Скелетон по форме обзора: сетка полей 2×3 (фото есть не у каждой позиции).
         <div role="status" aria-label="Загружаем ингредиент" className="space-y-4">
-          <Skeleton className="h-40 w-full rounded-lg" />
           <div className="grid grid-cols-2 gap-x-4 gap-y-3">
             {Array.from({ length: 6 }, (_, i) => (
               <div key={i} className="space-y-1.5">
@@ -90,13 +89,13 @@ export function IngredientOverviewSheet({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex h-40 w-full items-center justify-center overflow-hidden rounded-lg border bg-muted">
-            {data.imageUrl ? (
-              <img src={data.imageUrl} alt={data.name} className="h-full w-full object-cover" />
-            ) : (
-              <span className="text-xs text-muted-foreground">Нет фото</span>
-            )}
-          </div>
+          {data.imageUrl ? (
+            <img
+              src={data.imageUrl}
+              alt={data.name}
+              className="h-40 w-full rounded-lg border bg-muted object-cover"
+            />
+          ) : null}
 
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             <Field label="Группа" value={data.groupName} />
@@ -113,7 +112,11 @@ export function IngredientOverviewSheet({
             />
             <Field
               label="Остаток"
-              value={data.storeQuantityKg != null ? String(data.storeQuantityKg) : null}
+              value={
+                data.storeQuantityKg != null
+                  ? formatInventoryQuantity(data.storeQuantityKg, data.measureUnitName)
+                  : null
+              }
             />
           </dl>
 
@@ -133,7 +136,7 @@ function Field({ label, value }: { label: string; value: string | null }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="truncate">{value ?? "—"}</dd>
+      <dd className="break-words">{value ?? "—"}</dd>
     </div>
   );
 }

@@ -68,7 +68,7 @@
 | 0 | Смены: срез загрузки дня (`runOneSlice`, `src/lib/sales/sync.ts`) |
 | 1 | Статистика: месячные отчёты |
 | 2 | Допродажи: отчёты и расчёт по чекам (`upsell-sync.ts`) |
-| 3 | Списания (`src/lib/stock/writeoff-sync.ts`) |
+| 3 | Списания (`src/lib/stock/writeoff-sync.ts`): акты месяца подряд, пока не кончится бюджет полосы (25 с); месяц публикуется целиком, когда прочитан последний акт |
 | 4 | Сверка поступлений дня |
 | 5 | Контроль кассы |
 | 6 | Движения кассы |
@@ -138,5 +138,5 @@
 ## Проверки
 
 - `node scripts/test-sales.mjs`: чеки, Staff, отмены, неполный набор, дубли, Z-метрики, производные исправления, граница рабочего дня и DST, CSV.
-- В CI: `scripts/test-sales-settlement.mjs`, `test-settlement-reader.mjs`, `test-cash-control.mjs`, `test-cash-movements.mjs`, `test-native-finance.mjs`.
+- В CI, кроме него: `scripts/test-sales-additional.mjs`, `test-sales-statistics-reports.mjs`, `test-sales-settlement.mjs`, `test-settlement-reader.mjs`, `test-cash-control.mjs`, `test-cash-movements.mjs`, `test-native-finance.mjs`.
 - SQL: `supabase/tests/sales_shifts.sql`, `daily-settlement-comparison.sql`, `cash-control-*.sql`, `cash-movement-comparison.sql`, `native-finance-*.sql` — в транзакции с откатом.

@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { Plus, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +9,8 @@ import { MonthPicker } from "@/components/shared/month-picker";
 import { Label } from "@/components/ui/label";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow } from "@/components/shared/settings-list";
+import { countRu } from "@/lib/format/plural";
 import type { PayrollData } from "@/lib/payroll/types";
 import { payrollCommand } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
@@ -89,23 +90,25 @@ export function PayrollSetup({
         </form>
       </ProfileSection>
     );
+  const withoutPay = data.staff.filter(
+    (s) => !data.employees.some((e) => e.local_user_id === s.user_id),
+  ).length;
   return (
     <>
-      <ProfileSection
-        title="Модели оплаты"
-        description="Новая модель оплаты или условия оплаты для сотрудника, у которого их ещё нет."
-      >
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => setOpen("model")}>
-            <Plus />
-            Добавить модель
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setOpen("employee")}>
-            <UserCog />
-            Настроить сотрудника
-          </Button>
-        </div>
-      </ProfileSection>
+      {withoutPay > 0 && (
+        <SettingsRow
+          title="Сотрудники без условий оплаты"
+          value={countRu(withoutPay, "человек", "человека", "человек")}
+          action="Назначить"
+          onAction={() => setOpen("employee")}
+        />
+      )}
+      <SettingsRow
+        title="Новая модель оплаты"
+        value="Для должности, у которой оплата ещё не задана"
+        action="Добавить"
+        onAction={() => setOpen("model")}
+      />
       <EditDrawer
         open={!!open}
         onOpenChange={(v) => !v && setOpen(null)}

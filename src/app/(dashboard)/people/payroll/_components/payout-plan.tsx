@@ -1,5 +1,6 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -170,6 +171,10 @@ export function PayoutPlan({
   const today = view?.today ?? "";
   const dueToday = plan?.state === "approved"
     && rows.some((r) => r.state !== "issued" && r.pay_date === today && r.amount > r.issued);
+  // Выдать можно и раньше срока: кнопка нужна всегда, пока в утверждённом плане есть невыданное.
+  const canIssueNow = plan?.state === "approved"
+    && view?.settings.schedules[view.schedule]?.method === "cash"
+    && rows.some((r) => !r.outside && !r.outOfSchedule && r.state !== "issued" && r.amount > r.issued);
 
   const columns = useMemo<ColumnDef<PayoutRowView>[]>(
     () =>
@@ -188,6 +193,7 @@ export function PayoutPlan({
           : id === "official" ? row.breakdown.official
           : id === "amount" ? row.amount
           : id === "left" ? (row.leftAfter ?? 0)
+          // «~» на экран не попадает: ключ сортировки, ставит «Вне плана» после дат.
           : (row.outside ? "~" : row.pay_date ?? ""),
         cell: ({ row }) => {
           const r = row.original;
@@ -198,6 +204,8 @@ export function PayoutPlan({
                 name={r.name}
                 role={r.role}
                 avatarUrl={r.avatarUrl}
+                tone={r.tone}
+                onShift={r.onShift}
                 href={`/people/payroll/${r.employee_id}${plan || view?.window ? `?month=${(plan?.month ?? view?.window?.month ?? "").slice(0, 7)}` : ""}`}
               />
             );
@@ -299,8 +307,14 @@ export function PayoutPlan({
           {pending === "approve" ? "Утверждаем…" : "Утвердить"}
         </Button>
       )}
-      {dueToday && view.canIssue && (
-        <Button size="sm" disabled={busy} onClick={() => setIssueOpen(true)}>
+      {canIssueNow && view?.canIssue && (
+        <Button
+          size="sm"
+          variant={dueToday ? "default" : "outline"}
+          disabled={busy}
+          onClick={() => setIssueOpen(true)}
+          data-tip={dueToday ? undefined : "Выдать раньше срока и отправить сообщение в чат менеджеров"}
+        >
           <Banknote className="size-4" />
           Выдать сейчас
         </Button>
@@ -367,6 +381,14 @@ export function PayoutPlan({
           numeric={numeric}
           searchText={(r) => `${r.name} ${r.role}`}
           onRow={(r) => { if (!r.outside) setOpenRow(r); }}
+          canOpen={(r) => !r.outside}
+          mobileRow={(r) => ({
+            media: <PersonAvatar src={r.avatarUrl} name={r.name} tone={r.tone} onShift={r.onShift} />,
+            title: r.name,
+            value: r.outside ? null : <Money value={r.amount} />,
+            meta: [r.role, r.leftAfter ? <span key="left">останется <Money value={r.leftAfter} /></span> : null],
+            status: rowStatus(r, today),
+          })}
           actions={actions}
           // Кнопки — в шапке страницы, как у «Ведомости» и «Выплат».
           toolbarTargetId="payroll-workspace-controls"

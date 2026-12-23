@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { countRu } from "@/lib/format/plural";
 import { MotionPresence } from "@/components/shared/motion-presence";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
@@ -427,7 +429,31 @@ export function DepartmentsClient({
               router.push(`/people/departments/${row.original.id}`)
             }
             empty={null}
-            mobile={{ label: "Карточки подразделений", nameColumn: "name" }}
+            mobile={{
+              label: "Карточки подразделений",
+              nameColumn: "name",
+              row: (d) => {
+                const Icon = (d.icon && ICON_REGISTRY[d.icon]) || Boxes;
+                return {
+                  media: (
+                    <span
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted",
+                        paletteText(d.icon_color as PaletteColor | null) || "text-muted-foreground",
+                      )}
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                  ),
+                  title: d.name,
+                  meta: [
+                    d.head_role_name,
+                    countRu(d.roles_count, "должность", "должности", "должностей"),
+                    countRu(staffByDepartment[d.id]?.length ?? 0, "сотрудник", "сотрудника", "сотрудников"),
+                  ],
+                };
+              },
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

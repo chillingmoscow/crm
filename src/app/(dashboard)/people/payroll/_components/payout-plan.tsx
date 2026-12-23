@@ -1,5 +1,6 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -378,6 +379,14 @@ export function PayoutPlan({
           numeric={numeric}
           searchText={(r) => `${r.name} ${r.role}`}
           onRow={(r) => { if (!r.outside) setOpenRow(r); }}
+          canOpen={(r) => !r.outside}
+          mobileRow={(r) => ({
+            media: <PersonAvatar src={r.avatarUrl} name={r.name} onShift={r.onShift} />,
+            title: r.name,
+            value: r.outside ? null : <Money value={r.amount} />,
+            meta: [r.role, r.leftAfter ? <span key="left">останется <Money value={r.leftAfter} /></span> : null],
+            status: rowStatus(r, today),
+          })}
           actions={actions}
           // Кнопки — в шапке страницы, как у «Ведомости» и «Выплат».
           toolbarTargetId="payroll-workspace-controls"

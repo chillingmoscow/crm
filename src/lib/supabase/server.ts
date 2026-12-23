@@ -2,6 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Database } from "@/types/database";
+import { readAccess } from "./access";
 import { internalGlobalOptions } from "./internal-url";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 
@@ -53,8 +54,7 @@ export const getCachedUser = cache(async () => {
  */
 export const getCachedActiveAccountId = cache(async () => {
   const supabase = await createClient();
-  const { data } = await supabase.rpc("get_active_account_id");
-  return data as string | null;
+  return (await readAccess(() => supabase.rpc("get_active_account_id"))) as string | null;
 });
 
 /**
@@ -64,18 +64,19 @@ export const getCachedActiveAccountId = cache(async () => {
  */
 export const getCachedActiveVenueId = cache(async () => {
   const supabase = await createClient();
-  const { data } = await supabase.rpc("get_active_venue_id");
+  const data = await readAccess(() => supabase.rpc("get_active_venue_id"));
   return typeof data === "string" ? data : null;
 });
 
 /**
  * Per-request cached permission list — list_my_permissions RPC вызывается
- * ровно один раз на весь RSC-дерево.
+ * ровно один раз на весь RSC-дерево. База не ответила и после повтора —
+ * исключение (экран «Нет связи с сервером»), а не пустой список: пустой
+ * значит «прав нет», и владелец видел бы «Нет доступа».
  */
 export const getCachedPermissions = cache(async () => {
   const supabase = await createClient();
-  const { data } = await supabase.rpc("list_my_permissions", {});
-  return (data as string[] | null) ?? [];
+  return ((await readAccess(() => supabase.rpc("list_my_permissions", {}))) as string[] | null) ?? [];
 });
 
 /**

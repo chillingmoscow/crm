@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatDateCell, formatDayMonth, formatDayMonthTime } from "./date.ts";
+import { formatDateCell, formatDayMonth, formatDayMonthShort, formatDayMonthTime } from "./date.ts";
 
 const now = new Date("2026-11-20T12:00:00Z");
 
@@ -14,6 +14,13 @@ test("formatDayMonth: момент времени считается в пояс
   // 21:30 UTC 19 ноября — в Москве уже 20 ноября.
   assert.equal(formatDayMonth("2026-11-19T21:30:00Z", now, "Europe/Moscow"), "20 ноября");
   assert.equal(formatDayMonth("2026-11-19T21:30:00Z", now, "UTC"), "19 ноября");
+});
+
+test("formatDayMonthShort: короткий месяц, год только чужой", () => {
+  assert.equal(formatDayMonthShort("2026-12-05", now), "5 дек.");
+  assert.equal(formatDayMonthShort("2027-01-05", now), "5 янв. 2027 г.");
+  assert.equal(formatDayMonthShort("2026-11-19T21:30:00Z", now, "Europe/Moscow"), "20 нояб.");
+  assert.equal(formatDayMonthShort(null), null);
 });
 
 test("formatDayMonthTime: день и время в поясе заведения", () => {

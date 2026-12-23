@@ -53,7 +53,7 @@ import {
   type JournalRow,
 } from "@/lib/stock/writeoff-acts";
 import { csvCell } from "@/lib/sales/csv";
-import { formatDateCell } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import {
@@ -1191,6 +1191,23 @@ export function WriteoffsClient({
               label: "Карточки списаний",
               nameColumn: "name",
               statusColumn: "status",
+              row: (r) => ({
+                title: r.reason && r.reason !== "—" ? r.reason : r.name,
+                value: <Money value={r.total} />,
+                meta: [
+                  formatDayMonthShort(r.date),
+                  r.poolState === "assigned" ? r.pool : null,
+                  r.act?.author.name,
+                ],
+                status: <StatusBadge tone={r.statusTone ?? writeoffStatusTone(r.status)}>{r.status}</StatusBadge>,
+                badges:
+                  r.poolState === "unassigned" || r.issues.length > 0 ? (
+                    <>
+                      {r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null}
+                      {r.issues.length > 0 ? <StatusBadge tone="warning">Нужна сверка</StatusBadge> : null}
+                    </>
+                  ) : null,
+              }),
               selection: selectable ? (
                 <label className="flex min-h-10 items-center gap-3 text-sm text-muted-foreground">
                   <Checkbox

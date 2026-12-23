@@ -86,6 +86,20 @@ export function formatDayMonth(
   return new Intl.DateTimeFormat("ru-RU", dayMonthParts(z.date, now, z.timeZone, timeZone)).format(z.date);
 }
 
+/** «16 нояб.» (или «16 нояб. 2025 г.») — дата в узкой строке списка на телефоне. */
+export function formatDayMonthShort(
+  value: string | Date | null | undefined,
+  now: Date = new Date(),
+  timeZone?: string,
+): string | null {
+  const z = zoned(value, timeZone);
+  if (!z) return null;
+  return new Intl.DateTimeFormat("ru-RU", {
+    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+    month: "short",
+  }).format(z.date);
+}
+
 /** «16 ноября, 14:05». */
 export function formatDayMonthTime(
   value: string | Date | null | undefined,

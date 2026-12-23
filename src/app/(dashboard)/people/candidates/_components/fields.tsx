@@ -63,7 +63,7 @@ export function safeLink(value: string) {
     return null;
   }
 }
-const ZONE = "Europe/Moscow";
+export const ZONE = "Europe/Moscow";
 const yearOf = (d: Date) =>
   new Intl.DateTimeFormat("ru-RU", { year: "numeric", timeZone: ZONE }).format(d);
 /**

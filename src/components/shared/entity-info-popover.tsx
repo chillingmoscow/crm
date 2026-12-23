@@ -31,6 +31,7 @@ import {
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { pluralRu } from "@/lib/format/plural";
 import { PersonAvatar } from "@/components/people/person-avatar";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
 
 interface EntityInfoPopoverProps {
   /** Заголовок попапа: «О должности», «О сотруднике» и т.д. */
@@ -71,13 +72,14 @@ interface EntityInfoPopoverProps {
   footer?: ReactNode;
 }
 
-function formatDate(iso: string | null, withTime: boolean): string {
+function formatDate(iso: string | null, withTime: boolean, timeZone: string | undefined): string {
   if (!iso) return "—";
   try {
     return new Date(iso).toLocaleString("ru-RU", {
       day: "2-digit",
       month: "2-digit",
       year: "numeric",
+      timeZone,
       ...(withTime
         ? ({ hour: "2-digit", minute: "2-digit" } as const)
         : ({} as const)),
@@ -87,7 +89,7 @@ function formatDate(iso: string | null, withTime: boolean): string {
   }
 }
 
-function formatRelativeRu(iso: string | null): string {
+function formatRelativeRu(iso: string | null, timeZone: string | undefined): string {
   if (!iso) return "—";
   const then = new Date(iso).getTime();
   const now = Date.now();
@@ -99,7 +101,7 @@ function formatRelativeRu(iso: string | null): string {
   if (diffHr < 24) return `${diffHr} ${pluralRu(diffHr, "час", "часа", "часов")} назад`;
   const diffDay = Math.round(diffHr / 24);
   if (diffDay < 7) return `${diffDay} ${pluralRu(diffDay, "день", "дня", "дней")} назад`;
-  return formatDate(iso, false);
+  return formatDate(iso, false, timeZone);
 }
 
 function MiniAvatar({
@@ -181,12 +183,13 @@ export function EntityInfoList({
   relativeUpdatedAt = false,
   extraRows = [],
 }: Omit<EntityInfoPopoverProps, "title" | "footer">) {
+  const timeZone = useRenderTimeZone();
   const candidates: (Omit<Row, "value"> & { value: string | null })[] = [
     { label: "ID", value: id.slice(0, 8) },
     ...extraRows,
     {
       label: createdLabel,
-      value: createdAt ? formatDate(createdAt, showTime) : null,
+      value: createdAt ? formatDate(createdAt, showTime, timeZone) : null,
     },
     {
       label: createdByLabel,
@@ -199,8 +202,8 @@ export function EntityInfoList({
       value: !updatedAt
         ? null
         : relativeUpdatedAt
-          ? formatRelativeRu(updatedAt)
-          : formatDate(updatedAt, showTime),
+          ? formatRelativeRu(updatedAt, timeZone)
+          : formatDate(updatedAt, showTime, timeZone),
     },
     {
       label: updatedByLabel,

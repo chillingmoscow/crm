@@ -1,4 +1,6 @@
 "use client";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import { guestStatus } from "@/lib/guests/status";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { APP_NAVIGATE_EVENT, useAppRouter } from "@/hooks/use-app-router";
@@ -45,9 +47,10 @@ import {
   guestBirthday as birthday,
   useGuestCard,
 } from "@/components/crm/guest-card";
+import { formatRub } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { countRu } from "@/lib/format/plural";
-import { formatDateCell } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import {
   defaultGuestRules,
@@ -206,6 +209,29 @@ const savedRules = (rules: GuestRules): GuestRules => {
   const compact = compactGuestStatusRules(fullGuestStatusRules(statuses));
   return compact ? { ...rest, statuses: compact } : rest;
 };
+/** Значение, по которому отсортирован список: в строке телефона своего места у него нет. */
+function sortedValue(g: GuestListRow, sort: string | undefined): string | null {
+  switch (sort) {
+    case "visits":
+      return g.visitsTotal == null ? null : countRu(g.visitsTotal, "визит", "визита", "визитов");
+    case "checks":
+      return g.checks == null ? null : countRu(g.checks, "чек", "чека", "чеков");
+    case "avgCheck":
+      return g.avgCheck12m == null ? null : `чек ${formatRub(g.avgCheck12m)}`;
+    case "group":
+      return g.data.groupTitle || null;
+    case "birthday": {
+      const value = birthday(g);
+      return value && value !== "—" ? value : null;
+    }
+    case "since":
+      return g.since ? `в базе с ${formatDateCell(g.since)}` : null;
+    case "updated":
+      return g.updatedAt ? `изменён ${formatDateCell(g.updatedAt)}` : null;
+    default:
+      return null;
+  }
+}
 /** Заглушка настроек гостей, пока они загружаются. */
 function SettingsSkeleton() {
   return (
@@ -1236,6 +1262,31 @@ export function GuestsClient({
                 photoColumn: "photo",
                 statusColumn: "status",
                 actionsPlacement: "header",
+                row: (g) => ({
+                  media: <GuestAvatar guest={g} />,
+                  title: guestName(g),
+                  mark: g.regular ? (
+                    <Gem role="img" aria-label="Постоянный гость" className="ml-1.5 inline size-4 align-[-3px] text-brand" />
+                  ) : null,
+                  // Дата справа — последний визит, как в списке чатов.
+                  value: g.lastVisitAt ? (
+                    <span className="text-[13px] font-normal text-muted-foreground">
+                      <span className="sr-only">Последний визит </span>
+                      {formatDayMonthShort(g.lastVisitAt)}
+                    </span>
+                  ) : null,
+                  meta: [
+                    initial.canDetails && g.phone ? (
+                      <a href={`tel:${g.phone}`} className="touch-target whitespace-nowrap">
+                        {formatPhoneDisplay(g.phone)}
+                      </a>
+                    ) : null,
+                    // Сортировка по тому, чего в строке нет, читалась бы как случайный порядок.
+                    sortedValue(g, sort?.id),
+                    g.dnd ? "не беспокоить" : null,
+                  ],
+                  status: guestStatus(g.status) ? <GuestStatusBadge status={guestStatus(g.status)!} /> : null,
+                }),
               }}
             />
           </div>

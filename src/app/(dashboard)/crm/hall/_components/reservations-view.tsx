@@ -1,5 +1,6 @@
 "use client";
 
+import { countRu } from "@/lib/format/plural";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
 import { Footprints, Instagram, MessageCircle, Phone, ReceiptText, Send } from "lucide-react";
@@ -144,16 +145,10 @@ function GuestNameCell({ r }: { r: ListRow }) {
   );
 }
 
-/**
- * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
- * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
- * нескольких столов — с номером стола). Целиком, без обрезки.
- */
-function TablesCell({ r }: { r: ListRow }) {
+/** Столы резерва и открытые по ним чеки кассы одной строкой. */
+function useTablesCaption(r: ListRow): { ts: HallTable[]; caption: string | null } {
   const ts = useListActions().tablesOf(r);
   const { cashier, day, today } = useHall();
-  if (ts.length === 0) return <>—</>;
-  const names = ts.map((t) => t.name).join(", ");
   // Открытые заказы кассы — только у сегодняшнего дня.
   const active = (r.state === "booked" || r.state === "seated") && (r.listDate ?? day.businessDate) === today;
   const orders = active ? ts.flatMap((t) => {
@@ -162,7 +157,18 @@ function TablesCell({ r }: { r: ListRow }) {
     const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
     return [ts.length > 1 ? `${t.code}: ${text}` : text];
   }) : [];
-  const caption = orders.length ? orders.join("; ") : null;
+  return { ts, caption: orders.length ? orders.join("; ") : null };
+}
+
+/**
+ * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
+ * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
+ * нескольких столов — с номером стола). Целиком, без обрезки.
+ */
+function TablesCell({ r }: { r: ListRow }) {
+  const { ts, caption } = useTablesCaption(r);
+  if (ts.length === 0) return <>—</>;
+  const names = ts.map((t) => t.name).join(", ");
   return (
     <span className="block min-w-0">
       <span className="block truncate font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
@@ -203,6 +209,13 @@ function StatusCell({ r }: { r: ListRow }) {
       )}
     </span>
   );
+}
+
+/** Столы второй линией строки на телефоне; открытый чек — под ними. */
+function MobileTables({ r }: { r: ListRow }) {
+  const { ts, caption } = useTablesCaption(r);
+  if (ts.length === 0) return <>без стола</>;
+  return <>{`${ts.length > 1 ? "столы" : "стол"} ${ts.map((t) => t.code).join(", ")}`}{caption ? `, ${caption}` : ""}</>;
 }
 
 /** «⋯» строки: «Пришли», «Изменить», «Не пришли», «Отменить резерв»… (на телефоне — нет). */
@@ -494,7 +507,28 @@ export function ReservationsView() {
             </span>
           ),
         }}
-        mobile={{ label: period ? "Резервы за период" : "Резервы дня", nameColumn: "guest", statusColumn: "status" }}
+        mobile={{ label: period ? "Резервы за период" : "Резервы дня", nameColumn: "guest", statusColumn: "status",
+          row: (r) => ({
+            media: <span className="w-11 shrink-0 self-start text-[15px] font-semibold tabular-nums">{formatClock(r.startMin)}</span>,
+            title: r.guest?.name ?? noGuestText(r),
+            mark: (
+              <span className="ml-1.5 inline-flex items-center gap-1.5 align-middle empty:hidden">
+                {r.guest ? <GuestMarks guest={r.guest} /> : null}
+                {isEvent(r) ? <EventMark /> : null}
+              </span>
+            ),
+            meta: [
+              r.cash?.guestsUnknown ? null : countRu(r.partySize, "гость", "гостя", "гостей"),
+              <MobileTables key="tables" r={r} />,
+              r.guest?.flags.oftenLate ? (
+                <span className="text-amber-700 dark:text-amber-400">часто опаздывает</span>
+              ) : null,
+              r.deposit && r.deposit.final > 0 ? `депозит ${r.deposit.final.toLocaleString("ru-RU")} ₽` : null,
+              r.wishes,
+            ],
+            status: <StatusCell r={r} />,
+          }),
+        }}
       />
       </div>
       <LateArrivalDialog ask={lateAsk} />

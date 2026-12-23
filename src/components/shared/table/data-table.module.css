@@ -140,6 +140,75 @@
     border-color: hsl(var(--brand) / 0.4);
     background: hsl(var(--brand) / 0.04);
   }
+  /* Строка в две линии (`mobile.row`): общая карточка группы, линии между строками. */
+  .mobileRows {
+    min-width: 0;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius);
+    background: hsl(var(--card));
+    overflow: hidden;
+  }
+  .mobileRow {
+    padding: 11px 12px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .mobileRow + .mobileRow {
+    border-top: 1px solid hsl(var(--border));
+  }
+  .mobileRow:active {
+    background: hsl(var(--muted) / 0.4);
+  }
+  .mobileRowGroup {
+    background: hsl(var(--muted) / 0.4);
+  }
+  .mobileRowSelected {
+    background: hsl(var(--brand) / 0.05);
+  }
+  .mobileRowTitle {
+    display: flex;
+    min-width: 0;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  /* Метка у имени не сжимается и стоит по середине первой строки. */
+  .mobileRowTitle > :not(:first-child) {
+    flex-shrink: 0;
+    height: 1.25rem;
+  }
+  .mobileRowValue {
+    flex-shrink: 0;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  /* Разделитель «·» стоит слева от части; у первой в строке он уходит за край,
+     поэтому после переноса точка не повисает ни в конце, ни в начале строки. */
+  .mobileRowMeta {
+    min-width: 0;
+    overflow: hidden;
+    color: hsl(var(--muted-foreground));
+    font-size: 13px;
+    line-height: 18px;
+    overflow-wrap: anywhere;
+  }
+  .mobileRowMeta > div {
+    display: flex;
+    flex-wrap: wrap;
+    margin-left: -13px;
+  }
+  .mobileRowMeta > div > span {
+    position: relative;
+    min-width: 0;
+    max-width: 100%;
+    padding-left: 13px;
+  }
+  .mobileRowMeta > div > span::before {
+    content: "·";
+    position: absolute;
+    left: 5px;
+    color: hsl(var(--muted-foreground));
+  }
   .cardName {
     font-weight: 500;
     overflow-wrap: anywhere;

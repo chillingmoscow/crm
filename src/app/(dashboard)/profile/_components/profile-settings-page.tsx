@@ -450,7 +450,7 @@ export function ProfileSettingsPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 items-start gap-3">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
             <Field id="first_name" label="Имя" required error={errors.first_name?.message}>
               {(fieldProps) => (
                 <Input {...fieldProps} aria-required {...register("first_name")} />
@@ -523,7 +523,7 @@ export function ProfileSettingsPage({
           title="Контакты"
           description="Телефон, мессенджер, email и адрес проживания"
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="phone" className="text-[13px] font-medium">Телефон</Label>
               <Controller

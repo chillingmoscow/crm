@@ -1,4 +1,5 @@
 "use client";
+import { capitalize } from "@/lib/home/attention-text";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -67,7 +68,7 @@ import { dayLabel, formatQuantity, weekdayLabel } from "@/lib/sales/format";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
-import { formatDateCell, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { formatDateCell, formatDayMonth, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { DayTeamPanel } from "../_components/day-team";
 import { DayDiscussionPanel } from "../_components/day-discussion";
@@ -1004,7 +1005,30 @@ export function AdditionalClient({
                 </span>,
               ]),
             )}
-            mobile={{ label: "Карточки дней", nameColumn: "date" }}
+            mobile={{
+              label: "Карточки дней",
+              nameColumn: "date",
+              row: (r) => {
+                const state = rowState(r);
+                // Показатели дня — в порядке столбцов, первые три с данными; остальное в самом дне.
+                const known = table
+                  .getVisibleLeafColumns()
+                  .filter((c) => c.id !== "date" && c.id !== "turnover" && additionalValue(r, c.id) !== null)
+                  .slice(0, 3);
+                return {
+                  title: capitalize(formatShortWeekdayDayMonth(r.date) ?? r.date),
+                  value: additionalValue(r, "turnover") === null ? null : <Money value={additionalValue(r, "turnover")} />,
+                  meta:
+                    state && state !== "ready"
+                      ? [stateLabels[state]]
+                      : known.map((c) => (
+                          <span key={c.id}>
+                            {labels[c.id]} <Value id={c.id} value={additionalValue(r, c.id)} />
+                          </span>
+                        )),
+                };
+              },
+            }}
           />
         )}
       </div>

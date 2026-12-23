@@ -428,6 +428,106 @@ export function StaffClient({
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
   const medicalRoleIds = new Set(medicalRoleIdList);
+  /** Метки сотрудника: приглашение, медкнижка, день рождения, пол. */
+  const staffBadges = (member: StaffMember) => {
+    const isPlaceholder = isStaffPlaceholderEmail(member.email);
+    // has_pending_invite / needs_password_setup надёжнее email_confirmed:
+    // у импортированного сотрудника после смены email подтверждение может
+    // остаться true, хотя активацию (создание пароля) он не прошёл.
+    // needs_password_setup переживает потерю строки-инвайта (см. page.tsx
+    // и миграцию 213). См. карточку [userId] — там та же логика.
+    const isPendingInvite =
+      !isPlaceholder &&
+      (Boolean(member.has_pending_invite) ||
+        Boolean(member.needs_password_setup) ||
+        !member.email_confirmed);
+    // Медкнижка — требование должности: у должности без неё (и у
+    // владельца, его должность не в списке) отметки нет.
+    const medbook = medicalRoleIds.has(member.role_id)
+      ? medbookStatus(
+          member.medical_book_date,
+          today,
+          medicalStatuses[member.user_id],
+        )
+      : null;
+    const bday = birthdayStatus(member.birth_date, today);
+    return (
+      <>
+        {isPendingInvite && (
+          <span
+            className="inline-flex shrink-0"
+            data-tip="Приглашение отправлено, но сотрудник ещё не подтвердил email."
+          >
+            <StatusBadge tone="warning" icon={<Clock />}>
+              Ожидает
+            </StatusBadge>
+          </span>
+        )}
+        {medbook &&
+          (canEdit ? (
+            // Нажатие не должно открывать строку.
+            <button
+              type="button"
+              className="inline-flex shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+              data-tip={medbook.title}
+              data-tip-sub="Нажмите, чтобы напомнить в рабочий чат"
+              aria-label={`${medbook.label}. Напомнить в рабочий чат`}
+              disabled={medbookReminder.loadingId === member.user_id}
+              onClick={(e) => {
+                e.stopPropagation();
+                void medbookReminder.open(member.user_id);
+              }}
+            >
+              <StatusBadge
+                tone={medbook.kind === "expired" ? "danger" : "warning"}
+                icon={<HeartPulse />}
+              >
+                {medbook.label}
+              </StatusBadge>
+            </button>
+          ) : (
+            <span className="inline-flex shrink-0" data-tip={medbook.title}>
+              <StatusBadge
+                tone={medbook.kind === "expired" ? "danger" : "warning"}
+                icon={<HeartPulse />}
+              >
+                {medbook.label}
+              </StatusBadge>
+            </span>
+          ))}
+        {bday && (
+          <span className="inline-flex shrink-0" data-tip={bday.title}>
+            {/* Свой цвет: синий занят ссылками и бренд-кнопками, в строке
+                с ними бейдж терялся. */}
+            <StatusBadge tone="accent" icon={<Cake />}>
+              {bday.label}
+            </StatusBadge>
+          </span>
+        )}
+        {/* Пол обязателен; у сотрудников, заведённых до этого (импорт
+            из Quick Resto, ранние карточки), его может не быть. Пока
+            сотрудник не вошёл в Sheerly, пол указывает админ в карточке,
+            потом — сам сотрудник в профиле. Бейдж последний и, в отличие
+            от остальных, сжимается (до иконки с подсказкой): рядом с
+            другими бейджами иначе от имени остаётся одна буква. */}
+        {!isGender(member.gender) && (
+          <span
+            className="inline-flex min-w-0"
+            data-tip={
+              isPlaceholder || isPendingInvite
+                ? "Укажите пол в карточке сотрудника"
+                : "Сотрудник указывает пол сам, в своём профиле"
+            }
+          >
+            <StatusBadge tone="warning" icon={<UserRound />}>
+              Не указан пол
+            </StatusBadge>
+          </span>
+        )}
+      </>
+    );
+  };
+
   const renderCell = (key: ColKey, member: StaffMember) => {
     const isMe = member.user_id === currentUserId;
 
@@ -445,27 +545,6 @@ export function StaffClient({
           </div>
         );
       case "name": {
-        const isPlaceholder = isStaffPlaceholderEmail(member.email);
-        // has_pending_invite / needs_password_setup надёжнее email_confirmed:
-        // у импортированного сотрудника после смены email подтверждение может
-        // остаться true, хотя активацию (создание пароля) он не прошёл.
-        // needs_password_setup переживает потерю строки-инвайта (см. page.tsx
-        // и миграцию 213). См. карточку [userId] — там та же логика.
-        const isPendingInvite =
-          !isPlaceholder &&
-          (Boolean(member.has_pending_invite) ||
-            Boolean(member.needs_password_setup) ||
-            !member.email_confirmed);
-        // Медкнижка — требование должности: у должности без неё (и у
-        // владельца, его должность не в списке) отметки нет.
-        const medbook = medicalRoleIds.has(member.role_id)
-          ? medbookStatus(
-              member.medical_book_date,
-              today,
-              medicalStatuses[member.user_id],
-            )
-          : null;
-        const bday = birthdayStatus(member.birth_date, today);
         const nameLabel = (
           <>
             {displayName(member)}
@@ -491,84 +570,16 @@ export function StaffClient({
             </div>
           );
         return (
-          <div className="min-w-0 flex items-center gap-2">
+          // Бейджи, которым рядом с именем не хватает места, уходят под него:
+          // имя видно целиком всегда.
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <StaffCardLink
               member={member}
-              className="min-w-0 truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
+              className="min-w-0 max-w-full break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
             >
               {nameLabel}
             </StaffCardLink>
-            {isPendingInvite && (
-              <span
-                className="inline-flex shrink-0"
-                data-tip="Приглашение отправлено, но сотрудник ещё не подтвердил email."
-              >
-                <StatusBadge tone="warning" icon={<Clock />}>
-                  Ожидает
-                </StatusBadge>
-              </span>
-            )}
-            {medbook &&
-              (canEdit ? (
-                // Нажатие не должно открывать строку.
-                <button
-                  type="button"
-                  className="inline-flex shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
-                  data-tip={medbook.title}
-                  data-tip-sub="Нажмите, чтобы напомнить в рабочий чат"
-                  aria-label={`${medbook.label}. Напомнить в рабочий чат`}
-                  disabled={medbookReminder.loadingId === member.user_id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void medbookReminder.open(member.user_id);
-                  }}
-                >
-                  <StatusBadge
-                    tone={medbook.kind === "expired" ? "danger" : "warning"}
-                    icon={<HeartPulse />}
-                  >
-                    {medbook.label}
-                  </StatusBadge>
-                </button>
-              ) : (
-                <span className="inline-flex shrink-0" data-tip={medbook.title}>
-                  <StatusBadge
-                    tone={medbook.kind === "expired" ? "danger" : "warning"}
-                    icon={<HeartPulse />}
-                  >
-                    {medbook.label}
-                  </StatusBadge>
-                </span>
-              ))}
-            {bday && (
-              <span className="inline-flex shrink-0" data-tip={bday.title}>
-                {/* Свой цвет: синий занят ссылками и бренд-кнопками, в строке
-                    с ними бейдж терялся. */}
-                <StatusBadge tone="accent" icon={<Cake />}>
-                  {bday.label}
-                </StatusBadge>
-              </span>
-            )}
-            {/* Пол обязателен; у сотрудников, заведённых до этого (импорт
-                из Quick Resto, ранние карточки), его может не быть. Пока
-                сотрудник не вошёл в Sheerly, пол указывает админ в карточке,
-                потом — сам сотрудник в профиле. Бейдж последний и, в отличие
-                от остальных, сжимается (до иконки с подсказкой): рядом с
-                другими бейджами иначе от имени остаётся одна буква. */}
-            {!isGender(member.gender) && (
-              <span
-                className="inline-flex min-w-0"
-                data-tip={
-                  isPlaceholder || isPendingInvite
-                    ? "Укажите пол в карточке сотрудника"
-                    : "Сотрудник указывает пол сам, в своём профиле"
-                }
-              >
-                <StatusBadge tone="warning" icon={<UserRound />}>
-                  Не указан пол
-                </StatusBadge>
-              </span>
-            )}
+            {staffBadges(member)}
           </div>
         );
       }
@@ -763,6 +774,27 @@ export function StaffClient({
   };
 
   // Casual workers: payroll card instead of a staff profile, no account.
+  const casualBadge = (c: CasualStaffRow) =>
+    c.dismissal ? (
+    <span
+      className="inline-flex shrink-0"
+      data-tip={
+        c.dismissal.state === "error" && c.dismissal.error
+          ? `Уволен, доступ закрыт не полностью: ${c.dismissal.error}. Sheerly повторит сам, можно и «Повторить» в меню строки.`
+          : "Уволен: Sheerly закрывает доступ в Quick Resto и чатах"
+      }
+    >
+      <StatusBadge tone="warning" icon={<AlertTriangle />}>Увольняется</StatusBadge>
+    </span>
+  ) : (
+    <span
+      className="inline-flex shrink-0"
+      data-tip="Выходит на смены по графику без входа в Sheerly. Отмечается в кассе своим PIN."
+    >
+      <StatusBadge icon={<CalendarClock />}>Подменный</StatusBadge>
+    </span>
+  );
+
   const renderCasualCell = (key: ColKey, c: CasualStaffRow) => {
     switch (key) {
       case "avatar":
@@ -790,25 +822,7 @@ export function StaffClient({
                 {c.name}
               </span>
             )}
-            {c.dismissal ? (
-              <span
-                className="inline-flex shrink-0"
-                data-tip={
-                  c.dismissal.state === "error" && c.dismissal.error
-                    ? `Уволен, доступ закрыт не полностью: ${c.dismissal.error}. Sheerly повторит сам, можно и «Повторить» в меню строки.`
-                    : "Уволен: Sheerly закрывает доступ в Quick Resto и чатах"
-                }
-              >
-                <StatusBadge tone="warning" icon={<AlertTriangle />}>Увольняется</StatusBadge>
-              </span>
-            ) : (
-              <span
-                className="inline-flex shrink-0"
-                data-tip="Выходит на смены по графику без входа в Sheerly. Отмечается в кассе своим PIN."
-              >
-                <StatusBadge icon={<CalendarClock />}>Подменный</StatusBadge>
-              </span>
-            )}
+            {casualBadge(c)}
           </div>
         );
       case "role":
@@ -885,6 +899,15 @@ export function StaffClient({
         casual={casual?.employees ?? []}
         officialUserIds={officialUserIds}
         renderCasualCell={renderCasualCell}
+        renderBadges={(row) =>
+          row.kind === "staff" && canSeeStaffDetails
+            ? staffBadges(row.member)
+            : row.kind === "invitation"
+              ? <StatusBadge tone="warning" icon={<Clock />}>Ожидает</StatusBadge>
+              : row.kind === "casual"
+                ? casualBadge(row.casual)
+                : null
+        }
         renderCasualActions={
           // Увольнение — как у штатных, с правом вести сотрудников (и
           // приглашать: им же заводят разовых).

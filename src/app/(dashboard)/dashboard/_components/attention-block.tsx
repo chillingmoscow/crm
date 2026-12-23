@@ -72,9 +72,11 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
  * своя кнопка — куда идти. Пустая очередь — спокойное «Всё в порядке».
  * Источник, который не ответил, не прячется молча: под очередью строка
  * «Не удалось проверить: …», чтобы пустота не выдавала себя за порядок.
+ * `hideEmpty` — у сотрудника: дел заведения нет, и блока нет.
  */
-export async function AttentionBlock() {
+export async function AttentionBlock({ hideEmpty = false }: { hideEmpty?: boolean }) {
   const { items, failed } = await getAttentionItems();
+  if (hideEmpty && items.length === 0 && failed.length === 0) return null;
   return (
     <HomeSection title={items.length ? `Требует внимания · ${items.length}` : "Требует внимания"}>
       {items.length ? (

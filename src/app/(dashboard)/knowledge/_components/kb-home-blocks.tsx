@@ -119,7 +119,7 @@ export function KbHomeSections({ sections }: { sections: KbHomeSection[] }) {
   if (sections.length === 0) return null;
   return (
     <HomeSection title="Разделы">
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {sections.map((section, i) => (
           <li key={section.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
             <Link

@@ -37,6 +37,35 @@ export function templateTimesFor(
   return v ? { start_time: v.start_time, end_time: v.end_time } : null;
 }
 
+const DAY_NAMES = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"] as const;
+
+/** «Пн–Чт», «Пт, Сб», «Пн, Ср, Пт»: подряд идущие дни (от трёх) — через тире. */
+function daysText(days: number[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < days.length; ) {
+    let end = i;
+    while (end + 1 < days.length && days[end + 1] === days[end] + 1) end++;
+    if (end - i >= 2) parts.push(`${DAY_NAMES[days[i] - 1]}–${DAY_NAMES[days[end] - 1]}`);
+    else for (let k = i; k <= end; k++) parts.push(DAY_NAMES[days[k] - 1]);
+    i = end + 1;
+  }
+  return parts.join(", ");
+}
+
+/** Неделя шаблона словами: «каждый день 13:00–01:00» или «Пн–Чт 13:00–01:00», «Пт, Сб 14:00–02:00». */
+export function templateWeekSummary(
+  t: { start_time: string; end_time: string; variants: TemplateVariant[] },
+): string[] {
+  const byTime = new Map<string, number[]>();
+  for (let day = 1; day <= 7; day++) {
+    const times = templateTimesFor(t, day);
+    if (!times) continue;
+    const text = `${times.start_time.slice(0, 5)}–${times.end_time.slice(0, 5)}`;
+    byTime.set(text, [...(byTime.get(text) ?? []), day]);
+  }
+  return [...byTime].map(([time, days]) => `${days.length === 7 ? "каждый день" : daysText(days)} ${time}`);
+}
+
 /** Текст первой ошибки или null. */
 export function validateVariants(v: TemplateVariant[]): string | null {
   if (v.length > MAX_TEMPLATE_VARIANTS) return TEMPLATE_VARIANT_ERRORS.tooMany;

@@ -36,7 +36,7 @@ import { TooltipIconButton } from "@/components/shared/table/table-controls";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { shiftTemplateLabel, type ShiftTemplate } from "@/lib/schedule/types";
-import { templateTimesFor } from "@/lib/schedule/template-times";
+import { templateTimesFor, templateWeekSummary } from "@/lib/schedule/template-times";
 import { TemplateName } from "./template-name";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 
@@ -364,7 +364,16 @@ export function TemplateList({
             sortable={sortable}
             onRowClick={canEdit ? (row) => onEdit(row.original) : undefined}
             empty={null}
-            mobile={{ label: "Карточки шаблонов смен", nameColumn: "name" }}
+            mobile={{
+              label: "Карточки шаблонов смен",
+              nameColumn: "name",
+              // Неделя словами: семь столбцов на телефоне не помещаются.
+              row: (template) => ({
+                media: <ColorDot color={template.color} />,
+                title: <TemplateName {...template} />,
+                meta: templateWeekSummary(template),
+              }),
+            }}
           />
           <TablePagination
             pageIndex={pageIndex}

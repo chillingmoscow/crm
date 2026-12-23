@@ -1,9 +1,8 @@
 "use client";
 import { useState } from "react";
 import { toast } from "sonner";
-import { CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow } from "@/components/shared/settings-list";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -39,20 +38,17 @@ export function PayrollExperiencePolicy({ settings, onChange }: {
   }
   const starts = settings?.experience_starts_on;
   return <>
-    {/* Секция в режиме чтения (DS «Секции карточки»): значение в `dl`,
-        правка — в боковой панели по кнопке в заголовке. */}
-    <ProfileSection
+    <SettingsRow
       title="Надбавка за стаж"
-      description="Общая дата для заведения. Размер надбавки за выход задаётся в должности."
-      actions={<Button type="button" variant="outline" size="sm" disabled={!settings} onClick={() => {
+      value={starts
+        ? `Начисляем с ${starts.split("-").reverse().join(".")}, размер задаётся в должности`
+        : "Дата начала не указана, надбавка не начисляется"}
+      action={starts ? "Изменить" : "Назначить"}
+      disabled={!settings}
+      onAction={() => {
         setDate(starts ?? ""); setReason(""); setRequestKey(crypto.randomUUID()); setOpen(true);
-      }}><CalendarDays />{starts ? "Изменить дату" : "Назначить дату"}</Button>}
-    >
-      <dl className="space-y-1">
-        <dt className="text-[13px] text-muted-foreground">Начислять с</dt>
-        <dd className="text-sm">{starts ? starts.split("-").reverse().join(".") : "Не указано"}</dd>
-      </dl>
-    </ProfileSection>
+      }}
+    />
     <PayrollDetailDialog open={open} onOpenChange={v => { if (!busy) setOpen(v); }}
       title="Надбавка за стаж" description="Общая дата начала начисления для заведения"
       footer={<><Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>Отмена</Button><Button disabled={busy || !date || reason.trim().length < 3} onClick={() => void save()}>{busy ? "Сохраняем…" : "Сохранить дату"}</Button></>}>

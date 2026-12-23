@@ -100,13 +100,16 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                         }}
                         className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
                       >
-                        <span className="min-w-0 flex-1">
-                          <span className="line-clamp-2 break-words text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
-                          <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+                        {/* Не хватает имени 8.5rem рядом со статусом — статус уходит под имя. */}
+                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                          <span className="min-w-0 flex-[1_1_8.5rem]">
+                            <span className="line-clamp-2 break-words text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+                          </span>
+                          <StatusBadge tone={STATUS_TONE[o.status]} className="shrink-0">
+                            {taskStatus[o.status]}
+                          </StatusBadge>
                         </span>
-                        <StatusBadge tone={STATUS_TONE[o.status]} className="shrink-0">
-                          {taskStatus[o.status]}
-                        </StatusBadge>
                       </button>
                     </li>
                   );

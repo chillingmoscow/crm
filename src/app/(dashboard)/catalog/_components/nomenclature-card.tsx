@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Package } from "lucide-react";
 import { toast } from "sonner";
@@ -13,12 +13,10 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { AsideInfo } from "@/components/shared/card-aside";
 import { SummaryAction, SummaryCard } from "@/components/shared/card-layout";
 import { LocalDateTime } from "@/components/shared/local-date-time";
-import { Money } from "@/components/shared/money";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { SaveBar } from "@/components/shared/save-bar";
-import { formatInventoryQuantity } from "@/lib/format/amount";
 import type {
   CounterpartyOption,
   IngredientDetail,
@@ -26,12 +24,14 @@ import type {
   IngredientJournalEntry,
   IngredientSupplier,
 } from "@/lib/inventory/ingredients";
+import { primeCostHistory } from "@/lib/inventory/ingredient-history-shared";
 import { updateIngredientDescription } from "@/app/(dashboard)/inventory/_actions/catalog";
 
 import { catalogPath, type CatalogKindConfig } from "../_lib/kinds";
 import { NomenclatureHistory } from "./nomenclature-history";
 import { NomenclaturePhotoDialog } from "./nomenclature-photo-dialog";
 import { NomenclatureCertificates } from "./nomenclature-certificates";
+import { NomenclatureSummary } from "./nomenclature-summary";
 import type { IngredientCertificate } from "@/lib/inventory/ingredient-certificates";
 import { NomenclatureSuppliers } from "./nomenclature-suppliers";
 
@@ -105,6 +105,7 @@ export function NomenclatureCard({
   canOpenCounterparty,
   canManage,
   canViewResults,
+  composition,
 }: {
   config: CatalogKindConfig;
   item: IngredientDetail;
@@ -117,6 +118,8 @@ export function NomenclatureCard({
   canOpenCounterparty: boolean;
   canManage: boolean;
   canViewResults: boolean;
+  /** Состав по техкарте: серверный блок, у ингредиента его нет. */
+  composition?: ReactNode;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>("overview");
@@ -146,7 +149,7 @@ export function NomenclatureCard({
     }
   };
 
-  const unit = item.measureUnitName;
+  const costs = useMemo(() => primeCostHistory(history), [history]);
   const canOpenPhoto = canManage || Boolean(item.imageUrl);
 
   // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md):
@@ -155,20 +158,7 @@ export function NomenclatureCard({
     <>
             <SummaryCard title="Из Quick Resto">
               <dl className="grid grid-cols-2 gap-4">
-                <ReadRow label="Единица измерения">{unit}</ReadRow>
-                <ReadRow label="Себестоимость">
-                  {item.currentPrimeCost != null ? (
-                    <Money value={item.currentPrimeCost} fraction="auto" />
-                  ) : null}
-                </ReadRow>
-                <ReadRow label="Остаток">
-                  {item.storeQuantityKg != null
-                    ? formatInventoryQuantity(item.storeQuantityKg, unit)
-                    : null}
-                </ReadRow>
-                <ReadRow label="Лимит остатка">
-                  {item.stockLimit != null ? formatInventoryQuantity(item.stockLimit, unit) : null}
-                </ReadRow>
+                <ReadRow label="Единица измерения">{item.measureUnitName}</ReadRow>
                 <ReadRow label="Артикул">{item.article}</ReadRow>
                 <ReadRow label="Штрих-код">{item.barcode}</ReadRow>
               </dl>
@@ -262,6 +252,13 @@ export function NomenclatureCard({
           </ProfileTabsList>
 
           <TabsContent value="overview" className="flex flex-col gap-5">
+            <NomenclatureSummary
+              item={item}
+              costs={costs}
+              canManage={canManage}
+              onPhoto={() => setPhotoOpen(true)}
+            />
+            {composition}
             <ProfileSection
               title="Описание"
               description="Своя заметка команды. Синхронизация с Quick Resto её не трогает"

@@ -396,6 +396,23 @@ export function AttendanceReview({
         labels={labels}
         searchText={search}
         onRow={open}
+        mobileDate={(r) => r.date}
+        mobileRow={(r) => {
+          const status = statusView(r);
+          return {
+            title: r.employee,
+            meta: [r.plan ? `план ${r.plan}` : null, r.actual ? `факт ${r.actual}` : null],
+            status: <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
+            // Решение — в самой записи; здесь только то, чего в ней нет.
+            actions: null,
+            badges:
+              canReview && needsAttendanceReview(r) && r.attendance && !r.attendance.employee_id ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/people/staff">Связать сотрудника</Link>
+                </Button>
+              ) : null,
+          };
+        }}
         toolbarTargetId={toolbarTargetId}
         externalSearch={{ value: query, onChange: setQuery }}
         selection={

@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { UNAVAILABLE_DIGEST } from "@/lib/supabase/access";
 
 /**
  * Общий UI для error-boundary'ев (`app/error.tsx`, `app/global-error.tsx`).
@@ -22,6 +23,8 @@ export function ErrorRecovery({
   reset: () => void;
 }) {
   const skew = isDeploymentSkewError(error);
+  // База не ответила на вопрос о правах: дело в связи, а не в версии или доступе.
+  const unavailable = error.digest === UNAVAILABLE_DIGEST;
   const [reloading, setReloading] = useState(skew);
   const handled = useRef(false);
 
@@ -52,11 +55,12 @@ export function ErrorRecovery({
         </span>
         <div className="flex flex-col gap-1.5">
           <h1 className="text-[17px] font-semibold tracking-tight text-foreground">
-            Что-то пошло не так
+            {unavailable ? "Нет связи с сервером" : "Что-то пошло не так"}
           </h1>
           <p className="text-sm leading-snug text-muted-foreground">
-            Произошла ошибка при загрузке страницы. Обычно помогает
-            обновление — приложение подтянет свежую версию.
+            {unavailable
+              ? "Не удалось загрузить страницу. Ваши права и данные на месте. Подождите немного и обновите страницу"
+              : "Произошла ошибка при загрузке страницы. Обычно помогает обновление: приложение подтянет свежую версию"}
           </p>
         </div>
         <div className="flex w-full flex-col gap-2 pt-1">
@@ -68,13 +72,16 @@ export function ErrorRecovery({
             <RefreshCw className="size-4" />
             Обновить страницу
           </button>
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-input px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-          >
-            Попробовать снова
-          </button>
+          {/* Без связи повтор без перезагрузки показал бы ту же ошибку: данные идут с сервера. */}
+          {unavailable ? null : (
+            <button
+              type="button"
+              onClick={() => reset()}
+              className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-input px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+            >
+              Попробовать снова
+            </button>
+          )}
         </div>
       </div>
     </div>

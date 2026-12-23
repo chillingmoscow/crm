@@ -59,7 +59,7 @@ import {
 } from "@/lib/finance/recurring";
 import { describeSchedule, scheduleFromTemplate } from "@/lib/finance/recurring-schedule";
 import type { AmountRoundingScale } from "@/lib/format/amount";
-import { formatDateCell } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
 import type { AccountVenueRow } from "@/lib/org/legal-entities";
 import type {
   BankAccountRow,
@@ -577,7 +577,32 @@ export function RecurringPage({
             showArchive ? undefined : (row) => setFormMode({ kind: "edit", template: row.original })
           }
           empty={null}
-          mobile={{ label: "Карточки повторяющихся платежей", nameColumn: "name", statusColumn: "status" }}
+          mobile={{ label: "Карточки повторяющихся платежей", nameColumn: "name", statusColumn: "status",
+            row: (item) => ({
+              title: item.name,
+              value: (
+                <>
+                  {item.amount_varies ? <span className="text-muted-foreground">~</span> : null}
+                  <TxAmount
+                    value={signedTxAmount(item)}
+                    currency={item.accountCurrency}
+                    signed
+                    scale={amountRoundingScale}
+                  />
+                </>
+              ),
+              meta: [
+                item.scheduleText,
+                item.archived_at
+                  ? `в архиве с ${formatDateCell(item.archived_at, timeZone)}`
+                  : item.next_due
+                    ? `следующий ${formatDayMonthShort(item.next_due)}`
+                    : null,
+                item.accountName ?? "Счёт недоступен",
+              ],
+              status: item.paused_at ? <StatusBadge tone="neutral">На паузе</StatusBadge> : null,
+            }),
+          }}
         />
         <TablePagination
           pageIndex={st.pagination.pageIndex}
@@ -713,7 +738,7 @@ export function RecurringPage({
         </div>
       ) : null}
 
-      <div className="min-w-0">{body}</div>
+      <div className="min-w-0 space-y-4">{body}</div>
 
       <RecurringFormSheet
         mode={formMode}

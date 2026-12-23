@@ -390,7 +390,17 @@ export function VenuesClient({
             sortable={sortFields}
             onRowClick={(row) => router.push(`/org/venues/${row.original.id}`)}
             empty={null}
-            mobile={{ label: "Карточки заведений", nameColumn: "name" }}
+            mobile={{ label: "Карточки заведений", nameColumn: "name",
+              row: (v) => ({
+                media: (
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <Building2 className="size-4" />
+                  </span>
+                ),
+                title: v.name,
+                meta: [venueTypeLabel(v.type), v.address, v.legal_entity_name],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

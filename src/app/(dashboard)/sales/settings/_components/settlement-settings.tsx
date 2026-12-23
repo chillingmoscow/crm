@@ -1,7 +1,7 @@
 "use client";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useEffect, useState } from "react";
-import { Plus, Settings2, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
@@ -11,8 +11,9 @@ import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow } from "@/components/shared/settings-list";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { countRu } from "@/lib/format/plural";
 import {
   loadSettlementConfiguration,
   saveSettlementConfiguration,
@@ -159,7 +160,7 @@ function Form({
       onOpenChange={(v) => {
         if (!v && !busy) onClose();
       }}
-      title="Поступления из Quick Resto"
+      title="Поступления и личное потребление"
       description="Счета, комиссии и личное потребление"
       footer={
         <>
@@ -428,6 +429,22 @@ function Form({
           </p>
         )}
       </fieldset>
+      {data.versions.length > 0 && (
+        <RuleHistory count={data.versions.length}>
+          <ol className="divide-y text-sm">
+            {data.versions.map((v) => (
+              <li key={v.id} className="space-y-1 py-3">
+                <p>
+                  Версия {v.version} · {v.actor_name}
+                </p>
+                <p className="text-muted-foreground">
+                  {formatDayMonthTime(v.created_at)} · {v.reason}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </RuleHistory>
+      )}
     </EditDrawer>
   );
 }
@@ -470,56 +487,45 @@ export function SettlementSettingsSection({
   // Нет права — секции нет (как у «Проведения финансовых операций»).
   if (error === NO_ACCESS) return null;
   const current = data?.versions[0];
+  // «Бонусы» и «Без оплаты» счёта не имеют — в счёт не идут.
+  const methods = current?.config.methods.filter((m) => m.bankAccountId).length ?? 0;
   return (
-    <ProfileSection
-      title="Поступления и личное потребление"
-      description={
-        current
-          ? `Версия ${current.version} · ${current.auto_read ? "ежедневная сверка" : "ручная сверка"}`
-          : "Сопоставление способов оплаты со счетами"
-      }
-      actions={
-        data ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              void loadSettlementConfiguration(venueId)
-                .then(unwrapAction)
-                .then((d) => {
-                  setData(d);
-                  openForm();
-                })
-                .catch((e) => toast.error(e.message))
-            }
-          >
-            <Settings2 />
-            Настроить
-          </Button>
-        ) : null
-      }
-    >
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {data && current && (
-        <RuleHistory count={data.versions.length}>
-          <ol className="divide-y text-sm">
-            {data.versions.map((v) => (
-              <li key={v.id} className="space-y-1 py-3">
-                <p>
-                  Версия {v.version} · {v.actor_name}
-                </p>
-                <p className="text-muted-foreground">
-                  {formatDayMonthTime(v.created_at)} · {v.reason}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </RuleHistory>
-      )}
+    <>
+      <SettingsRow
+        title="Поступления и личное потребление"
+        on={current?.auto_read}
+        onLabel="Каждый день"
+        offLabel="Вручную"
+        value={
+          current
+            ? [
+                methods
+                  ? `${countRu(methods, "способ оплаты", "способа оплаты", "способов оплаты")} со счетами`
+                  : "Способы оплаты не сопоставлены",
+                current.config.personal ? "Личное потребление учитываем" : "Личное потребление не учитываем",
+              ]
+            : "Способы оплаты не сопоставлены со счетами"
+        }
+        action={current ? "Изменить" : "Настроить"}
+        onAction={
+          data
+            ? () =>
+                void loadSettlementConfiguration(venueId)
+                  .then(unwrapAction)
+                  .then((d) => {
+                    setData(d);
+                    openForm();
+                  })
+                  .catch((e) => toast.error(e.message))
+            : undefined
+        }
+      >
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+      </SettingsRow>
       {data && (
         <Form
           key={session}
@@ -532,6 +538,6 @@ export function SettlementSettingsSection({
           }}
         />
       )}
-    </ProfileSection>
+    </>
   );
 }

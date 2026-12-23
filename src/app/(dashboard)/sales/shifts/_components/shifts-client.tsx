@@ -1,4 +1,5 @@
 "use client";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -60,7 +61,8 @@ import { businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
 import { formatCount, weekdayLabel } from "@/lib/sales/format";
-import { formatDateCell, formatDayMonthTime } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
+import { capitalize } from "@/lib/home/attention-text";
 import { countRu } from "@/lib/format/plural";
 import {
   exportSalesRows,
@@ -927,6 +929,26 @@ export function ShiftsClient({
               label: "Карточки смен",
               nameColumn: "business_date",
               statusColumn: "status",
+              row: (d) => {
+                const metrics = effectiveMetrics(d);
+                const status = salesDayStatus(d);
+                const job = activeJobs.get(d.business_date);
+                return {
+                  title: capitalize(formatShortWeekdayDayMonth(d.business_date, new Date(), data.timezone) ?? "—"),
+                  value: <Money value={metrics.turnover} />,
+                  meta: [
+                    metrics.checks == null ? null : countRu(metrics.checks, "чек", "чека", "чеков"),
+                    metrics.tips_total ? `чаевые ${formatRub(metrics.tips_total)}` : null,
+                    d.note,
+                  ],
+                  // «Завершена» — обычное состояние прошедшего дня: бейдж только у остальных.
+                  status: job ? (
+                    <StatusBadge tone="info">{job === "queued" ? "В очереди" : "Обновляется"}</StatusBadge>
+                  ) : status === "complete" ? null : (
+                    <SalesStatusBadge status={status} tip={salesErrorText(d.sync_error) ?? undefined} />
+                  ),
+                };
+              },
             }}
           />
           </div>

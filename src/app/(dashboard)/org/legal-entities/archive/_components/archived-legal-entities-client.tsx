@@ -374,7 +374,22 @@ export function ArchivedLegalEntitiesClient({ rows }: { rows: ArchivedLegalEntit
             sortable={sortFields}
             onRowClick={(row) => router.push(`/org/legal-entities/${row.original.id}`)}
             empty={null}
-            mobile={{ label: "Карточки юрлиц в архиве", nameColumn: "name" }}
+            mobile={{ label: "Карточки юрлиц в архиве", nameColumn: "name",
+              row: (r) => ({
+                media: (
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <FileBadge2 className="size-4" />
+                  </span>
+                ),
+                title: displayName(r),
+                meta: [
+                  legalFormLabel(r.legal_form),
+                  r.inn ? `ИНН ${r.inn}` : null,
+                  `в архиве с ${formatDateCell(r.archived_at) ?? "—"}`,
+                  r.archived_by_name,
+                ],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

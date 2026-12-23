@@ -193,6 +193,10 @@ a.primary:hover {
     grid-row: span 3;
     border-bottom: 0;
   }
+  /* Подписи двух соседей — на одной линии: у первого отступа сверху нет. */
+  .wrap .strip:has(> :nth-child(2):last-child) > .metric {
+    padding-top: 0;
+  }
   .wrap .strip:has(> :nth-child(2):last-child) > .metric:first-child > .value {
     font-size: 17px;
   }

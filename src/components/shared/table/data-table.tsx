@@ -17,6 +17,7 @@ import { groupConsecutiveRows } from "./group-rows";
 import { isRowNavigationClick } from "./row-click";
 import { ResizableTableHead } from "./table-head";
 import { TableMobileCards } from "./table-mobile-cards";
+import type { TableMobileRowContent } from "./table-mobile-row";
 import { useTableColumnResize } from "./use-table-column-resize";
 import styles from "./data-table.module.css";
 
@@ -46,7 +47,7 @@ export type DataTableGroups<T> = {
   header: (rows: T[], key: string) => ReactNode;
 };
 
-type MobileCardsConfig = {
+type MobileCardsConfig<T> = {
   /** Подпись секции карточек для скринридера. */
   label?: string;
   /** Строка над карточками: «Выбрать все на странице». */
@@ -56,6 +57,17 @@ type MobileCardsConfig = {
   roleColumn?: string;
   statusColumn?: string;
   actionsPlacement?: "header" | "footer";
+  /**
+   * Строка в две линии вместо карточки — так выглядят все списки. Карточка остаётся
+   * там, где вложенные элементы нужны прямо в списке.
+   */
+  row?: (row: T) => TableMobileRowContent;
+  /** Для `row`: открывается ли строка; закрытая раскрывает остальные поля на месте. */
+  canOpen?: (row: T) => boolean;
+  /** Нажатие на строку на телефоне, если оно не то же, что `onRowClick` в таблице. */
+  onOpen?: (row: Row<T>) => void;
+  /** Группы только на телефоне: дата в заголовке вместо повтора в каждой строке. */
+  groups?: DataTableGroups<T>;
 };
 
 /**
@@ -118,7 +130,7 @@ export function DataTable<T>({
   /** Подзаголовки групп (см. `DataTableGroups`). */
   groups?: DataTableGroups<T>;
   /** Карточки на телефоне (до 640px): таблица там скрыта, поэтому они обязательны. */
-  mobile: MobileCardsConfig;
+  mobile: MobileCardsConfig<T>;
 }) {
   const { tableRef, onResizeStart, columnWidths, minTableWidth, overflowing } =
     useTableColumnResize(table, onColumnSizingChange);
@@ -127,6 +139,7 @@ export function DataTable<T>({
   const rows = table.getRowModel().rows;
   const visibleColumns = table.getVisibleLeafColumns();
   const sortState = sorting ?? [];
+  const mobileGroups = mobile.groups ?? groups;
   const rowGroups = groups
     ? groupConsecutiveRows(rows, (row) => groups.key(row.original))
     : [{ key: "", rows }];
@@ -264,13 +277,18 @@ export function DataTable<T>({
         roleColumn={mobile.roleColumn}
         statusColumn={mobile.statusColumn}
         selection={mobile.selection}
+        row={mobile.row}
+        canOpen={mobile.canOpen}
         actionsPlacement={mobile.actionsPlacement}
         labels={labels}
-        onOpen={onRowClick}
+        onOpen={mobile.onOpen ?? onRowClick}
         empty={empty}
         groups={
-          groups
-            ? { key: (row) => groups.key(row.original), header: (rows, key) => groups.header(rows.map((row) => row.original), key) }
+          mobileGroups
+            ? {
+                key: (row) => mobileGroups.key(row.original),
+                header: (rows, key) => mobileGroups.header(rows.map((row) => row.original), key),
+              }
             : undefined
         }
       />

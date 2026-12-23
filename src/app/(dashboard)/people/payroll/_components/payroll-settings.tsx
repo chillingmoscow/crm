@@ -1,15 +1,14 @@
 "use client";
-import Link from "next/link";
 import { DisciplineSettings } from "./discipline-settings";
 import { AutomationSettings } from "./automation-settings";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { OptionSelect } from "@/components/ui/option-select";
 import { ProfileSection } from "@/components/shared/profile-section";
-import { SaveBarScope, useSaveSection } from "@/components/shared/save-bar";
+import { SettingsEditDrawer, SettingsList, SettingsRow, SettingsRowsSkeleton } from "@/components/shared/settings-list";
+import { countRu } from "@/lib/format/plural";
 import { PayrollExperiencePolicy } from "./payroll-experience-policy";
 import type { PayrollData } from "@/lib/payroll/types";
 import { loadPayrollRules, payrollCommand } from "../actions";
@@ -57,23 +56,11 @@ const sameTipForm = (a: TipForm, b: TipForm) => {
 
 /**
  * Настройки оплаты труда заведения (вкладка «Оплата труда» карточки
- * заведения и `/org/venues/[id]/payroll`). Секции — `ProfileSection`;
- * правки на месте сохраняет одна полоса `SaveBar` внизу (DS «SaveBar»):
- * «Выдача чаевых и финансы», «Автоматические правила» и «Медкнижки, форма и
- * мотивация» подключены к ней как отдельные секции, уход с изменениями
- * спрашивает подтверждение.
+ * заведения и `/org/venues/[id]/payroll`): списки строк «название, текущее
+ * значение, Изменить» (DS «Список настроек»). Каждая правка — в своей боковой
+ * панели и сохраняется её кнопкой, общей полосы у экрана нет.
  */
 export function PayrollSettings({ venueId }: { venueId: string }) {
-  return (
-    <div className="w-full">
-      <SaveBarScope>
-        <PayrollSettingsSections venueId={venueId} />
-      </SaveBarScope>
-    </div>
-  );
-}
-
-function PayrollSettingsSections({ venueId }: { venueId: string }) {
   const [data, setData] = useState<PayrollData | null>(null),
     [error, setError] = useState("");
   const reload = useCallback(async () => {
@@ -97,45 +84,55 @@ function PayrollSettingsSections({ venueId }: { venueId: string }) {
     );
   if (!data)
     return (
-      <p className="py-5 text-sm text-muted-foreground">
-        Загружаем условия оплаты…
-      </p>
+      <ProfileSection title="Оплата должностей">
+        <SettingsList>
+          <SettingsRowsSkeleton rows={4} label="Загружаем условия оплаты" />
+        </SettingsList>
+      </ProfileSection>
     );
   const roles = (data.roles ?? []).filter((r) =>
     data.models.some(
       (m) => m.role_id === r.id && m.is_role_default && !m.archived,
     ),
   );
+  // Модель, названная как должность, второй раз не пишем.
+  const modelNames = (roleId: string, roleName: string) =>
+    data.models
+      .filter((m) => m.role_id === roleId && m.is_role_default && !m.archived && m.name !== roleName)
+      .map((m) => m.name)
+      .join(", ") || undefined;
   return (
-    <div className="space-y-6">
-      <PayrollSetup data={data} onChange={reload} />
-      <PayrollExperiencePolicy settings={data.settings} onChange={reload} />
-      <DisciplineSettings />
-      <AutomationSettings key={venueId} venueId={venueId} />
+    <div className="w-full space-y-5">
+      {!data.settings && <PayrollSetup data={data} onChange={reload} />}
       <ProfileSection
         title="Оплата должностей"
-        description="Условия оплаты задаются в карточке должности."
+        description="Ставки, проценты и надбавки задаются в карточке должности."
       >
-        {roles.length ? (
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <Button key={r.id} variant="outline" size="sm" asChild>
-                <Link href={`/people/roles/${r.id}?tab=compensation`}>
-                  {r.name}
-                </Link>
-              </Button>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Оплата пока не задана ни для одной должности
-          </p>
-        )}
+        <SettingsList>
+          {roles.map((r) => (
+            <SettingsRow
+              key={r.id}
+              title={r.name}
+              value={modelNames(r.id, r.name)}
+              action="Открыть"
+              href={`/people/roles/${r.id}?tab=compensation`}
+            />
+          ))}
+          {!roles.length && <SettingsRow title="Должности" value="Оплата пока не задана ни для одной должности" />}
+          <PayrollExperiencePolicy settings={data.settings} onChange={reload} />
+          {data.settings && <PayrollSetup data={data} onChange={reload} />}
+        </SettingsList>
       </ProfileSection>
-      <TipSettings data={data} onSaved={reload} />
-      <OfficialSalarySettings data={data} onSaved={reload} />
-      <PayoutScheduleSettings data={data} onSaved={reload} />
-      <PayrollInitialData venueId={venueId} />
+      <DisciplineSettings />
+      <AutomationSettings key={venueId} venueId={venueId} />
+      <ProfileSection title="Выплаты" description="Когда и откуда выдаём, и как записываем в финансы.">
+        <SettingsList>
+          <PayoutScheduleSettings data={data} onSaved={reload} />
+          <TipSettings data={data} onSaved={reload} />
+          <OfficialSalarySettings data={data} onSaved={reload} />
+          <PayrollInitialData venueId={venueId} />
+        </SettingsList>
+      </ProfileSection>
     </div>
   );
 }
@@ -149,6 +146,7 @@ function TipSettings({
 }) {
   const saved = tipForm(data);
   const [form, setForm] = useState<TipForm>(saved);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // Свежие данные после сохранения — новая точка отсчёта для изменений.
   const savedKey = JSON.stringify(saved);
@@ -190,13 +188,6 @@ function TipSettings({
       setBusy(false);
     }
   };
-  const saveBar = useSaveSection({
-    dirty,
-    saving: busy,
-    blocked,
-    save,
-    reset: () => setForm(saved),
-  });
   const cashboxes = [
     ...new Set([
       ...data.cashbox.map((c) => String(c.kkm_id)),
@@ -204,20 +195,35 @@ function TipSettings({
     ]),
   ];
   const disabled = !canPay || busy;
+  const categoryName = (id: string) => data.categories.find((c) => c.id === id)?.name;
+  const linked = Object.values(saved.cashAccounts).filter(Boolean).length;
+  const tipCategory = categoryName(saved.category);
+  const salaryCategory = categoryName(saved.salaryCategory);
   return (
-    <ProfileSection
-      title="Выдача чаевых и финансы"
-      description="Распознаём точное совпадение комментария инкассации. Суммируем операции за рабочий день; до 100 ₽ включительно считаем округлением."
-    >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          // Enter в поле сохраняет, как кнопка в полосе.
-          e.preventDefault();
-          if (dirty && !blocked && !busy) void save();
-        }}
+    <>
+      <SettingsRow
+        title="Чаевые и статьи расходов"
+        value={[
+          tipCategory && salaryCategory
+            ? `Чаевые — «${tipCategory}», зарплата — «${salaryCategory}»`
+            : "Статьи чаевых и зарплаты не выбраны",
+          linked ? `Счёт выдачи указан для ${countRu(linked, "кассы", "касс", "касс")}` : "Счета касс не указаны",
+        ]}
+        action={canPay ? "Изменить" : "Открыть"}
+        onAction={() => setOpen(true)}
+      />
+      <SettingsEditDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Чаевые и статьи расходов"
+        description="Выдачу чаевых узнаём по точному совпадению комментария инкассации. Операции складываем за рабочий день, разницу до 100 ₽ включительно считаем округлением."
+        dirty={dirty}
+        saving={busy}
+        blocked={blocked}
+        readOnly={!canPay}
+        onSave={save}
+        onReset={() => setForm(saved)}
       >
-        <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
         {!canPay && (
           <p className="text-[13px] text-muted-foreground">
             Менять эти настройки могут те, у кого есть права на выплаты и
@@ -290,9 +296,8 @@ function TipSettings({
             />
           </div>
         </div>
-        {saveBar}
-      </form>
-    </ProfileSection>
+      </SettingsEditDrawer>
+    </>
   );
 }
 
@@ -311,6 +316,7 @@ function OfficialSalarySettings({
 }) {
   const saved = officialForm(data);
   const [form, setForm] = useState<OfficialSettingsForm>(saved);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const savedKey = JSON.stringify(saved);
   useEffect(() => {
@@ -351,28 +357,37 @@ function OfficialSalarySettings({
       setBusy(false);
     }
   };
-  const saveBar = useSaveSection({
-    dirty,
-    saving: busy,
-    blocked: dirty ? blocked : null,
-    save,
-    reset: () => setForm(saved),
-  });
   const disabled = !canPay || busy;
   const today = new Date().toISOString().slice(0, 10);
+  const bankName = data.banks.find((b) => b.id === saved.bankId)?.name;
   return (
-    <ProfileSection
-      title="Официальная зарплата"
-      description="В указанный день месяца приложение само проводит официальную часть за прошлый месяц сотрудникам, оформленным официально: сумма на руки уходит с расчётного счёта и записывается в финансы."
-    >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (dirty && !blocked && !busy) void save();
-        }}
+    <>
+      <SettingsRow
+        title="Официальная зарплата"
+        on={Boolean(saved.from)}
+        value={
+          saved.from
+            ? [
+                `${saved.payDay}-го числа за прошлый месяц, с ${saved.from.slice(5, 7)}.${saved.from.slice(0, 4)}`,
+                bankName ? `Записываем на счёт «${bankName}»` : "Счёт не выбран, выплаты не записываются",
+              ]
+            : "Официальную часть отмечаете сами"
+        }
+        action={canPay ? "Изменить" : "Открыть"}
+        onAction={() => setOpen(true)}
+      />
+      <SettingsEditDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Официальная зарплата"
+        description="В указанный день приложение само проводит официальную часть за прошлый месяц сотрудникам, оформленным официально: сумма на руки уходит с расчётного счёта и записывается в финансы."
+        dirty={dirty}
+        saving={busy}
+        blocked={blocked}
+        readOnly={!canPay}
+        onSave={save}
+        onReset={() => setForm(saved)}
       >
-        <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
         {!canPay && (
           <p className="text-[13px] text-muted-foreground">
             Менять эти настройки могут те, у кого есть права на выплаты и
@@ -432,8 +447,7 @@ function OfficialSalarySettings({
             </p>
           </div>
         </div>
-        {saveBar}
-      </form>
-    </ProfileSection>
+      </SettingsEditDrawer>
+    </>
   );
 }

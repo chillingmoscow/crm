@@ -334,7 +334,7 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
     >
       {rows.length === 0 && !other && legacyChannels.length === 0 && <p className="text-sm text-muted-foreground">Контактов пока нет</p>}
       {rows.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3 sm:gap-2">
           {rows.map((r) => {
             const label = CONTACT_LABEL[r.kind];
             const liked = preferred.has(label);
@@ -342,8 +342,9 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
             const incomplete = r.kind === "phone" && partial.has(r.key);
             return (
               <div key={r.key} className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
+                {/* На телефоне подпись строкой выше: рядом с ней номер не помещался. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+                  <span className="flex w-full shrink-0 items-center gap-2 sm:w-28 text-sm text-muted-foreground">
                     {ICON[r.kind]}
                     {label}
                   </span>
@@ -401,9 +402,9 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
                     <X />
                   </Button>
                 </div>
-                {incomplete && <p role="alert" className="pl-[120px] text-xs text-destructive">Допишите телефон или удалите строку</p>}
+                {incomplete && <p role="alert" className="text-xs sm:pl-[120px] text-destructive">Допишите телефон или удалите строку</p>}
                 {isLogin(r.kind) && r.value.length >= 200 && (
-                  <p className="pl-[120px] text-xs text-muted-foreground">Не больше 200 знаков</p>
+                  <p className="text-xs sm:pl-[120px] text-muted-foreground">Не больше 200 знаков</p>
                 )}
               </div>
             );

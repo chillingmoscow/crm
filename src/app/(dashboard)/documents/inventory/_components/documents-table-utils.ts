@@ -111,15 +111,18 @@ export const DOCUMENT_SORT_CODEC = {
 // прочь. Поэтому для них всегда возвращаем форму, даже у проведённых актов.
 // Codex review #396 P1.
 export function getDocHref(
-  doc: Pick<DocumentListRow, "id" | "processed" | "results_has_line_amounts" | "status">,
+  doc: Pick<DocumentListRow, "id" | "processed" | "results_has_line_amounts" | "status" | "assigned_to">,
   canViewResults: boolean,
+  /** Исполнитель без права на итоги видит их у своего проведённого акта (как вкладка «Итоги»). */
+  ownResultsFor: string | null = null,
 ) {
   // Итоги существуют только после сдачи акта: до этого «разница» из Quick Resto
   // равна минус складскому остатку, и вести туда бессмысленно (там заглушка).
   // results_has_line_amounts для этого не годится — QR выставляет его и на
   // нетронутом акте.
   const isResultsState = hasCountedResults(doc.status);
-  if (isResultsState && canViewResults) {
+  const own = ownResultsFor !== null && doc.processed && doc.assigned_to === ownResultsFor;
+  if (own || (isResultsState && canViewResults)) {
     return `/documents/inventory/${doc.id}/results`;
   }
   return `/documents/inventory/${doc.id}`;

@@ -368,8 +368,6 @@ function GroupValue({ stock }: { stock: CatalogGroupStock }) {
       }
     >
       <Money value={stock.value} />
-      {/* На телефоне подсказки нет, а подпись поля там — «Себестоимость». */}
-      <span className="ml-1 whitespace-nowrap font-normal text-muted-foreground sm:hidden">в остатках</span>
       {/* Неполную сумму помечаем прямо в тексте: без подсказки она выглядела бы полной. */}
       {stock.unpriced > 0 ? (
         <span className="ml-1 whitespace-nowrap font-normal text-muted-foreground">
@@ -771,7 +769,53 @@ export function CatalogTable({
           else router.push(productHref(item.product));
         }}
         empty={null}
-        mobile={{ label: `Карточки: ${config.title.toLocaleLowerCase("ru")}`, nameColumn: "name" }}
+        mobile={{ label: `Карточки: ${config.title.toLocaleLowerCase("ru")}`, nameColumn: "name",
+          row: (item) =>
+            item.type === "group"
+              ? {
+                  group: true,
+                  expanded: item.expanded,
+                  depth: item.depth,
+                  media: (
+                    <Thumb
+                      url={item.group.imageUrl}
+                      previewUrl={item.group.previewUrl}
+                      type="group"
+                      name={item.group.name}
+                    />
+                  ),
+                  title: item.group.name,
+                  meta: [
+                    countRu(item.productCount, config.countNoun.one, config.countNoun.few, config.countNoun.many),
+                    // Подсказки на телефоне нет: что это за сумма, говорит слово рядом.
+                    item.stock.withStock > 0 && item.stock.value !== null ? (
+                      <span key="stock">остатки <GroupValue stock={item.stock} /></span>
+                    ) : null,
+                  ],
+                }
+              : {
+                  depth: item.depth,
+                  media: (
+                    <Thumb
+                      url={item.product.imageUrl}
+                      previewUrl={item.product.previewUrl}
+                      type="product"
+                      name={item.product.name}
+                    />
+                  ),
+                  title: item.product.name,
+                  value:
+                    item.product.currentPrimeCost == null ? null : (
+                      <Money value={item.product.currentPrimeCost} fraction="auto" />
+                    ),
+                  meta: [
+                    item.product.storeQuantity == null
+                      ? item.product.measureUnitName
+                      : `остаток ${formatInventoryQuantity(item.product.storeQuantity, item.product.measureUnitName)}`,
+                    item.product.article ? `арт. ${item.product.article}` : null,
+                  ],
+                },
+        }}
       />
     );
   }

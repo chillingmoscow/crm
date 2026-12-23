@@ -1,5 +1,10 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { stageAge } from "@/lib/candidates/stage-age";
+import { formatDayMonthShort } from "@/lib/format/date";
+import { ZONE } from "./fields";
+import { CandidateStatusCell } from "./candidate-status-cell";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -559,6 +564,41 @@ export function CandidatesClient({
             photoColumn: "photo",
             roleColumn: "desired_position",
             statusColumn: "status",
+            row: (c) => {
+              const age = stageAge(c.status, c.stage_changed_at);
+              return {
+                media: (
+                  <PersonAvatar
+                    src={c.photo_thumb_url ?? c.photo_url}
+                    previewSrc={c.photo_preview_url}
+                    fallbackSrc={c.photo_url}
+                    name={c.full_name}
+                  />
+                ),
+                title: c.full_name,
+                // Дата справа — когда пришла анкета.
+                value: c.submitted_at ? (
+                  <span className="text-[13px] font-normal text-muted-foreground">
+                    <span className="sr-only">Анкета от </span>
+                    {formatDayMonthShort(c.submitted_at, undefined, ZONE)}
+                  </span>
+                ) : null,
+                meta: [c.desired_position],
+                badges: (
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <CandidateStatusCell
+                      candidate={c}
+                      onSaved={statusSaved}
+                      onRefresh={refreshList}
+                      options={options}
+                    />
+                    {age && age.overdueAfter !== null ? (
+                      <span className="text-[13px] text-amber-700 dark:text-amber-400">{`без движения ${age.label}`}</span>
+                    ) : null}
+                  </span>
+                ),
+              };
+            },
             selection:
               permissions.owner && list.rows.length > 0 ? (
                 <label className="flex min-h-10 items-center gap-3 text-sm text-muted-foreground">

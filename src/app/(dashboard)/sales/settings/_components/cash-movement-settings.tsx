@@ -1,7 +1,7 @@
 "use client";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useEffect, useState } from "react";
-import { Plus, Settings2, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
@@ -13,7 +13,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow } from "@/components/shared/settings-list";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { countRu } from "@/lib/format/plural";
 import { formatDayMonthTime } from "@/lib/format/date";
@@ -476,6 +476,30 @@ function Form({
           </p>
         )}
       </fieldset>
+      {data.versions.length > 0 && (
+        <RuleHistory count={data.versions.length}>
+          <ol className="divide-y text-sm">
+            {data.versions.map((v) => (
+              <li key={v.id} className="space-y-1 py-3">
+                <p>
+                  Версия {v.version} · {v.actor_name}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDayMonthTime(v.created_at)} · {v.reason}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Повторная сверка за{" "}
+                  {countRu(v.config.lookbackDays, "день", "дня", "дней")} ·{" "}
+                  {v.config.autoRead
+                    ? `каждые ${v.config.intervalMinutes} мин`
+                    : "вручную"}{" "}
+                  · ручных решений {v.config.overrides.length}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </RuleHistory>
+      )}
     </EditDrawer>
   );
 }
@@ -517,53 +541,34 @@ export function CashMovementSettingsSection({
   }, [venueId, initial, servedVenueId]);
   // Нет права — секции нет (как у «Проведения финансовых операций»).
   if (error === NO_ACCESS) return null;
+  const rules = data?.versions[0]?.config;
+  const bank = (id: string) => data?.banks.find((b) => b.id === id)?.name ?? "не выбран";
   return (
-    <ProfileSection
-      title="Инкассации и внесения"
-      description="Переводы из кассы, такси и выдача чаевых"
-      actions={
-        data ? (
-          <Button variant="outline" size="sm" onClick={() => openForm()}>
-            <Settings2 />
-            Настроить
-          </Button>
-        ) : null
-      }
-    >
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {data && !data.versions.length && (
-        <p className="text-[13px] text-muted-foreground">
-          Счета и статьи пока не сопоставлены. Сверка не создаёт операций.
-        </p>
-      )}
-      {!!data?.versions.length && (
-        <RuleHistory count={data.versions.length}>
-          <ol className="divide-y text-sm">
-            {data.versions.map((v) => (
-              <li key={v.id} className="space-y-1 py-3">
-                <p>
-                  Версия {v.version} · {v.actor_name}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {formatDayMonthTime(v.created_at)} · {v.reason}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Повторная сверка за{" "}
-                  {countRu(v.config.lookbackDays, "день", "дня", "дней")} ·{" "}
-                  {v.config.autoRead
-                    ? `каждые ${v.config.intervalMinutes} мин`
-                    : "вручную"}{" "}
-                  · ручных решений {v.config.overrides.length}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </RuleHistory>
-      )}
+    <>
+      <SettingsRow
+        title="Инкассации и внесения"
+        on={rules?.autoRead}
+        onLabel={rules ? `Каждые ${rules.intervalMinutes} мин` : undefined}
+        offLabel="Вручную"
+        value={
+          rules
+            ? [
+                `Касса «${bank(rules.cashAccountId)}», сейф «${bank(rules.safeAccountId)}»`,
+                (rules.cashInMode ?? "income") === "income"
+                  ? "Внесения сразу записываем поступлением"
+                  : "Назначение внесений выбираем вручную",
+              ]
+            : "Счета и статьи не сопоставлены, сверка не создаёт операций"
+        }
+        action={rules ? "Изменить" : "Настроить"}
+        onAction={data ? openForm : undefined}
+      >
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+      </SettingsRow>
       {data && (
         <Form
           key={session}
@@ -576,6 +581,6 @@ export function CashMovementSettingsSection({
           }}
         />
       )}
-    </ProfileSection>
+    </>
   );
 }

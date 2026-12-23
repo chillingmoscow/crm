@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { planTelegramLink, relinkWarning, telegramFieldNote } from "./link.ts";
+import { planTelegramLink, relinkWarning, telegramFieldNote, TELEGRAM_TRIAL_OTHER } from "./link.ts";
 
 const plan = (over: Partial<Parameters<typeof planTelegramLink>[0]> = {}) =>
   planTelegramLink({ next: "200", current: null, nextTakenBy: [], currentTakenBy: [], userId: "me", ...over });
@@ -66,4 +66,14 @@ test("вписанный ID отброшен — сообщаем; прежне�
   assert.equal(telegramFieldNote(" 100 ", "100"), null);
   assert.equal(telegramFieldNote("", null), null);
   assert.equal(telegramFieldNote(null, " "), null);
+});
+
+test("пробный вход: тот же аккаунт засчитан и ничего не меняет, другой — отказ", () => {
+  assert.deepEqual(plan({ trial: true, current: "200", currentTakenBy: ["me"], nextTakenBy: ["me"] }), {
+    write: false,
+    removeOld: null,
+    oldStays: null,
+  });
+  assert.deepEqual(plan({ trial: true, current: "100" }), { error: TELEGRAM_TRIAL_OTHER });
+  assert.deepEqual(plan({ trial: true }), { write: true, removeOld: null, oldStays: null });
 });

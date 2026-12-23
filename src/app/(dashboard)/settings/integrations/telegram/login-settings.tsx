@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
@@ -14,7 +14,7 @@ import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { applyDraftChanges, draftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
-import { TELEGRAM_LOGIN_PATHS } from "@/lib/telegram-login/paths";
+import { TELEGRAM_LOGIN_PATHS, TELEGRAM_TRIAL_HREF } from "@/lib/telegram-login/paths";
 import { saveTelegramLogin as saveTelegramLoginRaw, type TelegramLoginSettings } from "./actions";
 import { CopyValue } from "../_components/copy-value";
 import { IntegrationFacts, IntegrationNotice, IntegrationSection } from "../_components/integration-layout";
@@ -59,7 +59,7 @@ export function LoginSettings({ saved, editable, siteUrl, onSaved }: {
   };
 
   return <IntegrationSection title="Вход через Telegram" description="Сотрудник подключает свой Telegram кнопкой, числовой ID вписывать не нужно"
-    actions={editable ? <Button variant="outline" size="sm" onClick={open}>{saved.clientId ? <Pencil className="size-4" /> : <Plus className="size-4" />}{saved.clientId ? "Изменить" : "Настроить"}</Button> : null}>
+    actions={editable ? <>{saved.clientId ? <Button asChild variant="outline" size="sm"><Link href={TELEGRAM_TRIAL_HREF}><Send className="size-4" />Проверить вход</Link></Button> : null}<Button variant="outline" size="sm" onClick={open}>{saved.clientId ? <Pencil className="size-4" /> : <Plus className="size-4" />}{saved.clientId ? "Изменить" : "Настроить"}</Button></> : null}>
     <IntegrationFacts items={[
       { label: "Client ID", value: saved.clientId || <span className="text-muted-foreground">Не настроен</span> },
       { label: "Требовать подключение Telegram", value: saved.require ? "Включено" : "Выключено" },
@@ -90,7 +90,7 @@ export function LoginSettings({ saved, editable, siteUrl, onSaved }: {
             <Switch id="tg-require" checked={form.require} disabled={busy || !form.clientId} onCheckedChange={require => setForm({ ...form, require })} />
           </div>
           <p className="text-xs text-muted-foreground">Пока сотрудник не подключит Telegram, вместо приложения он видит только экран подключения. На рабочей станции его лишь просят сделать это с телефона</p>
-          <p className="text-xs text-muted-foreground">Сначала сохраните Client ID и подключите свой Telegram кнопкой в <Link href="/profile" className="text-brand underline">профиле</Link>: так видно, что вход работает</p>
+          <p className="text-xs text-muted-foreground">Сначала сохраните Client ID и нажмите «Проверить вход»: откроется экран, который увидят сотрудники. Без пробного входа на нём переключатель не включится</p>
         </div>
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />

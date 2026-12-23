@@ -1,10 +1,10 @@
 import "server-only";
 import { readImpersonationStatus } from "@/lib/impersonation/session";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
+import { asLooseDb } from "@/lib/supabase/loose";
 import { getCachedActiveAccountId, getCachedWorkstationState } from "@/lib/supabase/server";
-import { needsTelegram, telegramConfigured, type TelegramOrg } from "./gate";
-import { findTelegramLogin } from "./settings";
+import { chooseTelegramLogin, needsTelegram, telegramConfigured } from "./gate";
+import { readTelegramOrgs } from "./orgs";
 
 export type TelegramGate = {
   /** Client ID для кнопки: приложение закрыто до подключения. `null` — заслона нет. */
@@ -32,10 +32,11 @@ export async function loadTelegramGate(userId: string): Promise<TelegramGate> {
     // У большинства ID есть: дальше ничего не читаем.
     if (!profile.data || profile.data.telegram_id?.trim()) return OPEN;
 
-    const [orgs, station, impersonation] = await Promise.all([
-      readOrgs(db, userId),
+    const [{ orgs }, station, impersonation, activeAccountId] = await Promise.all([
+      readTelegramOrgs(db, userId),
       getCachedWorkstationState(),
       readImpersonationStatus(userId),
+      getCachedActiveAccountId(),
     ]);
     if (station.kind === "station") return { clientId: null, remindOnStation: orgs.some(telegramConfigured) };
     const needs = needsTelegram({
@@ -44,35 +45,26 @@ export async function loadTelegramGate(userId: string): Promise<TelegramGate> {
       station: station.kind !== "none",
       impersonating: impersonation !== "none",
     });
-    if (!needs) return OPEN;
-    // Тот же вход, который примет сервер (`connectTelegram`); не нашёлся — не запираем.
-    const login = await findTelegramLogin(db, userId, await getCachedActiveAccountId());
-    return { clientId: login?.clientId ?? null, remindOnStation: false };
+    return needs ? { clientId: chooseTelegramLogin(orgs, activeAccountId)?.clientId ?? null, remindOnStation: false } : OPEN;
   } catch (error) {
     console.error("[telegram-login] gate:", error);
     return OPEN;
   }
 }
 
-/** Организации, где у человека действующая роль. */
-async function readOrgs(db: LooseDb, userId: string): Promise<TelegramOrg[]> {
-  const member = await db
-    .from<{ venues: { account_id: string } }[]>("user_venue_roles")
-    .select("venues!inner(account_id)")
-    .eq("user_id", userId)
-    .eq("status", "active")
-    .is("venues.archived_at", null);
-  if (member.error) throw new Error(member.error.message);
-  const accountIds = [...new Set((member.data ?? []).map((m) => m.venues.account_id))];
-  if (!accountIds.length) return [];
-  const settings = await db
-    .from<{ secret: unknown; login_client_id: string | null; require_telegram: boolean }[]>("organization_telegram_settings")
-    .select("secret,login_client_id,require_telegram")
-    .in("account_id", accountIds);
-  if (settings.error) throw new Error(settings.error.message);
-  return (settings.data ?? []).map((s) => ({
-    requireTelegram: s.require_telegram,
-    loginClientId: s.login_client_id,
-    hasBot: !!s.secret,
-  }));
+/** Client ID для пробного входа (`?trial=1`): владельцу активной организации с настроенным входом, иначе `null`. */
+export async function loadTelegramTrial(userId: string): Promise<string | null> {
+  try {
+    const [{ orgs }, station, impersonation, activeAccountId] = await Promise.all([
+      readTelegramOrgs(asLooseDb(createAdminClient()), userId),
+      getCachedWorkstationState(),
+      readImpersonationStatus(userId),
+      getCachedActiveAccountId(),
+    ]);
+    if (station.kind !== "none" || impersonation !== "none") return null;
+    return chooseTelegramLogin(orgs.filter((org) => org.owned), activeAccountId, true)?.clientId ?? null;
+  } catch (error) {
+    console.error("[telegram-login] trial:", error);
+    return null;
+  }
 }

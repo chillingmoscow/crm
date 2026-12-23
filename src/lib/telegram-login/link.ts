@@ -6,23 +6,30 @@ export type OldStays = "shared" | "not_numeric" | null;
  * аккаунт убрать из чатов. `…TakenBy` — id людей организации (сотрудников и
  * подменных), у которых записан новый или прежний ID; сам человек не мешает.
  */
-export function planTelegramLink({ next, current, nextTakenBy, currentTakenBy, userId }: {
+export function planTelegramLink({ next, current, nextTakenBy, currentTakenBy, userId, trial = false }: {
   next: string;
   current: string | null;
   nextTakenBy: string[];
   currentTakenBy: string[];
   userId: string;
+  /** Пробный вход владельца: проверяем кнопку, подключённый аккаунт не меняем. */
+  trial?: boolean;
 }): { error: string } | { write: boolean; removeOld: string | null; oldStays: OldStays } {
   const byOther = (ids: string[]) => ids.some((id) => id !== userId);
   if (byOther(nextTakenBy)) return { error: TELEGRAM_TAKEN };
   const old = current?.trim() || null;
   if (old === next) return { write: false, removeOld: null, oldStays: null };
   if (old === null) return { write: true, removeOld: null, oldStays: null };
+  if (trial) return { error: TELEGRAM_TRIAL_OTHER };
   // Не число — исключать некого. Общий с коллегой ID не трогаем: из чатов вылетел бы он.
   if (!/^\d{1,15}$/.test(old)) return { write: true, removeOld: null, oldStays: "not_numeric" };
   if (byOther(currentTakenBy)) return { write: true, removeOld: null, oldStays: "shared" };
   return { write: true, removeOld: old, oldStays: null };
 }
+
+/** Вход при этом сработал, но аккаунт другой: сменить его — осознанно, в профиле. */
+export const TELEGRAM_TRIAL_OTHER =
+  "Вы вошли в другой Telegram, не в тот, что записан в вашем профиле. Войдите в тот же или смените его в профиле кнопкой «Подключить другой»";
 
 export const TELEGRAM_TAKEN = "Этот Telegram уже подключён у другого сотрудника";
 

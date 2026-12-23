@@ -13,6 +13,7 @@ import { readTelegramToken } from "./keys";
 import { planTelegramLink, relinkWarning, TELEGRAM_TAKEN } from "./link";
 import { TELEGRAM_SECRET_COOKIE, telegramSecretCookieOptions } from "./nonce";
 import { cleanUpOldAccount } from "./relink";
+import type { LoginPage } from "./paths";
 import { findTelegramLogin } from "./settings";
 import { telegramHolders } from "./taken";
 
@@ -25,7 +26,7 @@ export type TelegramConnection = {
 
 /**
  * «Подключить Telegram»: записывает вошедшему Telegram ID из токена, который
- * подписал Telegram; `nonce` — хэш секрета из cookie этого браузера. Прежний аккаунт бот
+ * подписал Telegram; `page` — страница с кнопкой; `nonce` — хэш секрета из cookie этого браузера. Прежний аккаунт бот
  * сразу убирает из чатов и отзывает его ссылки; не вышло — подключение
  * остаётся, причина возвращается в `warning`.
  *
@@ -34,7 +35,7 @@ export type TelegramConnection = {
  * мастер сотрудника при заполненном профиле ушёл бы на главную вместе с
  * несохранёнными полями.
  */
-export async function connectTelegram(token: string, nonce: string): Promise<TelegramConnection> {
+export async function connectTelegram(token: string, nonce: string, page: LoginPage | null): Promise<TelegramConnection> {
   // Сначала вход: он обновляет истёкшую сессию, и дальше все читают одну и ту же.
   const user = await getCachedUser();
   if (!user) throw new Error("Войдите в систему");
@@ -51,7 +52,7 @@ export async function connectTelegram(token: string, nonce: string): Promise<Tel
   if (impersonation === "active") throw new Error("В режиме просмотра за другого пользователя Telegram не подключают");
 
   const db = asLooseDb(createAdminClient());
-  const login = await findTelegramLogin(db, user.id, accountId);
+  const login = await findTelegramLogin(db, user.id, accountId, page?.trial);
   if (!login) throw new Error("Вход через Telegram не настроен. Обратитесь к владельцу организации");
   const next = await readTelegramToken(token, { clientId: login.clientId, nonce });
   if (!next) throw new Error("Telegram не подтвердил вход. Нажмите кнопку и войдите ещё раз");
@@ -75,6 +76,7 @@ export async function connectTelegram(token: string, nonce: string): Promise<Tel
     nextTakenBy: holders.get(next) ?? [],
     currentTakenBy: current ? (holders.get(current) ?? []) : [],
     userId: user.id,
+    trial: page?.trial,
   });
   if ("error" in plan) throw new Error(plan.error);
 
@@ -95,15 +97,15 @@ export async function connectTelegram(token: string, nonce: string): Promise<Tel
     if (written.data === "taken") throw new Error(TELEGRAM_TAKEN);
     if (written.data !== "saved") throw new Error("Telegram только что изменился. Обновите страницу и повторите");
   }
-  // Пишем и при том же ID: запись подтверждает, что он получен кнопкой (это
-  // условие переключателя «Требовать подключение Telegram»).
+  // Пишем и при том же ID: запись со страницы заслона подтверждает, что вход на
+  // ней работает (условие переключателя «Требовать подключение Telegram»).
   await writeAuditEvent({
     accountId: login.accountId,
     userId: user.id,
     actionCode: "staff.telegram.connected",
     entityType: "staff",
     entityId: user.id,
-    details: { before: current, after: next, client_id: login.clientId },
+    details: { before: current, after: next, client_id: login.clientId, page: page?.path ?? null },
   });
 
   const eventKey = `relink:${user.id}:${Date.now()}`;

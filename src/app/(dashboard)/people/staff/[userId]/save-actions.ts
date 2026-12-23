@@ -95,7 +95,7 @@ async function save(input: StaffCardChanges): Promise<SaveStaffCardResult> {
   if (
     changes.profile?.telegram_id !== undefined &&
     (await getCachedUser())?.id === changes.userId &&
-    (await loadTelegramLogin(changes.userId, accountId))
+    (await loadTelegramLogin(changes.userId))
   ) {
     delete changes.profile.telegram_id;
     errors.push("Свой Telegram подключают кнопкой в профиле");

@@ -350,7 +350,7 @@ export default async function StaffMemberPage({
       .eq("user_id", userId)
       .order("position"),
     // Свой Telegram ID там, где вход настроен, меняют кнопкой в профиле (536).
-    user.id === userId ? loadTelegramLogin(userId, accountId) : null,
+    user.id === userId ? loadTelegramLogin(userId) : null,
   ]);
 
   if (!profileRow) redirect("/people/staff");

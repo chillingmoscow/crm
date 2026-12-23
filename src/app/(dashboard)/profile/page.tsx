@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { ProfileSettingsPage } from "./_components/profile-settings-page";
@@ -32,7 +32,7 @@ export default async function ProfilePage() {
       .eq("id", user.id)
       .returns<OwnProfile[]>()
       .maybeSingle(),
-    getCachedActiveAccountId().then((accountId) => loadTelegramLogin(user.id, accountId)),
+    loadTelegramLogin(user.id),
   ]);
 
   if (!profile) redirect("/onboarding");

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { actionResult } from "@/lib/actions/result";
 import { revalidatePath } from "next/cache";
+import { CONNECT_TELEGRAM_PATH } from "@/lib/telegram-login/paths";
 import { encryptSecret, decryptSecret } from "@/lib/integrations/crypto";
 import { checked, integrationInput, integrationScope } from "@/lib/integrations/settings";
 type SavedTelegram = {
@@ -85,12 +86,13 @@ async function saveTelegramLoginImpl(input: unknown): Promise<TelegramLoginSetti
   const value = integrationInput(z.object({ clientId: z.string().trim().regex(/^[1-9]\d{0,14}$/, "Client ID — только цифры, до 15 знаков").or(z.literal("")), require: z.boolean() })
     .refine(v => !v.require || v.clientId !== "", { message: "Укажите Client ID, чтобы требовать подключение Telegram" }), input);
   if (value.require) {
-    // Вход проверен, если сам владелец подключил Telegram кнопкой с этим Client ID и этот ID записан сейчас.
+    // Вход проверен, если сам владелец вошёл кнопкой с этим Client ID на экране заслона (у него свой адрес в
+    // @BotFather, вход из профиля его не проверяет) и этот ID записан сейчас.
     const profile = checked(await s.db.from<{ telegram_id: string | null }>("profiles").select("telegram_id").eq("id", s.user.id).single());
     const proof = profile.telegram_id ? checked(await s.db.from<{ id: string }>("audit_logs").select("id")
       .eq("account_id", s.accountId).eq("action_code", "staff.telegram.connected").eq("entity_id", s.user.id).eq("user_id", s.user.id)
-      .eq("details->>after", profile.telegram_id).eq("details->>client_id", value.clientId).limit(1).maybeSingle()) : null;
-    if (!proof) throw new Error("Сначала сохраните Client ID с выключенным переключателем и подключите свой Telegram кнопкой в профиле");
+      .eq("details->>after", profile.telegram_id).eq("details->>client_id", value.clientId).eq("details->>page", CONNECT_TELEGRAM_PATH).limit(1).maybeSingle()) : null;
+    if (!proof) throw new Error("Сначала сохраните Client ID с выключенным переключателем и пройдите пробный вход кнопкой «Проверить вход»");
   }
   const rows = checked(await s.db.from<{ account_id: string }[]>("organization_telegram_settings")
     .update({ login_client_id: value.clientId || null, require_telegram: value.require, updated_at: new Date().toISOString(), updated_by: s.user.id })

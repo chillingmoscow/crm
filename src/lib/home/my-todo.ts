@@ -63,6 +63,6 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
 
   const soon = new Date(`${ctx.calendarDay}T00:00:00Z`);
   soon.setUTCDate(soon.getUTCDate() + 30);
-  const telegramLogin = !profile.data.telegram_id?.trim() && !!(await loadTelegramLogin(ctx.userId, ctx.accountId));
+  const telegramLogin = !profile.data.telegram_id?.trim() && !!(await loadTelegramLogin(ctx.userId));
   return myTodos(profile.data, { required, present, validUntil }, ctx.calendarDay, soon.toISOString().slice(0, 10), telegramLogin);
 }

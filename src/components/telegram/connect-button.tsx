@@ -114,7 +114,10 @@ export function ConnectTelegramButton({ clientId, connected, primary = false, on
     setSaving(true);
     try {
       const { telegramId, switched, warning } = unwrapAction(
-        await post<ActionResult<TelegramConnection>>("/api/telegram-login", { token: result.id_token }),
+        await post<ActionResult<TelegramConnection>>("/api/telegram-login", {
+          token: result.id_token,
+          page: window.location.pathname + window.location.search,
+        }),
       );
       setDone(true);
       onConnected?.(telegramId);

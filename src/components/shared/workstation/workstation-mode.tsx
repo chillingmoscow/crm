@@ -33,6 +33,8 @@ export type WorkstationInfo = {
   venueId: string;
   /** Напоминания «Резервов» (кальян к приходу): показ — `crm.view_reservations`, «Передал(а)» — `crm.manage_reservations`. */
   hallAlerts: { view: boolean; ack: boolean };
+  /** У вошедшего не подключён Telegram: напомнить сделать это с телефона. */
+  remindTelegram: boolean;
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);

@@ -89,6 +89,7 @@ export function LoginSettings({ saved, editable, siteUrl, onSaved }: {
             <Label htmlFor="tg-require">Требовать подключение Telegram</Label>
             <Switch id="tg-require" checked={form.require} disabled={busy || !form.clientId} onCheckedChange={require => setForm({ ...form, require })} />
           </div>
+          <p className="text-xs text-muted-foreground">Пока сотрудник не подключит Telegram, вместо приложения он видит только экран подключения. На рабочей станции его лишь просят сделать это с телефона</p>
           <p className="text-xs text-muted-foreground">Сначала сохраните Client ID и подключите свой Telegram кнопкой в <Link href="/profile" className="text-brand underline">профиле</Link>: так видно, что вход работает</p>
         </div>
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}

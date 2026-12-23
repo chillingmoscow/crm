@@ -4,4 +4,4 @@
  * даёт, поэтому каждый путь владелец регистрирует в @BotFather. Кнопка на новой
  * странице — новая строка здесь (список показывают настройки Telegram).
  */
-export const TELEGRAM_LOGIN_PATHS = ["/profile", "/onboarding", "/onboarding/employee"] as const;
+export const TELEGRAM_LOGIN_PATHS = ["/profile", "/onboarding", "/onboarding/employee", "/connect-telegram"] as const;

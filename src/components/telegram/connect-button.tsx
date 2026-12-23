@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { actionErrorMessage, unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createAttempts, createLibraryLoader } from "@/lib/telegram-login/client";
 import type { TelegramConnection } from "@/lib/telegram-login/connect";
@@ -54,9 +55,11 @@ async function post<T>(url: string, body: unknown, timeoutMs?: number): Promise<
  * библиотека и одноразовое число входа готовятся заранее. Страницу с кнопкой
  * добавить в `TELEGRAM_LOGIN_PATHS`.
  */
-export function ConnectTelegramButton({ clientId, connected, onConnected }: {
+export function ConnectTelegramButton({ clientId, connected, primary = false, onConnected }: {
   clientId: string;
   connected: boolean;
+  /** Главная кнопка экрана: синяя, во всю ширину; об успехе говорит сам экран, без уведомления. */
+  primary?: boolean;
   onConnected?: (telegramId: string) => void;
 }) {
   const [done, setDone] = useState(false);
@@ -115,7 +118,7 @@ export function ConnectTelegramButton({ clientId, connected, onConnected }: {
       );
       setDone(true);
       onConnected?.(telegramId);
-      toast.success("Telegram подключён", switched
+      if (!primary) toast.success("Telegram подключён", switched
         ? { description: "В рабочие чаты нужны новые приглашения: попросите управляющего их отправить", duration: 15000 }
         : undefined);
       if (warning) toast.warning(warning, { duration: 30000 });
@@ -156,9 +159,9 @@ export function ConnectTelegramButton({ clientId, connected, onConnected }: {
   };
 
   return (
-    <div className="flex flex-col items-start gap-2">
+    <div className={cn("flex flex-col gap-2", primary ? "items-stretch" : "items-start")}>
       {isConnected ? <p className="text-sm">Telegram подключён</p> : null}
-      <Button type="button" variant="outline" onClick={open} disabled={saving || preparing} aria-busy={saving || preparing || undefined}>
+      <Button type="button" variant={primary ? "default" : "outline"} size={primary ? "lg" : "default"} onClick={open} disabled={saving || preparing} aria-busy={saving || preparing || undefined}>
         {saving || preparing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
         {saving ? "Подключаем…" : isConnected ? "Подключить другой" : "Подключить Telegram"}
       </Button>

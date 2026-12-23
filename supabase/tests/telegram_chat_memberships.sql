@@ -35,6 +35,15 @@ begin
   select * into r from public.telegram_chat_memberships where person_id = p and chat_id = '-542';
   assert r.status = 'unknown' and r.confirmed_at is null, 'первый unknown записан неверно';
 
+  -- Исключение: чужой (старый) ID ничего не меняет, нынешний ставит absent.
+  perform public.telegram_chat_membership_record(a, p, '-541', 'member', '5410001');
+  assert not public.telegram_chat_membership_removed(a, p, '-541', '5410009'), 'отмечено по старому ID';
+  select * into r from public.telegram_chat_memberships where person_id = p and chat_id = '-541';
+  assert r.status = 'member', 'старый ID сменил статус';
+  assert public.telegram_chat_membership_removed(a, p, '-541', '5410001'), 'исключение не отмечено';
+  select * into r from public.telegram_chat_memberships where person_id = p and chat_id = '-541';
+  assert r.status = 'absent' and r.confirmed_at = now(), 'после исключения не absent';
+
   -- Сменили Telegram: строки удалены, ответ по прежнему ID не пишется.
   update public.profiles set telegram_id = '5410002' where id = p;
   assert not public.telegram_chat_membership_record(a, p, '-541', 'member', '5410001'), 'записан прежний ID';
@@ -48,6 +57,9 @@ begin
     values (e, a, v, '5410003');
   assert public.telegram_chat_membership_record(a, e, '-541', 'member', '5410003'), 'подменный не записан';
   assert not public.telegram_chat_membership_record(a, e, '-541', 'member', '5410004'), 'записан чужой ID подменного';
+
+  assert not public.telegram_chat_membership_removed(a, e, '-541', '5410004'), 'подменный отмечен по чужому ID';
+  assert public.telegram_chat_membership_removed(a, e, '-541', '5410003'), 'исключение подменного не отмечено';
 
   update public.telegram_chats set chat_id = '-543' where account_id = a and chat_id = '-541';
   select count(*) into n from public.telegram_chat_memberships where person_id = e and chat_id = '-543';

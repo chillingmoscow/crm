@@ -86,10 +86,8 @@ function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
       const filters: ((r: Row) => boolean)[] = [];
       let range: [number, number] = [0, 999];
       let account: unknown;
-      let patch: Row | undefined;
       const matched = () => (tables[table] ?? []).filter((r) => filters.every((keep) => keep(r)));
       const result = () => {
-        if (patch) matched().forEach((r) => Object.assign(r, patch));
         return table === "telegram_chats" && failing.includes(account as string)
           ? { data: null, error: { message: "boom" } }
           : { data: matched().slice(range[0], range[1] + 1), error: null };
@@ -105,12 +103,17 @@ function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
         is: (c: string) => (filters.push((r) => get(r, c) == null), q),
         in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(get(r, c))), q),
         range: (a: number, b: number) => ((range = [a, b]), q),
-        update: (value: Row) => ((patch = value), q),
         then: (done: (v: unknown) => unknown) => Promise.resolve(result()).then(done),
       };
       return q;
     },
     rpc(fn: string, a: Record<string, string>) {
+      if (fn === "telegram_chat_membership_removed") {
+        const current = (tables.profiles ?? []).some((p) => p.id === a.p_person && p.telegram_id === a.p_telegram_id);
+        const row = (tables.telegram_chat_memberships ?? []).find((r) => r.account_id === a.p_account && r.person_id === a.p_person && r.chat_id === a.p_chat);
+        if (current && row) Object.assign(row, { status: "absent", confirmed_at: new Date().toISOString() });
+        return Promise.resolve({ data: current && !!row, error: null });
+      }
       assert.equal(fn, "telegram_chat_membership_record");
       const rows = (tables.telegram_chat_memberships ??= []);
       const found = rows.find((r) => r.account_id === a.p_account && r.person_id === a.p_person && r.chat_id === a.p_chat);
@@ -286,7 +289,14 @@ test("the limit is shared by organizations, oldest first", async () => {
 test("a confirmed removal marks only that person's row for the chat", async () => {
   const row = (person_id: string, chat_id: string) => ({ account_id: "org", person_id, chat_id, status: "member" });
   const t = tables({ telegram_chat_memberships: [row("u1", "a"), row("u1", "b"), row("u2", "a")] });
-  await markRemovedFromChat(fakeDb(t), "org", "u1", "a");
+  await markRemovedFromChat(fakeDb(t), "org", "u1", "a", " 100 ");
   assert.deepEqual(memberships(t), ["u1:a:absent", "u1:b:member", "u2:a:member"]);
   assert.ok(t.telegram_chat_memberships[0].confirmed_at);
+});
+
+test("removing an old Telegram account says nothing about the current one", async () => {
+  const t = tables({ telegram_chat_memberships: [{ account_id: "org", person_id: "u1", chat_id: "a", status: "member" }] });
+  await markRemovedFromChat(fakeDb(t), "org", "u1", "a", "999");
+  await markRemovedFromChat(fakeDb(t), "org", "u1", "a", null);
+  assert.deepEqual(memberships(t), ["u1:a:member"]);
 });

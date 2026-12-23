@@ -107,6 +107,37 @@ end $$;
 revoke all on function public.telegram_chat_membership_record(uuid, uuid, text, text, text) from public, anon, authenticated;
 grant execute on function public.telegram_chat_membership_record(uuid, uuid, text, text, text) to service_role;
 
+-- Бот подтвердил, что аккаунта p_telegram_id в чате нет. Отмечается только
+-- если это нынешний Telegram человека: «Убрать из чатов» и смена Telegram
+-- убирают и старые аккаунты, о новом это ничего не говорит.
+create or replace function public.telegram_chat_membership_removed(
+  p_account uuid, p_person uuid, p_chat text, p_telegram_id text
+) returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = public, pg_catalog
+as $$
+begin
+  perform 1 from public.profiles p
+    where p.id = p_person and btrim(p.telegram_id, E' \t\r\n') = p_telegram_id
+    for share;
+  if not found then
+    perform 1 from public.payroll_casual_contacts c
+      where c.employee_id = p_person and c.account_id = p_account
+        and btrim(c.telegram_id, E' \t\r\n') = p_telegram_id
+      for share;
+    if not found then return false; end if;
+  end if;
+
+  update public.telegram_chat_memberships
+    set status = 'absent', checked_at = now(), confirmed_at = now()
+    where account_id = p_account and person_id = p_person and chat_id = p_chat;
+  return found;
+end $$;
+revoke all on function public.telegram_chat_membership_removed(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.telegram_chat_membership_removed(uuid, uuid, text, text) to service_role;
+
 do $$
 declare
   role_name text;
@@ -137,5 +168,11 @@ begin
     or not has_function_privilege('service_role', 'public.telegram_chat_membership_record(uuid, uuid, text, text, text)', 'EXECUTE')
   then
     raise exception 'Права на telegram_chat_membership_record выставлены неверно';
+  end if;
+  if has_function_privilege('anon', 'public.telegram_chat_membership_removed(uuid, uuid, text, text)', 'EXECUTE')
+    or has_function_privilege('authenticated', 'public.telegram_chat_membership_removed(uuid, uuid, text, text)', 'EXECUTE')
+    or not has_function_privilege('service_role', 'public.telegram_chat_membership_removed(uuid, uuid, text, text)', 'EXECUTE')
+  then
+    raise exception 'Права на telegram_chat_membership_removed выставлены неверно';
   end if;
 end $$;

@@ -169,15 +169,20 @@ async function seesChat(bot: TelegramBot, chatId: string): Promise<boolean> {
   return own.ok && (own.result?.status === "creator" || own.result?.status === "administrator");
 }
 
-/** Исключение из чата подтверждено — прежнее «состоит» больше не верно. */
-export async function markRemovedFromChat(db: LooseDb, accountId: string, personId: string, chatId: string) {
-  const now = new Date().toISOString();
-  const { error } = await db
-    .from("telegram_chat_memberships")
-    .update({ status: "absent", checked_at: now, confirmed_at: now })
-    .eq("account_id", accountId)
-    .eq("person_id", personId)
-    .eq("chat_id", chatId);
+/**
+ * Исключение из чата подтверждено — прежнее «состоит» больше не верно. Только
+ * если исключали тот Telegram, что записан у человека сейчас: уборка старого
+ * аккаунта не говорит ничего о новом. Сверяет и пишет функция базы (541).
+ */
+export async function markRemovedFromChat(db: LooseDb, accountId: string, personId: string, chatId: string, telegramId: string | null) {
+  const id = telegramId?.trim();
+  if (!id) return;
+  const { error } = await db.rpc("telegram_chat_membership_removed", {
+    p_account: accountId,
+    p_person: personId,
+    p_chat: chatId,
+    p_telegram_id: id,
+  });
   if (error) throw new Error(error.message);
 }
 

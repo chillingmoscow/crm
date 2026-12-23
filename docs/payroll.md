@@ -92,5 +92,5 @@
 ## Запуск и проверки
 
 - Очередь пересчёта — `/api/cron/payroll`: локально её крутит `pnpm payroll:worker`, на проде — cron хоста (`/etc/cron.d/crm-payroll-sales` → `crm-module-workers`, раз в минуту, вместе с `/api/cron/sales-shifts`). Официальную часть, выдачу и утреннюю проверку дёргают `scripts/crm-payroll-official.sh`, `crm-payroll-payouts.sh`, `crm-payroll-payout-check.sh`. `CRON_SECRET` — только серверный.
-- Тесты: `node --test --experimental-strip-types "src/lib/payroll/*.test.mts"`, `node scripts/test-payroll.mjs`, а в CI ещё `scripts/test-payroll-bonus-execution.mjs`, `test-native-payroll-rules.mjs`, `test-native-automation-state.mjs`. SQL-тесты — `supabase/tests/payroll*.sql`, выполняются в транзакции с откатом.
+- Тесты: `node --test --experimental-strip-types "src/lib/payroll/*.test.mts"`, в CI — `node scripts/test-payroll.mjs`, `scripts/test-payroll-bonus-execution.mjs`, `test-native-payroll-rules.mjs`, `test-native-automation-state.mjs`. SQL-тесты — `supabase/tests/payroll*.sql`, выполняются в транзакции с откатом.
 - Разовый перенос истории до октября 2026 делали `scripts/import-payroll-history.py` и `import-payroll-*.mjs` (только для локальной базы); это не зависимость рабочего кода.

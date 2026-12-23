@@ -4,6 +4,14 @@ import {
   prepareAdditionalArchive,
   additionalImportSql,
 } from "./prepare-additional-sales-import.mjs";
+// Архив Glide лежит вне репозитория (в нём настоящие данные), поэтому файлы передают аргументами.
+if (process.argv.length < 4) {
+  console.error(
+    "Нужны файлы архива допродаж: node scripts/test-additional-sales-import.mjs <архив.json> <цель.json>\n" +
+      "Это те же файлы, что у scripts/prepare-additional-sales-import.mjs",
+  );
+  process.exit(2);
+}
 const input = JSON.parse(await readFile(process.argv[2], "utf8"));
 const target = JSON.parse(await readFile(process.argv[3], "utf8"));
 const plan = prepareAdditionalArchive(input, target.legacy_venue_id);

@@ -9,6 +9,9 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location("day_import", Path(__file__).with_name("prepare-sales-day-context.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+if len(sys.argv) < 4:
+    print("Нужны файлы архива (лежат вне репозитория): python3 scripts/test-sales-day-context-import.py <архив.json> <цель.json> <комментарии.json>", file=sys.stderr)
+    sys.exit(2)
 source, target, comments = [json.loads(Path(path).read_text()) for path in sys.argv[1:4]]
 plan = module.prepare(source, target["legacy_venue_id"], comments, "Europe/London")
 assert len({d["legacy_ref"] for d in plan["days"]}) == len(plan["days"])

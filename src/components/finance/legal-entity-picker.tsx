@@ -1,5 +1,7 @@
 "use client";
 
+import type { FieldControlProps } from "@/components/ui/field";
+
 import { Combobox, type ComboboxOption } from "./combobox";
 
 type LegalEntityOption = {
@@ -22,7 +24,7 @@ type Props = {
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
-};
+} & FieldControlProps;
 
 export function LegalEntityPicker({
   legalEntities,
@@ -33,6 +35,9 @@ export function LegalEntityPicker({
   disabled,
   className,
   ariaLabel,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const options: ComboboxOption[] = legalEntities.map((le) => ({
     value: le.id,
@@ -53,7 +58,11 @@ export function LegalEntityPicker({
       clearLabel="Все юрлица"
       disabled={disabled}
       className={className}
-      ariaLabel={ariaLabel ?? "Юрлицо"}
+      id={id}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
+      // С подписью поля имя даёт она: свой aria-label спорил бы с ней.
+      ariaLabel={ariaLabel ?? (id ? undefined : "Юрлицо")}
     />
   );
 }

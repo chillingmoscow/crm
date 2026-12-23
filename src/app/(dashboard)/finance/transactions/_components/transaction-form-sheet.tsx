@@ -601,14 +601,14 @@ export function TransactionFormSheet({
             onClick={() => setBankAccountSheetOpen(true)}
           >
             <Field label={form.type === "transfer" ? "Счёт списания" : "Счёт"} required error={errors.account}>
-              {() => (
+              {(control) => (
                 <BankAccountPicker
+                  {...control}
                   bankAccounts={pickerAccounts}
                   value={form.bank_account_id || null}
                   onChange={(id) => pickAccount("from", id)}
                   placeholder="Выберите счёт"
                   amountRoundingScale={amountRoundingScale}
-                  ariaLabel={form.type === "transfer" ? "Счёт списания" : "Счёт"}
                   disabled={locked}
                 />
               )}
@@ -626,15 +626,15 @@ export function TransactionFormSheet({
                   : undefined
               }
             >
-              {() => (
+              {(control) => (
                 <BankAccountPicker
+                  {...control}
                   bankAccounts={pickerAccounts}
                   value={form.to_bank_account_id || null}
                   onChange={(id) => pickAccount("to", id)}
                   excludeId={form.bank_account_id || null}
                   placeholder="Выберите счёт"
                   amountRoundingScale={amountRoundingScale}
-                  ariaLabel="Счёт поступления"
                   disabled={locked}
                 />
               )}
@@ -647,8 +647,9 @@ export function TransactionFormSheet({
                 onClick={() => setCategorySheetOpen(true)}
               >
                 <Field label="Статья" hint={autofill.hint("category_id")}>
-                  {() => (
+                  {(control) => (
                     <CategoryPicker
+                      {...control}
                       categories={withSelected(categories, form.category_id)}
                       value={form.category_id}
                       onChange={(category_id) => {
@@ -658,7 +659,6 @@ export function TransactionFormSheet({
                       type={form.type === "income" ? "income" : "expense"}
                       placeholder="Без статьи"
                       allowClear
-                      ariaLabel="Статья"
                       disabled={locked}
                     />
                   )}
@@ -670,8 +670,9 @@ export function TransactionFormSheet({
                 onClick={() => setCounterpartySheetOpen(true)}
               >
                 <Field label="Контрагент" hint={autofill.hint("counterparty_id")}>
-                  {() => (
+                  {(control) => (
                     <CounterpartyPicker
+                      {...control}
                       counterparties={withSelected(counterparties, form.counterparty_id)}
                       value={form.counterparty_id}
                       onChange={(counterparty_id) => {
@@ -680,7 +681,6 @@ export function TransactionFormSheet({
                       }}
                       placeholder="Без контрагента"
                       allowClear
-                      ariaLabel="Контрагент"
                       disabled={locked}
                     />
                   )}
@@ -828,7 +828,7 @@ export function TransactionFormSheet({
         open={confirmDiscard}
         onOpenChange={setConfirmDiscard}
         title="Не сохранять изменения?"
-        description="Внесённые правки пропадут."
+        description="Внесённые изменения будут потеряны."
         confirmLabel="Не сохранять"
         destructive
         onConfirm={() => {

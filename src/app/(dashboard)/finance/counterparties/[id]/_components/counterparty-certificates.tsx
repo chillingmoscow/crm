@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -99,6 +100,11 @@ export function CounterpartyCertificates({
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Что открывали последним: пока панель уезжает, форма в ней остаётся, а не пустеет.
+  const [shownDraft, setShownDraft] = useState<Draft | null>(null);
+  if (draft && draft !== shownDraft) setShownDraft(draft);
+  /** С чем форма открылась: от неё считаются несохранённые изменения. */
+  const [initial, setInitial] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Draft | null>(null);
@@ -136,6 +142,19 @@ export function CounterpartyCertificates({
       cancelled = true;
     };
   }, [formOpen, products]);
+
+  const openForm = (next: Draft) => {
+    setError(null);
+    setInitial(next);
+    setDraft(next);
+  };
+  const { guard, dialog: discardDialog } = useDiscardGuard(
+    draft !== null && JSON.stringify(draft) !== JSON.stringify(initial),
+    draft?.id ? undefined : "Документ не будет добавлен.",
+  );
+  const requestClose = () => {
+    if (!saving) guard(() => setDraft(null));
+  };
 
   const documentById = new Map(documents.map((d) => [d.fileId, d]));
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
@@ -227,10 +246,7 @@ export function CounterpartyCertificates({
                       <button
                         type="button"
                         className="block max-w-full break-words text-left text-sm font-medium transition-colors duration-200 hover:text-brand"
-                        onClick={() => {
-                          setError(null);
-                          setDraft(draftFrom(certificate));
-                        }}
+                        onClick={() => openForm(draftFrom(certificate))}
                       >
                         {title}
                       </button>
@@ -277,10 +293,7 @@ export function CounterpartyCertificates({
               type="button"
               variant="outline"
               className="gap-2"
-              onClick={() => {
-                setError(null);
-                setDraft(emptyDraft());
-              }}
+              onClick={() => openForm(emptyDraft())}
             >
               <Plus className="size-4" />
               Добавить сертификат или лицензию
@@ -292,12 +305,12 @@ export function CounterpartyCertificates({
       <EditDrawer
         open={draft !== null}
         onOpenChange={(open) => {
-          if (!open && !saving) setDraft(null);
+          if (!open) requestClose();
         }}
-        title={draft?.id ? "Сертификат или лицензия" : "Новый сертификат или лицензия"}
+        title={shownDraft?.id ? "Сертификат или лицензия" : "Новый сертификат или лицензия"}
         footer={
           <>
-            {draft?.id ? (
+            {shownDraft?.id ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -306,22 +319,22 @@ export function CounterpartyCertificates({
                 data-tip="Удалить"
                 onClick={() => {
                   setDeleteError(null);
-                  setDeleteTarget(draft);
+                  setDeleteTarget(shownDraft);
                 }}
               >
                 <Trash2 className="size-4" />
               </Button>
             ) : null}
-            <Button variant="outline" onClick={() => setDraft(null)} disabled={saving}>
+            <Button variant="outline" onClick={requestClose} disabled={saving}>
               Отмена
             </Button>
             <Button className="min-w-32" onClick={() => void save()} disabled={saving}>
-              {saving ? "Сохраняем…" : draft?.id ? "Сохранить" : "Добавить"}
+              {saving ? "Сохраняем…" : shownDraft?.id ? "Сохранить" : "Добавить"}
             </Button>
           </>
         }
       >
-        {draft ? (
+        {shownDraft ? (
           <form
             className="flex flex-col gap-5"
             onSubmit={(event) => {
@@ -334,7 +347,7 @@ export function CounterpartyCertificates({
               {(control) => (
                 <OptionSelect
                   {...control}
-                  value={draft.kind}
+                  value={shownDraft.kind}
                   onValueChange={(value) => set("kind", value)}
                   options={CERTIFICATE_KINDS}
                 />
@@ -344,7 +357,7 @@ export function CounterpartyCertificates({
               {(control) => (
                 <Input
                   {...control}
-                  value={draft.number}
+                  value={shownDraft.number}
                   onChange={(event) => set("number", event.target.value)}
                   placeholder="РОСС RU.Д-RU.РА01.В.12345/26"
                   maxLength={100}
@@ -365,8 +378,8 @@ export function CounterpartyCertificates({
                   <Skeleton className="h-9 w-full" />
                 ) : (
                   <MultiCombobox
-                    id={control.id}
-                    values={draft.ingredientIds}
+                    {...control}
+                    values={shownDraft.ingredientIds}
                     onChange={(value) => set("ingredientIds", value)}
                     placeholder="Выберите позиции"
                     searchPlaceholder="Поиск по названию или артикулу"
@@ -384,12 +397,12 @@ export function CounterpartyCertificates({
             <div className="grid gap-4 sm:grid-cols-2">
               <Field id="cert-from" label="Действует с">
                 {(control) => (
-                  <DatePicker {...control} value={draft.validFrom} onChange={(value) => set("validFrom", value)} />
+                  <DatePicker {...control} value={shownDraft.validFrom} onChange={(value) => set("validFrom", value)} />
                 )}
               </Field>
               <Field id="cert-until" label="Действует до" hint="Пусто — бессрочный, без напоминаний">
                 {(control) => (
-                  <DatePicker {...control} value={draft.validUntil} onChange={(value) => set("validUntil", value)} />
+                  <DatePicker {...control} value={shownDraft.validUntil} onChange={(value) => set("validUntil", value)} />
                 )}
               </Field>
             </div>
@@ -405,14 +418,14 @@ export function CounterpartyCertificates({
               {(control) => (
                 <OptionSelect
                   {...control}
-                  value={draft.fileId}
+                  value={shownDraft.fileId}
                   onValueChange={(value) => set("fileId", value)}
                   options={[
                     { value: "", label: "Без скана" },
                     ...documents.map((d) => ({ value: d.fileId, label: d.name })),
                     // Нет права смотреть документы — сохранённый скан не теряем.
-                    ...(draft.fileId && !documentById.has(draft.fileId)
-                      ? [{ value: draft.fileId, label: "Прикреплён (файл вам не виден)" }]
+                    ...(shownDraft.fileId && !documentById.has(shownDraft.fileId)
+                      ? [{ value: shownDraft.fileId, label: "Прикреплён (файл вам не виден)" }]
                       : []),
                   ]}
                   disabled={documents.length === 0}
@@ -425,7 +438,7 @@ export function CounterpartyCertificates({
                   {...control}
                   rows={3}
                   maxLength={2000}
-                  value={draft.note}
+                  value={shownDraft.note}
                   onChange={(event) => set("note", event.target.value)}
                 />
               )}
@@ -438,6 +451,8 @@ export function CounterpartyCertificates({
           </form>
         ) : null}
       </EditDrawer>
+
+      {discardDialog}
 
       <DocumentPreviewDialog
         document={preview}

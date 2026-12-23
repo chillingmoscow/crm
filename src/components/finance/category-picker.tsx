@@ -1,5 +1,7 @@
 "use client";
 
+import type { FieldControlProps } from "@/components/ui/field";
+
 import { Combobox, type ComboboxOption } from "./combobox";
 
 type CategoryOption = {
@@ -22,7 +24,7 @@ type Props = {
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
-};
+} & FieldControlProps;
 
 export function CategoryPicker({
   categories,
@@ -34,6 +36,9 @@ export function CategoryPicker({
   disabled,
   className,
   ariaLabel,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const filtered = type ? categories.filter((c) => c.type === type) : categories;
 
@@ -55,7 +60,11 @@ export function CategoryPicker({
       clearLabel="Без статьи"
       disabled={disabled}
       className={className}
-      ariaLabel={ariaLabel ?? "Статья"}
+      id={id}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
+      // С подписью поля имя даёт она: свой aria-label спорил бы с ней.
+      ariaLabel={ariaLabel ?? (id ? undefined : "Статья")}
     />
   );
 }

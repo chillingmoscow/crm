@@ -28,6 +28,8 @@ type Props = {
   disabled?: boolean;
   ariaLabel?: string;
   id?: string;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
 };
 
 /** Выбор нескольких значений с поиском — та же оболочка, что у `Combobox`,
@@ -42,6 +44,8 @@ export function MultiCombobox({
   disabled,
   ariaLabel,
   id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -72,6 +76,8 @@ export function MultiCombobox({
           role="combobox"
           aria-expanded={open}
           aria-label={ariaLabel}
+          aria-invalid={ariaInvalid}
+          aria-describedby={ariaDescribedBy}
           disabled={disabled}
           className={cn(
             "w-full min-w-0 justify-between font-normal",

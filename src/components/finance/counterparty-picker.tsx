@@ -1,5 +1,7 @@
 "use client";
 
+import type { FieldControlProps } from "@/components/ui/field";
+
 import { Combobox, type ComboboxOption } from "./combobox";
 
 type CounterpartyOption = {
@@ -17,7 +19,7 @@ type Props = {
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
-};
+} & FieldControlProps;
 
 export function CounterpartyPicker({
   counterparties,
@@ -28,6 +30,9 @@ export function CounterpartyPicker({
   disabled,
   className,
   ariaLabel,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const options: ComboboxOption[] = counterparties.map((cp) => ({
     value: cp.id,
@@ -48,7 +53,11 @@ export function CounterpartyPicker({
       clearLabel="Без контрагента"
       disabled={disabled}
       className={className}
-      ariaLabel={ariaLabel ?? "Контрагент"}
+      id={id}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
+      // С подписью поля имя даёт она: свой aria-label спорил бы с ней.
+      ariaLabel={ariaLabel ?? (id ? undefined : "Контрагент")}
     />
   );
 }

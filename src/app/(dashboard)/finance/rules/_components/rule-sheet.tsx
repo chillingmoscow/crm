@@ -8,6 +8,7 @@ import { CategoryPicker } from "@/components/finance/category-picker";
 import type { ComboboxOption } from "@/components/finance/combobox";
 import { CounterpartyPicker } from "@/components/finance/counterparty-picker";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import {
@@ -98,6 +99,8 @@ export function RuleSheet({
   canManage: boolean;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(rule));
+  /** С чем форма открылась: от неё считаются несохранённые изменения. */
+  const [initial, setInitial] = useState<Draft>(draft);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -105,12 +108,19 @@ export function RuleSheet({
 
   useEffect(() => {
     if (open) {
-      setDraft(draftOf(rule));
+      const next = draftOf(rule);
+      setDraft(next);
+      setInitial(next);
       setError(null);
     }
   }, [open, rule]);
 
   const readOnly = !canManage;
+  const dirty = !readOnly && JSON.stringify(draft) !== JSON.stringify(initial);
+  const { guard, dialog } = useDiscardGuard(dirty);
+  const requestClose = () => {
+    if (!pending) guard(() => onOpenChange(false));
+  };
   const selectedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const c of draft.conditions) if ("ids" in c) c.ids.forEach((id) => ids.add(id));
@@ -203,7 +213,7 @@ export function RuleSheet({
       <EditDrawer
         open={open}
         onOpenChange={(next) => {
-          if (!pending) onOpenChange(next);
+          if (!next) requestClose();
         }}
         title={title}
         description="Заполняет пустые поля операции, когда все условия выполнены"
@@ -226,7 +236,7 @@ export function RuleSheet({
                   <Trash2 className="size-4" />
                 </Button>
               ) : null}
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
+              <Button type="button" variant="outline" onClick={requestClose} disabled={pending}>
                 Отмена
               </Button>
               <Button type="button" onClick={save} disabled={pending}>
@@ -280,15 +290,16 @@ export function RuleSheet({
                       {(control) =>
                         field === "category_id" ? (
                           <CategoryPicker
+                            {...control}
                             categories={categories}
                             value={draft.actions.category_id ?? null}
                             onChange={(value) => setAction("category_id", value)}
                             type={ruleType}
                             disabled={readOnly || pending}
-                            ariaLabel="Статья"
                           />
                         ) : field === "counterparty_id" ? (
                           <CounterpartyPicker
+                            {...control}
                             counterparties={counterparties}
                             value={draft.actions.counterparty_id ?? null}
                             onChange={(value) => setAction("counterparty_id", value)}
@@ -368,6 +379,7 @@ export function RuleSheet({
         ) : null}
       </EditDrawer>
 
+      {dialog}
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={(next) => {

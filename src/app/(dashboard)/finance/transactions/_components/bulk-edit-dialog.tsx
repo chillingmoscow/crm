@@ -172,6 +172,7 @@ export function BulkEditDialog({
           {(control) =>
             field === "category_id" ? (
               <CategoryPicker
+                {...control}
                 categories={categories.filter((c) => !c.archived_at)}
                 value={value}
                 onChange={(next) => {
@@ -180,11 +181,11 @@ export function BulkEditDialog({
                 }}
                 type={categoryType}
                 placeholder="Выберите статью"
-                ariaLabel="Новая статья"
                 disabled={!!restriction}
               />
             ) : field === "counterparty_id" ? (
               <CounterpartyPicker
+                {...control}
                 counterparties={counterparties.filter((c) => !c.deleted_at)}
                 value={value}
                 onChange={(next) => {
@@ -193,7 +194,6 @@ export function BulkEditDialog({
                 }}
                 placeholder="Выберите контрагента"
                 allowClear
-                ariaLabel="Новый контрагент"
                 disabled={!!restriction}
               />
             ) : (

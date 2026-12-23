@@ -4,7 +4,7 @@ import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { financeSource } from "@/lib/sales/finance-source";
-import { cashMovementDefaults, normalizeCashMovements } from "@/lib/sales/cash-movements";
+import { cashMovementDefaults, normalizeCashMovements, tipsRegExp } from "@/lib/sales/cash-movements";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { attention, closeAlert, closePlanAlerts, raiseAlert } from "./payout-alerts";
 import { carryAlert, kpiAlert, reconcileAlert, rub, salesPlanAlert, transferAlert } from "./payout-alert-text";
@@ -92,10 +92,11 @@ async function movementPatterns(s: VenueHandle) {
   const config = r.error ? {} : (r.data?.[0]?.config ?? {});
   const pick = (key: "tipsPattern" | "safePattern" | "taxiPattern") => {
     const value = config[key];
+    const compile = (source: string) => (key === "tipsPattern" ? tipsRegExp(source) : new RegExp(source, "iu"));
     try {
-      return new RegExp(typeof value === "string" && value ? value : cashMovementDefaults[key], "iu");
+      return compile(typeof value === "string" && value ? value : cashMovementDefaults[key]);
     } catch {
-      return new RegExp(cashMovementDefaults[key], "iu");
+      return compile(cashMovementDefaults[key]);
     }
   };
   return { tips: pick("tipsPattern"), other: [pick("safePattern"), pick("taxiPattern")] };

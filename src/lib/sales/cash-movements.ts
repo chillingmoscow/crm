@@ -105,6 +105,12 @@ export const cashMovementDefaults = {
   autoRead: false,
   overrides: [],
 } satisfies Partial<CashMovementRules>;
+/**
+ * Правило чаевых действует только с начала слова: в «Случайно» есть «чай», и
+ * изъятие с таким комментарием записалось бы расходом «Чаевые».
+ */
+export const tipsRegExp = (source: string) =>
+  new RegExp(`(?:^|[^\\p{L}])(?:${source})`, "iu");
 export type CashMovement = {
   id: number;
   date: string;
@@ -253,7 +259,7 @@ export function planCashMovements(
   const patterns = {
     safe: new RegExp(rules.safePattern, "iu"),
     taxi: new RegExp(rules.taxiPattern, "iu"),
-    tips: new RegExp(rules.tipsPattern, "iu"),
+    tips: tipsRegExp(rules.tipsPattern),
   };
   const taxi = new Map<string, CashMovement[]>();
   for (const row of rows) {

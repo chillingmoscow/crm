@@ -9,6 +9,7 @@ export type AdeskMirror = {
   adesk_total: number | null;
   our_total: number | null;
   problem_since: string | null;
+  created_at: string;
   last_error: string | null;
   error_kind: "access" | "temporary" | "data" | null;
   failing_since: string | null;

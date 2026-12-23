@@ -8,10 +8,10 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "http://db.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
 
 const LEASE = { account_id: "acc", lease_token: "lease", enabled: true, full_next: "2000-01-01", full_read_at: null };
-let mirror, operations, accounts, calls, adesk, onAdesk, rpcFail;
+let mirror, operations, accounts, calls, adesk, onAdesk, rpcFail, suspicious;
 const operation = (id, dateIso, over = {}) => ({ id, isSplitted: false, amount: "10.00", dateIso, relatedDateIso: dateIso, bankAccount: { id: 5, currency: "RUR" }, type: 1, description: "", isPlanned: false, isTransfer: false, category: { id: 3 }, ...over });
 const reset = () => {
-  mirror = { ...LEASE }; calls = []; adesk = []; onAdesk = null; rpcFail = null;
+  mirror = { ...LEASE }; calls = []; adesk = []; onAdesk = null; rpcFail = null; suspicious = null;
   accounts = [{ id: 5, name: "Касса", currency: "RUR", status: "open", initialAmount: "0.00", amount: "30.00", firstTransactionDate: "10.10.2026" }];
   operations = [operation(1, "2026-10-10"), operation(2, "2026-11-11"), operation(3, "2027-05-01", { isPlanned: true })];
 };
@@ -24,7 +24,7 @@ globalThis.fetch = async (input, init) => {
     calls.push({ fn, args });
     if (rpcFail === fn) return json({ message: "сбой базы" }, 500);
     if (fn === "adesk_mirror_claim") return json(mirror ? [mirror] : []);
-    if (fn === "adesk_mirror_window") return json(args.p_operations.length);
+    if (fn === "adesk_mirror_window") return json(!args.p_confirmed && suspicious === args.p_from ? -1 : args.p_operations.length);
     if (fn === "adesk_mirror_finish") return json(args.p_quiet ? true : null);
     return json(null);
   }
@@ -60,8 +60,10 @@ reset();
 let r = await run();
 assert.deepEqual([r.done, r.matched], [true, true]);
 const windows = of("adesk_mirror_window");
-assert.deepEqual([windows[0].p_from, windows[0].p_to, windows[0].p_full_next], ["2000-01-01", "2026-09-30", "2026-10-01"]);
-assert.equal(windows.at(-1).p_to, "2099-12-31");
+assert.deepEqual(windows.slice(0, 3).map((w) => w.p_full_next), [null, null, null], "сначала свежее");
+assert.equal(windows[2].p_to, "2099-12-31");
+assert.deepEqual([windows[3].p_from, windows[3].p_to, windows[3].p_full_next], ["2000-01-01", "2026-09-30", "2026-10-01"]);
+assert.equal(windows.at(-1).p_full_next, windows[2].p_from, "история дошла до уже прочитанного хвоста");
 assert.deepEqual([...new Set(windows.flatMap((w) => w.p_operations.map((o) => o.adesk_id)))].sort(), [1, 2, 3], "записаны все операции, плановая тоже");
 assert.equal(of("adesk_mirror_refs").length, 1);
 const finish = of("adesk_mirror_finish")[0];
@@ -85,7 +87,7 @@ assert.equal(of("adesk_mirror_finish")[0].p_full, true);
 // Продолжение с середины: прочитанное раньше не перечитывается.
 reset(); mirror.full_next = "2026-11-01";
 await run();
-assert.equal(of("adesk_mirror_window")[0].p_from, "2026-11-01");
+assert.equal(of("adesk_mirror_window")[3].p_from, "2026-11-01");
 assert.equal(of("adesk_mirror_refs").length, 0);
 
 // Время тика вышло — захват отпущен, сверки нет.
@@ -95,27 +97,64 @@ Date.now = () => realNow() + shift;
 onAdesk = (path, q) => { if (path === "/transactions" && q.range_start === "2026-10-01") shift = 21_000; };
 r = await run();
 Date.now = realNow;
-assert.deepEqual(r, { changed: 1, done: false });
+assert.equal(r.done, false);
 assert.equal(calls.at(-1).fn, "adesk_mirror_release");
 assert.equal(of("adesk_mirror_window").at(-1).p_full_next, "2026-11-01");
 
 // Короткая страница при живом хвосте: дочитываем по общему числу.
-reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString();
 const current = day(0).slice(0, 7) + "-01";
-operations = Array.from({ length: 754 }, (_, i) => operation(i + 1, current));
-onAdesk = (path, q) => path === "/transactions" && q.range_start === current && q.start === "0" ? json({ success: true, recordsFiltered: 754, transactions: operations.slice(0, 500) }) : null;
+const quiet = () => { reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString(); };
+// Короче на 20 строк; следующая страница считается по отданным строкам или по запрошенным (тогда строки повторятся).
+for (const back of [0, 20]) {
+  quiet(); operations = Array.from({ length: 754 }, (_, i) => operation(i + 1, current));
+  onAdesk = (path, q) => path === "/transactions" && q.range_start === current ? json({ success: true, recordsFiltered: 754, transactions: q.start === "0" ? operations.slice(0, 480) : operations.slice(Number(q.start) - back, Number(q.start) - back + 500) }) : null;
+  r = await run();
+  assert.equal(r.done, true, r.error);
+  const got = of("adesk_mirror_window").find((w) => w.p_from === current).p_operations;
+  assert.deepEqual([got.length, new Set(got.map((o) => o.adesk_id)).size], [754, 754]);
+}
+// Общее число не названо — это не «вся история на одной странице».
+quiet(); operations = Array.from({ length: 754 }, (_, i) => operation(i + 1, current));
+onAdesk = (path, q) => path === "/transactions" && q.range_start === current ? json({ success: true, transactions: operations.slice(0, 500) }) : null;
+assert.match((await run()).error, /неполный список/);
+assert.ok(!of("adesk_mirror_window").some((w) => w.p_from === current));
+
+// Пропало больше половины окна: читаем ещё раз и пишем то, что пришло во второй раз.
+quiet(); suspicious = current; operations = [operation(1, current)];
+let asked = 0;
+onAdesk = (path, q) => path === "/transactions" && q.range_start === current && ++asked === 1 ? json({ success: true, recordsFiltered: 0, transactions: [] }) : null;
 await run();
-assert.equal(of("adesk_mirror_window").find((w) => w.p_from === current).p_operations.length, 754);
+assert.deepEqual(of("adesk_mirror_window").filter((w) => w.p_from === current).map((w) => [w.p_confirmed, w.p_operations.length]), [[false, 0], [true, 1]]);
+
+// Непонятная старая операция: свежие месяцы записаны, в ошибке — её номер и дата.
+reset(); operations.push(operation(77, "2026-10-15", { amount: "0.00" }));
+r = await run();
+assert.match(r.error, /Операция 77 от 15\.10\.2026/);
+assert.equal(of("adesk_mirror_window").filter((w) => w.p_full_next === null).length, 3);
+assert.equal(of("adesk_mirror_fail")[0].p_kind, "data");
+
+// Adesk отвечает медленнее бюджета — за тик всё равно читается одно окно истории.
+reset(); shift = 0; Date.now = () => realNow() + (shift += 30_000);
+r = await run();
+Date.now = realNow;
+assert.equal(r.done, false);
+assert.equal(of("adesk_mirror_window").filter((w) => w.p_full_next).length, 1);
+
+// Счета не назвали дат — история идёт по месяцам, а не одним куском.
+reset(); accounts[0].firstTransactionDate = null;
+await run();
+assert.equal(of("adesk_mirror_window")[3].p_to, "2014-12-31");
 
 // Список неполный или с повтором — ничего не записано: иначе недостающее стало бы «удалённым».
+operations = Array.from({ length: 500 }, (_, i) => operation(i + 1, current));
 for (const broken of [operations.slice(0, 499), [...operations.slice(0, 499), operations[0]]]) {
   reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString();
   operations = Array.from({ length: 500 }, (_, i) => operation(i + 1, current));
-  onAdesk = (path, q) => path === "/transactions" && q.range_start === current ? json({ success: true, recordsFiltered: 500, transactions: broken }) : null;
+  onAdesk = (path, q) => path === "/transactions" && q.range_start === current ? json({ success: true, recordsFiltered: 500, transactions: q.start === "0" ? broken : [] }) : null;
   r = await run();
-  assert.match(r.error, /менялись во время чтения/);
+  assert.match(r.error, /неполный список/);
   assert.ok(!of("adesk_mirror_window").some((w) => w.p_from === current));
-  assert.equal(of("adesk_mirror_fail")[0].p_kind, "temporary");
+  assert.equal(of("adesk_mirror_fail")[0].p_kind, "data");
   assert.equal(of("adesk_mirror_finish").length, 0);
 }
 

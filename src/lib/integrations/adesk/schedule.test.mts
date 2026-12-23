@@ -33,11 +33,16 @@ test("полное чтение — раз в сутки в 05:00 по Моск�
 
 test("состояние: важное раньше, «Работает» — только после сверки", () => {
   const now = new Date("2026-12-23T12:00:00Z"), ago = (h: number) => new Date(now.getTime() - h * 3600_000).toISOString();
-  const m: AdeskMirror = { account_id: "a", enabled: true, full_next: null, full_read_at: ago(7), last_synced_at: ago(0.1), matched_at: ago(0.1), adesk_total: 2, our_total: 2, problem_since: null, last_error: null, error_kind: null, failing_since: null };
+  const m: AdeskMirror = { account_id: "a", enabled: true, full_next: null, full_read_at: ago(7), last_synced_at: ago(0.1), matched_at: ago(0.1), adesk_total: 2, our_total: 2, problem_since: null, last_error: null, error_kind: null, failing_since: null, created_at: ago(99) };
   const label = (over: Partial<AdeskMirror>) => adeskHealth({ ...m, ...over }, now).label;
   assert.equal(label({}), "Работает");
-  assert.equal(label({ matched_at: null }), "Сверяется");
-  assert.equal(label({ full_read_at: null, last_synced_at: null, matched_at: null }), "Загружается история");
+  assert.equal(label({ matched_at: null, created_at: ago(1) }), "Сверяется");
+  assert.equal(label({ matched_at: ago(0.5) }), "Сверяется", "последний проход не сошёлся — уже не «Работает»");
+  assert.equal(label({ matched_at: ago(4) }), "Не сверяется");
+  const first = { full_read_at: null, last_synced_at: null, matched_at: null };
+  assert.equal(label({ ...first, created_at: ago(1) }), "Загружается история");
+  assert.equal(label(first), "Не обновляется", "первая загрузка не может идти часами");
+  assert.match(adeskHealth({ ...m, last_error: "Причина.", error_kind: "data", failing_since: ago(4) }, now).alert ?? "", /трёх часов\. Причина\./);
   assert.equal(label({ problem_since: ago(1) }), "Не сходится");
   assert.equal(label({ last_error: "x", error_kind: "temporary", failing_since: ago(1) }), "Ждём ответа Adesk");
   assert.equal(label({ last_error: "x", error_kind: "temporary", failing_since: ago(4) }), "Не обновляется");

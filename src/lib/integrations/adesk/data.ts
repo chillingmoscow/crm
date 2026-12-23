@@ -4,7 +4,7 @@ import { checked } from "@/lib/integrations/settings";
 import { adeskHealth, type AdeskHealth } from "./health";
 import type { AdeskAccountRow, AdeskMirror, AdeskMonthRow } from "./types";
 
-const VIEW = "account_id,enabled,full_next,full_read_at,last_synced_at,matched_at,adesk_total,our_total,problem_since,last_error,error_kind,failing_since";
+const VIEW = "account_id,enabled,full_next,full_read_at,last_synced_at,matched_at,adesk_total,our_total,problem_since,last_error,error_kind,failing_since,created_at";
 
 export type AdeskMirrorView = AdeskMirror & { health: AdeskHealth };
 

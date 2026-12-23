@@ -33,26 +33,33 @@ export function adeskReader(token: string, pauseMs = PAUSE_MS): AdeskGet {
   };
 }
 
-/** Список целиком. Число строк сверяется с тем, что назвал Adesk: часть списка выглядела бы как удаления. */
-async function readAll<T extends { adesk_id: number }>(get: AdeskGet, path: string, key: string, query: Record<string, string>, normalize: (raw: unknown) => T): Promise<T[]> {
-  const rows: T[] = [];
+const partial = () => new AdeskError("Adesk прислал неполный список. Повторим позже.", "data", 15);
+
+/**
+ * Список целиком. Число разных строк сверяется с тем, что назвал Adesk: часть списка выглядела бы
+ * как удаления. Страница бывает короче запрошенной, хотя дальше строки есть, поэтому сдвигаемся на
+ * столько строк, сколько пришло; строка, пришедшая дважды, считается один раз.
+ */
+async function readAll<T extends { adesk_id: number }>(get: AdeskGet, path: string, key: string, query: Record<string, string>, normalize: (raw: unknown) => T, wholeList = false): Promise<T[]> {
+  const rows = new Map<number, T>();
   let total: number | null = null;
-  for (let start = 0; ; start += PAGE) {
+  for (let start = 0; ; ) {
     const body = await get(path, { ...query, length: String(PAGE), start: String(start) });
     const page = body[key];
-    if (!Array.isArray(page)) throw new AdeskError("Adesk прислал неполный список. Повторим позже.", "data", 15);
-    // У статей числа строк нет: список приходит целиком.
-    const named = body.recordsFiltered ?? body.recordsTotal ?? page.length;
-    if (typeof named !== "number" || !Number.isSafeInteger(named) || named < 0) throw new AdeskError("Adesk прислал неполный список. Повторим позже.", "data", 15);
+    if (!Array.isArray(page)) throw partial();
+    const named = body.recordsFiltered ?? body.recordsTotal ?? (wholeList ? page.length : null);
+    if (typeof named !== "number" || !Number.isSafeInteger(named) || named < 0) throw partial();
     if (total !== null && named !== total) throw new AdeskError("Операции в Adesk менялись во время чтения. Повторим.", "temporary", 1);
     total = named;
-    for (const raw of page) rows.push(normalize(raw));
-    // Страница бывает короче PAGE, хотя дальше строки есть: считаем по общему числу, а не по длине.
-    if (start + PAGE >= total) break;
+    for (const raw of page) {
+      const row = normalize(raw);
+      rows.set(row.adesk_id, row);
+    }
+    start += page.length;
+    if (rows.size >= total || page.length === 0) break;
   }
-  if (rows.length !== total || new Set(rows.map((r) => r.adesk_id)).size !== rows.length)
-    throw new AdeskError("Операции в Adesk менялись во время чтения. Повторим.", "temporary", 1);
-  return rows;
+  if (rows.size !== total) throw partial();
+  return [...rows.values()];
 }
 
 const EVERYTHING = { type: "all", status: "all" };
@@ -70,7 +77,8 @@ export const readAccounts = (get: AdeskGet): Promise<AdeskAccount[]> => readAll(
 
 export async function readRefs(get: AdeskGet): Promise<AdeskRef[]> {
   const refs = [
-    await readAll(get, "/transactions/categories", "categories", {}, (r) => normalizeRef("category", r)),
+    // Число статей Adesk не называет: список приходит целиком.
+    await readAll(get, "/transactions/categories", "categories", {}, (r) => normalizeRef("category", r), true),
     await readAll(get, "/contractors", "contractors", {}, (r) => normalizeRef("contractor", r)),
     await readAll(get, "/legal-entities", "legalEntities", {}, (r) => normalizeRef("legal_entity", r)),
     await readAll(get, "/projects", "projects", {}, (r) => normalizeRef("project", r)),

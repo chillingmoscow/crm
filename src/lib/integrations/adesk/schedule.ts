@@ -23,7 +23,10 @@ export function windowAt(from: string, firstDay: string, today: string): AdeskWi
   return { from: monthStart(from), to: shiftDay(next, -1), next };
 }
 
-/** Обычный проход: прошлый и текущий месяцы и всё, что позже. Правку старше поймает сверка остатков. */
+/**
+ * Свежее, читается каждый проход: прошлый и текущий месяцы и всё, что позже. Правку суммы или счёта
+ * старше поймает сверка остатков, правку статьи или описания — только суточное полное чтение.
+ */
 export function recentWindows(today: string): AdeskWindow[] {
   const previous = addMonths(today, -1), current = monthStart(today), future = addMonths(today, 1);
   return [

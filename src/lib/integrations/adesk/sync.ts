@@ -22,11 +22,13 @@ export type AdeskStepResult = {
 
 /** Время на чтение истории за один тик, от начала шага. */
 export const ADESK_STEP_BUDGET_MS = 20_000;
+/** Счета не назвали ни одной даты: историю всё равно читаем по месяцам, а не одним куском. */
+const NO_FIRST_DAY = "2015-01-01";
 
 const amounts = (list: AdeskAccount[]) => JSON.stringify(list.map((a) => [a.adesk_id, a.initial_amount, a.amount]).sort((a, b) => Number(a[0]) - Number(b[0])));
 
 /**
- * Копия Adesk: захват → счета → операции окнами → снова счета → сверка. Из Adesk только читаем;
+ * Копия Adesk: захват → счета → свежие операции → история окнами → снова счета → сверка. Из Adesk только читаем;
  * операции учёта и остатки счетов здесь не меняются. Раз в сутки (и если остатки не сошлись)
  * история читается целиком: у Adesk нет ни дат правки, ни списка удалённого.
  */
@@ -54,8 +56,11 @@ export async function runAdeskMirrorStep({ accountId = null, force = false, paus
     const today = moscowDay();
     let changed = 0;
     const read = async (from: string, to: string, next: string | null) => {
-      const operations = await readOperations(get, from, to);
-      changed += await save<number>("adesk_mirror_window", { p_from: from, p_to: to, p_operations: operations, p_full_next: next });
+      const write = async (confirmed: boolean) =>
+        save<number>("adesk_mirror_window", { p_from: from, p_to: to, p_operations: await readOperations(get, from, to), p_full_next: next, p_confirmed: confirmed });
+      // −1: пропало больше половины окна. Читаем ещё раз: так сбой ответа не станет удалением.
+      const first = await write(false);
+      changed += first === -1 ? await write(true) : first;
     };
 
     let position = m.full_next;
@@ -66,22 +71,23 @@ export async function runAdeskMirrorStep({ accountId = null, force = false, paus
     const full = position !== null;
     const before = await readAccounts(get);
     if (!full || position === HISTORY_START) await save("adesk_mirror_refs", { p_refs: await readRefs(get) });
+    // Свежее — первым и всегда: непонятная старая операция не должна останавливать новые.
+    for (const w of recentWindows(today)) await read(w.from, w.to, null);
 
     if (position) {
-      const firstDay = before.map((a) => a.data.first_date).filter((d): d is string => typeof d === "string").sort()[0] ?? today;
-      for (;;) {
-        const w = windowAt(position, firstDay, today);
-        // Последнее окно и свежие месяцы читаются ниже, одним куском со сверкой.
-        if (!w.next) break;
-        if (isStopping() || Date.now() - started > ADESK_STEP_BUDGET_MS) {
+      const days = before.flatMap((a) => [a.data.first_date, a.data.initial_date]).filter((d): d is string => typeof d === "string").sort();
+      const firstDay = days[0] ?? NO_FIRST_DAY;
+      // Последнее окно (всё после текущего месяца) уже прочитано вместе со свежим.
+      for (let w = windowAt(position, firstDay, today); w.next; w = windowAt(w.next, firstDay, today)) {
+        // Хотя бы одно окно за тик, даже если Adesk отвечает медленно: иначе чтение стояло бы на месте.
+        const late = Date.now() - started > ADESK_STEP_BUDGET_MS && w.from !== windowAt(position, firstDay, today).from;
+        if (isStopping() || late) {
           await save("adesk_mirror_release");
           return { changed, done: false };
         }
         await read(w.from, w.to, w.next);
-        position = w.next;
       }
     }
-    for (const w of recentWindows(today)) await read(w.from, w.to, null);
 
     const total = await readOperationCount(get);
     const after = await readAccounts(get);

@@ -17,7 +17,7 @@ const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
 /** Незнакомый ответ не угадываем: окно не запишется, прежние данные останутся. В тексте — только имя поля. */
 function unclear(field: string): never {
-  throw new AdeskError(`Adesk прислал непонятные данные: ${field}. Повторим позже.`, "data", 60);
+  throw new AdeskError(`Adesk прислал непонятные данные: ${field}. Повторим позже.`, "data", 15);
 }
 function id(v: unknown, field: string): number {
   return typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : unclear(field);
@@ -62,7 +62,19 @@ function details(o: Raw): Record<string, unknown> {
   return out;
 }
 
+/** Номер и дата в тексте ошибки: иначе такую операцию в Adesk не найти. */
 export function normalizeOperation(raw: unknown): AdeskOperation {
+  try {
+    return parseOperation(raw);
+  } catch (e) {
+    const o = obj(raw);
+    if (!(e instanceof AdeskError) || typeof o?.id !== "number") throw e;
+    const date = typeof o.dateIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.dateIso) ? ` от ${o.dateIso.split("-").reverse().join(".")}` : "";
+    throw new AdeskError(`${e.message} Операция ${o.id}${date}.`, e.kind, e.retryMinutes);
+  }
+}
+
+function parseOperation(raw: unknown): AdeskOperation {
   const o = obj(raw) ?? unclear("операция");
   const account = obj(o.bankAccount) ?? unclear("счёт операции");
   const transfer = o.isTransfer === true;

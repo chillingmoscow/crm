@@ -23,20 +23,24 @@ begin
  if m.full_next<>'2000-01-01' then raise exception 'Первое чтение не полное';end if;
  if exists(select 1 from public.adesk_mirror_claim(acc,true)) then raise exception 'Два прохода одновременно';end if;
  begin
- perform public.adesk_mirror_window(acc,gen_random_uuid(),'2026-11-01','2026-11-30',jsonb_build_array(a),null);
+ perform public.adesk_mirror_window(acc,gen_random_uuid(),'2026-11-01','2026-11-30',jsonb_build_array(a),null,false);
  raise exception 'FAIL: принят чужой захват';
  exception when raise_exception then if sqlerrm like 'FAIL%' then raise;end if;end;
  begin
- perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31',jsonb_build_array(a),null);
+ perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31',jsonb_build_array(a),null,false);
  raise exception 'FAIL: принята операция не из окна';
  exception when raise_exception then if sqlerrm like 'FAIL%' then raise;end if;end;
 
  -- Полное чтение, потом сверка.
  perform public.adesk_mirror_refs(acc,l,refs);
- n:=public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,b,t1,t2),'2026-12-01');
+ n:=public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,b,t1,t2),'2026-12-01',false);
  if n<>4 or (select full_next from public.adesk_mirrors where account_id=acc)<>'2026-12-01' then raise exception 'Окно записано неверно: %',n;end if;
- perform public.adesk_mirror_window(acc,l,'2027-01-01','2099-12-31',jsonb_build_array(plan),null);
- -- 100 − 10,01 − 20 − 5 = 64,99, а Adesk называет 84,99: расхождение видно сразу после полного чтения.
+ perform public.adesk_mirror_window(acc,l,'2027-01-01','2099-12-31',jsonb_build_array(plan),null,false);
+ -- 100 − 10,01 − 20 − 5 = 64,99, а Adesk называет 84,99. Первый раз — читаем всё ещё раз, второй раз подряд — расхождение.
+ if public.adesk_mirror_finish(acc,l,accounts,5,true,true) then raise exception 'Расхождение не замечено';end if;
+ select * into m from public.adesk_mirrors where account_id=acc;
+ if m.problem_since is not null or m.full_next is distinct from '2000-01-01' or m.next_attempt_at>now() then raise exception 'Второе чтение не назначено: %',m;end if;
+ select lease_token into strict l from public.adesk_mirror_claim();
  if public.adesk_mirror_finish(acc,l,accounts,5,true,true) then raise exception 'Расхождение не замечено';end if;
  select * into m from public.adesk_mirrors where account_id=acc;
  if m.problem_since is null or m.full_next is not null or m.full_read_at is null or m.lease_token is not null then raise exception 'Расхождение записано неверно: %',m;end if;
@@ -45,7 +49,7 @@ begin
  -- Повтор того же ничего не меняет; операция b удалена в Adesk — выходит из остатка и числа.
  select updated_at into stamp from public.adesk_operations where account_id=acc and adesk_id=1;
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
- n:=public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,t1,t2),null);
+ n:=public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,t1,t2),null,false);
  if n<>1 then raise exception 'Лишние изменения: %',n;end if;
  select * into o from public.adesk_operations where account_id=acc and adesk_id=2;
  if o.removed_at is null then raise exception 'Удаление не замечено';end if;
@@ -56,24 +60,26 @@ begin
 
  -- Операцию перенесли на другой месяц: старое окно её не «удаляет», в каком порядке ни читай.
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
- perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31',jsonb_build_array(a||'{"operation_date":"2026-10-20"}'),null);
- perform public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(t1,t2),null);
+ perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31',jsonb_build_array(a||'{"operation_date":"2026-10-20"}'),null,false);
+ perform public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(t1,t2),null,false);
  if (select removed_at from public.adesk_operations where account_id=acc and adesk_id=1) is not null then raise exception 'Перенесённая операция пропала';end if;
- perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31','[]',null);
- perform public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,t1,t2),null);
+ perform public.adesk_mirror_window(acc,l,'2026-10-01','2026-10-31','[]',null,false);
+ perform public.adesk_mirror_window(acc,l,'2026-11-01','2026-11-30',jsonb_build_array(a,t1,t2),null,false);
  if (select removed_at from public.adesk_operations where account_id=acc and adesk_id=1) is not null then raise exception 'Вернувшаяся операция осталась удалённой';end if;
 
  -- Остатки менялись во время чтения — не судим; число операций отличается — не сошлось.
  if public.adesk_mirror_finish(acc,l,accounts,99,false,false) is not null then raise exception 'Сверили то, что менялось';end if;
  if (select problem_since from public.adesk_mirrors where account_id=acc) is not null then raise exception 'Ложное расхождение';end if;
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
- -- Полное чтение было давно: сначала перечитать всё, а не объявлять расхождение.
- update public.adesk_mirrors set full_read_at=now()-interval '5 hours' where account_id=acc;
+ -- Полное чтение только что сошлось, потом правили старое: сначала перечитать всё, а не объявлять расхождение.
  if public.adesk_mirror_finish(acc,l,accounts,99,false,true) then raise exception 'Число операций не сверяется';end if;
  select * into m from public.adesk_mirrors where account_id=acc;
  if m.full_next is distinct from '2000-01-01' or m.problem_since is not null or m.next_attempt_at>now() then raise exception 'Полное чтение не назначено: %',m;end if;
 
  -- Счёт, которого нет в списке, — тоже расхождение: его операций нет ни в одном остатке.
+ select lease_token into strict l from public.adesk_mirror_claim(acc,true);
+ -- Проход, где остатки менялись, строку счёта не трогает: иначе она выглядела бы расхождением.
+ if public.adesk_mirror_finish(acc,l,jsonb_build_array(accounts->0||'{"amount":"1.00"}'),4,true,false) is not null or (select amount from public.adesk_accounts where account_id=acc and adesk_id=5)<>84.99 then raise exception 'Счета записаны без сверки';end if;
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
  if public.adesk_mirror_finish(acc,l,jsonb_build_array(accounts->0),4,true,true) then raise exception 'Операции пропавшего счёта не замечены';end if;
 
@@ -81,12 +87,22 @@ begin
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
  perform public.adesk_mirror_fail(acc,l,'Сбой','temporary',5);
  update public.adesk_mirrors set failing_since='2026-12-01' where account_id=acc;
+ -- Кнопка не обходит паузу, о которой попросил Adesk; после другого сбоя — обходит.
+ if exists(select 1 from public.adesk_mirror_claim(acc,true)) then raise exception 'Кнопка обошла паузу';end if;
+ update public.adesk_mirrors set error_kind='access' where account_id=acc;
  select lease_token into strict l from public.adesk_mirror_claim(acc,true);
  perform public.adesk_mirror_fail(acc,l,'Сбой','temporary',5);
  select * into m from public.adesk_mirrors where account_id=acc;
  if m.failing_since<>'2026-12-01' or m.next_attempt_at<=now() or m.lease_token is not null then raise exception 'Сбой записан неверно';end if;
  if exists(select 1 from public.adesk_mirror_claim()) then raise exception 'Повтор раньше срока';end if;
- select lease_token into strict l from public.adesk_mirror_claim(acc,true);
+ update public.adesk_mirrors set next_attempt_at=now() where account_id=acc;
+ select lease_token into strict l from public.adesk_mirror_claim();
+ -- Пропало больше половины: окно не пишется, пока ответ не повторится. Справочник не помечается вовсе.
+ perform public.adesk_mirror_window(acc,l,'2024-01-01','2024-01-31',(select jsonb_agg(a||jsonb_build_object('adesk_id',1000+g,'operation_date','2024-01-10')) from generate_series(1,30) g),null,false);
+ if public.adesk_mirror_window(acc,l,'2024-01-01','2024-01-31','[]',null,false)<>-1 or (select count(*) from public.adesk_operations where account_id=acc and adesk_id>1000 and removed_at is null)<>30 then raise exception 'Пустой ответ принят за удаление';end if;
+ if public.adesk_mirror_window(acc,l,'2024-01-01','2024-01-31','[]',null,true)<>30 then raise exception 'Подтверждённое удаление не записано';end if;
+ perform public.adesk_mirror_refs(acc,l,jsonb_build_array(refs->0));
+ if exists(select 1 from public.adesk_refs where account_id=acc and removed_at is not null) then raise exception 'Пустой список контрагентов принят за удаление';end if;
  perform public.adesk_mirror_release(acc,l);
  if (select failing_since from public.adesk_mirrors where account_id=acc) is not null then raise exception 'Сбой не снят';end if;
 

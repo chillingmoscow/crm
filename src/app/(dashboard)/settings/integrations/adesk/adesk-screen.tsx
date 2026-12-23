@@ -71,7 +71,7 @@ export function AdeskScreen({ initial }: { initial: AdeskPageData }) {
     actions={mirror.enabled ? <Button variant="outline" disabled={busy} aria-busy={busy || undefined} onClick={() => void refresh()}>
       <RefreshCcw className={busy ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} />{busy ? "Обновляем…" : "Обновить сейчас"}
     </Button> : null}>
-    {mirror.health.alert ? <IntegrationWarning>{mirror.health.alert}{different.length ? `: ${different.map(a => a.name).join(", ")}` : ""}</IntegrationWarning>
+    {mirror.health.alert ? <IntegrationWarning>{mirror.health.alert}{mirror.problem_since && mirror.health.label === "Не сходится" && different.length ? `: ${different.map(a => a.name).join(", ")}` : ""}</IntegrationWarning>
       : mirror.last_error ? <IntegrationWarning>{mirror.last_error}</IntegrationWarning> : null}
 
     <IntegrationSection title="Копия данных" description="Операции и остатки в «Финансах» от неё пока не меняются">

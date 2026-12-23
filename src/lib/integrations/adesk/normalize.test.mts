@@ -36,6 +36,8 @@ test("непонятное не угадываем", () => {
   fails({ amount: 1500.5 }, /сумма/); fails({ amount: "0.00" }, /сумма/); fails({ amount: "-5.00" }, /сумма/); fails({ amount: "1.005" }, /сумма/);
   fails({ dateIso: "2026-02-30" }, /дата/); fails({ type: 3 }, /вид/); fails({ id: "7" }, /номер/); fails({ isPlanned: undefined }, /план/); fails({ bankAccount: null }, /счёт/);
   assert.throws(() => normalizeOperation(null));
+  // Без номера и даты такую операцию в Adesk не найти.
+  fails({ amount: "0.00" }, /Операция 7 от 02\.11\.2026\.$/);
 });
 
 test("счёт: отрицательный остаток возможен, даты переводятся", () => {

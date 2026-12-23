@@ -4,7 +4,9 @@ import { DrawerAvatar } from "@/components/ui/drawer-blocks";
 import { cn } from "@/lib/utils";
 import { shiftAssignee, type ScheduleData } from "@/lib/schedule/types";
 import { dateInZone } from "@/lib/schedule/utils";
+import { sortEmployees } from "@/lib/people/employee-order";
 import { employeeOptions } from "./employee-picker";
+import { NAME_COLUMN_CLASS } from "./grid-row-person";
 
 type Person = ReturnType<typeof employeeOptions>["staff"][number];
 
@@ -56,7 +58,7 @@ export function EmployeeStrip({
       const key = staffDepartment.get(person.value) ?? casualDepartment.get(person.value) ?? null;
       byDepartment.set(key, [...(byDepartment.get(key) ?? []), person]);
     }
-    const sort = (list: Person[]) => list.sort((a, b) => a.name.localeCompare(b.name, "ru"));
+    const sort = (list: Person[]) => sortEmployees(list);
     const named = data.departments
       .filter((d) => byDepartment.has(d.id))
       .map((d) => ({ key: d.id, label: d.name, people: sort(byDepartment.get(d.id)!) }));
@@ -73,7 +75,7 @@ export function EmployeeStrip({
     <section aria-label="Сотрудники" className="hidden overflow-hidden rounded-lg border md:block">
       {visible.map((row, index) => (
         <div key={row.key} className={cn("flex", index > 0 && "border-t")}>
-          <h2 className="w-[214px] shrink-0 bg-muted px-4 py-2.5 text-xs font-medium text-muted-foreground">
+          <h2 className={cn("shrink-0 bg-muted py-2.5 text-xs font-medium text-muted-foreground", NAME_COLUMN_CLASS)}>
             {row.label}
             <span className="ml-1.5 tabular-nums opacity-70">{row.people.length}</span>
           </h2>
@@ -100,7 +102,7 @@ export function EmployeeStrip({
                   )}
                 >
                   <DrawerAvatar name={o.name} src={o.avatar} size="sm" />
-                  <span className="max-w-40 truncate">{o.name}</span>
+                  <span className="whitespace-nowrap">{o.name}</span>
                   {count > 0 && <span className="tabular-nums text-muted-foreground">{count}</span>}
                 </button>
               );

@@ -19,6 +19,8 @@ import { cn } from "@/lib/utils";
 import { shiftTemplateLabel } from "@/lib/schedule/types";
 import { addDays, dateInZone, dayLabel, instantInZone, timeInZone } from "@/lib/schedule/utils";
 import {
+  DAY_NAMES,
+  daysText,
   MAX_TEMPLATE_VARIANTS,
   templateTimesFor,
   validateVariants,
@@ -126,39 +128,10 @@ function Timing({
     />
   );
 }
-const WEEKDAYS = ["ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС"];
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 /** ISO-день недели (1=ПН…7=ВС) для даты YYYY-MM-DD. */
 export function isoWeekday(date: string) {
   return ((new Date(date + "T12:00:00Z").getUTCDay() + 6) % 7) + 1;
-}
-/** «ПН–ПТ», «ПН, СР, ПТ», «СБ–ВС» — дни подряд сворачиваются в диапазон. */
-export function formatDays(days: number[]) {
-  const sorted = [...new Set(days)].sort((a, b) => a - b);
-  const parts: string[] = [];
-  for (let i = 0; i < sorted.length; ) {
-    let j = i;
-    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
-    const from = WEEKDAYS[sorted[i] - 1];
-    const to = WEEKDAYS[sorted[j] - 1];
-    parts.push(
-      j - i >= 2
-        ? `${from}–${to}`
-        : sorted
-            .slice(i, j + 1)
-            .map((d) => WEEKDAYS[d - 1])
-            .join(", "),
-    );
-    i = j + 1;
-  }
-  return parts.join(", ");
-}
-/** Время шаблона одной строкой: «09:00–17:00» или «ПН–ПТ 09:00–17:00 · СБ 10:00–18:00». */
-export function formatTemplateTimes(t: ShiftTemplate) {
-  const range = (v: { start_time: string; end_time: string }) =>
-    `${v.start_time.slice(0, 5)}–${v.end_time.slice(0, 5)}`;
-  if (!t.variants?.length) return range(t);
-  return t.variants.map((v) => `${formatDays(v.days)} ${range(v)}`).join(" · ");
 }
 function Variants({
   variants,
@@ -197,7 +170,7 @@ function Variants({
               // 28 px (`touch-target`) не залезает на соседний день.
               className="flex min-w-0 flex-wrap gap-x-2 gap-y-3 sm:gap-1"
             >
-              {WEEKDAYS.map((label, i) => {
+              {DAY_NAMES.map((label, i) => {
                 const day = i + 1;
                 const on = v.days.includes(day);
                 return (
@@ -220,7 +193,7 @@ function Variants({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-8 text-muted-foreground hover:text-destructive"
+                className="touch-target size-8 shrink-0 text-muted-foreground hover:text-destructive"
                 aria-label={`Удалить вариант ${index + 1}`}
                 data-tip="Удалить вариант"
                 onClick={() => set(variants.filter((_, i) => i !== index))}
@@ -240,7 +213,7 @@ function Variants({
       ))}
       {free.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          {formatDays(free)} — шаблон не работает
+          Шаблон не работает: {daysText(free)}
         </p>
       )}
       <div>

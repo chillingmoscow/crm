@@ -16,7 +16,7 @@ import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { pluralRu } from "@/lib/format/plural";
 import { isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import type { HallDayReservation } from "@/lib/hall/map";
-import { nextOnTables } from "@/lib/hall/mini-card";
+import { nextOnTables } from "@/lib/hall/reservations";
 import { guestInput } from "@/lib/hall/booking";
 import {
   addPerson, draftChangesFor, leaveOptions, parseLeave, removePerson, seatedEditInput, seatedPeople, type SeatedChanges,

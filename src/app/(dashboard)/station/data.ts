@@ -3,10 +3,11 @@ import "server-only";
 import { mapHallDay } from "@/lib/hall/map";
 import type { TaskOccurrence } from "@/lib/schedule/tasks";
 import { readTaskOccurrences } from "@/lib/schedule/task-occurrences";
+import { loadFirstShiftIds } from "@/lib/schedule/first-shift-server";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { type AmountRoundingScale } from "@/lib/format/amount";
 import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
-import { createClient, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
+import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { plannedNote, payoutRows, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { metricsSummary, type DayMetrics, type StationMetricsRaw } from "@/lib/workstation/home-metrics";
@@ -95,13 +96,27 @@ export type ShiftBlockData = {
 };
 
 export async function loadShiftBlock(): Promise<ShiftBlockData> {
-  const [client, day] = await Promise.all([createClient(), stationDay()]);
+  const [client, day, accountId] = await Promise.all([
+    createClient(),
+    stationDay(),
+    // Нужен только отметке первой смены: без него блок показывается как прежде.
+    getCachedActiveAccountId().catch(() => null),
+  ]);
   const { data, error } = await asLooseDb(client).rpc("station_home_shift", {});
   if (error) throw new Error(error.message);
   // Статусы считаются на сервере в момент чтения: блок перечитывает себя раз в минуту.
   const raw = (data as StationShiftRaw[] | null) ?? [];
+  const firstShifts = accountId
+    ? await loadFirstShiftIds({
+        accountId,
+        venueId: day.venueId,
+        userIds: raw.flatMap((p) => (p.userId ? [p.userId] : [])),
+        today: day.businessDate,
+        timezone: day.timezone,
+      })
+    : [];
   const now = new Date();
-  return { rows: shiftRows(raw, now, day.timezone), summary: shiftSummary(raw, now), timezone: day.timezone };
+  return { rows: shiftRows(raw, now, day.timezone, firstShifts), summary: shiftSummary(raw, now), timezone: day.timezone };
 }
 
 export type PayoutsBlockData = {

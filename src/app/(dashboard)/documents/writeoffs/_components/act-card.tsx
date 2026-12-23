@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Hash, MessageSquare } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, CalendarClock, Hash, MessageSquare, Tag } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import {
   DrawerAvatar,
@@ -18,17 +17,22 @@ import {
 import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
+import { PhotoButton, PhotoViewer, type ViewedPhoto } from "@/components/shared/stock-acts/product-photo";
+import { toastPosted } from "@/components/shared/stock-acts/posted-toast";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actStatusView } from "@/lib/stock/acts/form";
+import { actKindLabel, actStatusView, formatComponentQuantity } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
 import type { PayerPool } from "@/lib/stock/acts/ports";
+import type { WithdrawMove, WithdrawResult } from "@/lib/stock/acts/withdraw";
 import { cn } from "@/lib/utils";
 import {
   loadStockActStock,
+  deleteStockAct as deleteStockActRaw,
   postStockActAction as postStockActActionRaw,
   rejectStockAct as rejectStockActRaw,
   retrySendStockAct as retrySendStockActRaw,
@@ -38,22 +42,82 @@ import {
 import type { WriteoffPoolTargets } from "../actions";
 import { PayerFields, poolNames } from "../pool-section";
 
+const deleteStockAct = deploySafe(deleteStockActRaw);
 const postStockAct = deploySafe(postStockActActionRaw);
 const rejectStockAct = deploySafe(rejectStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
 const unpostStockAct = deploySafe(unpostStockActActionRaw);
 
-export const ACT_KIND_LABEL: Record<string, string> = {
-  writeoff: "Списание",
-  cooking: "Приготовление",
-  processing: "Переработка",
-};
 const UNSENT = new Set(["saved", "send_failed", "send_unknown"]);
 const MAX_REJECT_REASON = 500;
 const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm";
 
 type StockState = { kind: "loading" } | { kind: "error"; message: string } | StockActStock;
-type Busy = "post" | "reject" | "unpost" | "resend" | null;
+type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
+
+/**
+ * Что строка снимет со склада: сам товар — одной строкой; блюдо, которое Quick Resto списывает
+ * по техкарте, — его продуктами. Мелкий расход продуктов — до 5 знаков, как в приготовлении.
+ */
+function LineStock({
+  result,
+  unitName,
+  small,
+}: {
+  result: WithdrawResult;
+  unitName: string | null;
+  /** Переработка: в граммах. */
+  small: boolean;
+}) {
+  const muted = "text-[13px] text-muted-foreground";
+  if (result.kind === "none") return <p className={muted}>Со склада не списывается: так настроено в Quick Resto</p>;
+  if (result.kind === "noCard")
+    return <p className={muted}>Техкарта в Quick Resto пустая: продукты не спишутся</p>;
+  if (result.kind === "unknown") return <p className={muted}>Не удалось узнать, что спишется со склада</p>;
+
+  const tone = (m: WithdrawMove) =>
+    m.after !== null && m.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground";
+  const amount = (m: WithdrawMove, value: number) =>
+    m.own ? (small ? formatSmall(value, unitName) : formatInventoryQuantity(value, unitName)) : formatComponentQuantity(value, m.unitName);
+  const level = (m: WithdrawMove) =>
+    m.before === null || m.after === null ? null : (
+      <>
+        {amount(m, m.before)} → станет {amount(m, m.after)}
+      </>
+    );
+
+  if (result.moves.every((m) => m.own))
+    return result.moves.map((m) => {
+      const text = level(m);
+      return (
+        text && (
+          <p key="own" className={cn("text-[13px] tabular-nums", tone(m))}>
+            На складе {text}
+          </p>
+        )
+      );
+    });
+  return (
+    <div className="pt-1.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        {result.moves.some((m) => m.own) ? "Спишутся готовые, остальное — по техкарте" : "Спишется по техкарте"}
+      </p>
+      <ul className="mt-1 space-y-1.5 border-l pl-3">
+        {result.moves.map((m, i) => {
+          const text = level(m);
+          return (
+            <li key={`${m.name}:${i}`} className="text-[13px] tabular-nums">
+              <p className="break-words">
+                {m.own ? "Готовые" : m.name} — {amount(m, m.quantity)}
+              </p>
+              {text && <p className={tone(m)}>На складе {text}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 /** Подпись плательщика: «Один сотрудник: Анна Петрова», «Вся команда». */
 function payerLabel(payer: { pool: PayerPool; key: string | null }, targets: WriteoffPoolTargets): string {
@@ -77,6 +141,8 @@ export function ActCard({
   card,
   targets,
   canAssign,
+  canPost = true,
+  own = false,
   timezone,
   onClose,
   onEdit,
@@ -86,22 +152,31 @@ export function ActCard({
   card: StockActCard;
   targets: WriteoffPoolTargets;
   canAssign: boolean;
+  /** Проводит ли смотрящий акты. Автор без этого права может изменить или удалить свой акт. */
+  canPost?: boolean;
+  /** Акт оформил сам смотрящий: вместо «Отклонить» — «Удалить». */
+  own?: boolean;
   timezone: string;
   onClose: () => void;
   onEdit: (card: StockActCard) => void;
   onChanged: () => Promise<unknown> | void;
 }) {
-  const view = actStatusView(card.status);
+  // Переработка отправляется и проводится сама: пока это идёт, делать с ней нечего.
+  const inProgress = isActInProgress(card);
+  const view = actStatusView(card.status, inProgress);
   const isWriteoff = card.kind === "writeoff";
-  const unsent = UNSENT.has(card.status);
+  const isCooking = card.kind === "cooking";
+  const isProcessing = card.kind === "processing";
+  const unsent = UNSENT.has(card.status) && !inProgress;
   const posted = card.status === "posted";
   const posting = card.status === "posting";
+  const rejected = card.status === "rejected";
 
   // Остатки — только у непроведённого акта, уже отправленного в Quick Resto.
   const [stock, setStock] = useState<StockState>({ kind: "loading" });
   const [stockAttempt, setStockAttempt] = useState(0);
   useEffect(() => {
-    if (posted) return;
+    if (posted || rejected || inProgress || !canPost) return;
     let active = true;
     setStock({ kind: "loading" });
     loadStockActStock(card.id)
@@ -113,11 +188,21 @@ export function ActCard({
     return () => {
       active = false;
     };
-  }, [card.id, card.revision, posted, stockAttempt]);
+  }, [card.id, card.revision, posted, rejected, inProgress, canPost, stockAttempt]);
+  // Дату акта выбрали другую: показываем, когда его внесли на самом деле.
+  const backdated = Math.abs(Date.parse(card.createdAt) - Date.parse(card.occurredAt)) > 60 * 60_000;
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
-  const shortages = card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
+  const components = stock.kind === "ready" ? (stock.components ?? []) : [];
+  // Один и тот же продукт может не хватить на несколько блюд — называем его один раз.
+  const shortages = [
+    ...new Set(
+      (isCooking ? components : [...levels.values()].flatMap((l) => l.moves))
+        .filter((m) => m.after !== null && m.after < 0)
+        .map((m) => m.name),
+    ),
+  ];
 
-  // «Кто платит»: выбор ответственного; без выбора — подсказка по причине или «по моей вине».
+  // «Кто платит»: выбор ответственного; без выбора — подсказка по причине.
   const hint = card.payerHint.pool ? { pool: card.payerHint.pool, key: card.payerHint.key } : null;
   const start = card.payer ?? hint;
   const [pool, setPool] = useState<PayerPool | "">(start?.pool ?? "");
@@ -125,21 +210,19 @@ export function ActCard({
   const noKey = pool === "shared" || pool === "excluded";
   const complete = noKey || ((pool === "department" || pool === "personal") && !!payerKey);
   const suggested = !card.payer && !!hint && pool === hint.pool && (payerKey || null) === (hint.key ?? null);
-  const hintText = suggested
-    ? hint?.pool === "personal" && card.lines.some((l) => l.myFault)
-      ? "Сотрудник отметил: по моей вине"
-      : "Подставлено по причине"
-    : undefined;
-  const choosePayer = isWriteoff && canAssign && !posted;
+  const hintText = suggested ? "Подставлено по причине" : undefined;
+  const choosePayer = isWriteoff && canAssign && canPost && !posted && !rejected;
 
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [unpostOpen, setUnpostOpen] = useState(false);
   const [unpostError, setUnpostError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
 
   // Неотправленный акт провести нельзя: главная кнопка у него — «Отправить ещё раз».
   const blocker =
@@ -183,15 +266,7 @@ export function ActCard({
           await onChanged();
           throw e;
         }
-        const unitOf = new Map(card.lines.map((l) => [l.name, l.unitName]));
-        if (r.shortages.length)
-          toast.warning("Акт проведён. На складе не хватало", {
-            description: r.shortages
-              .map((s) => `${s.name}: станет ${formatInventoryQuantity(s.after, unitOf.get(s.name) ?? null)}`)
-              .join("; "),
-          });
-        else toast.success("Акт проведён");
-        if (r.notice) toast.message(r.notice);
+        toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])), isProcessing);
         onClose();
         await onChanged();
       },
@@ -203,7 +278,8 @@ export function ActCard({
       "resend",
       async () => {
         const r = unwrapAction(await retrySendStockAct(card.id));
-        if (r.status === "pending") toast.success("Акт отправлен и ждёт проведения");
+        if (r.status === "posted") toast.success("Акт проведён");
+        else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
         else toast.warning("Quick Resto пока не принял акт", { description: r.error ?? "Отправим ещё раз автоматически" });
         await onChanged();
         setStockAttempt((n) => n + 1);
@@ -226,6 +302,19 @@ export function ActCard({
       (m) => setRejectError(m || null),
     );
 
+  const remove = () =>
+    run(
+      "delete",
+      async () => {
+        unwrapAction(await deleteStockAct(card.id, card.revision));
+        setDeleteOpen(false);
+        toast.success("Акт удалён");
+        onClose();
+        await onChanged();
+      },
+      (m) => setDeleteError(m || null),
+    );
+
   const unpost = () =>
     run(
       "unpost",
@@ -246,7 +335,9 @@ export function ActCard({
     );
 
   const author = card.author.name;
-  const footer = (
+  // Проводимый акт меняет только тот, кто проводит; отклонённый — только смотрят.
+  const idle = rejected || inProgress || (!canPost && (posted || posting));
+  const footer = idle ? undefined : (
     <div className="flex w-full flex-col gap-3">
       {error ? (
         <p role="alert" className="text-xs text-destructive">
@@ -275,24 +366,27 @@ export function ActCard({
               className="mr-auto text-destructive hover:text-destructive"
               disabled={busy !== null}
               onClick={() => {
-                setRejectError(null);
-                setRejectOpen(true);
+                if (own) {
+                  setDeleteError(null);
+                  setDeleteOpen(true);
+                } else {
+                  setRejectError(null);
+                  setRejectOpen(true);
+                }
               }}
             >
-              Отклонить
+              {own ? "Удалить" : "Отклонить"}
             </Button>
-            {isWriteoff && (
-              <Button
-                variant="outline"
-                disabled={busy !== null}
-                onClick={() => {
-                  onClose();
-                  onEdit(card);
-                }}
-              >
-                Изменить
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => {
+                onClose();
+                onEdit(card);
+              }}
+            >
+              Изменить
+            </Button>
           </>
         )}
         {unsent && (
@@ -305,7 +399,7 @@ export function ActCard({
             Отправить ещё раз
           </Button>
         )}
-        {!posted && !unsent && (
+        {canPost && !posted && !unsent && (
           <Button
             className="min-w-32"
             status={busy === "post" ? "pending" : "idle"}
@@ -323,7 +417,7 @@ export function ActCard({
     <>
       <EditDrawer
         open={open}
-        title={ACT_KIND_LABEL[card.kind] ?? "Акт"}
+        title={actKindLabel(card.kind)}
         description={[author, formatDayMonthTime(card.occurredAt, new Date(), timezone)].filter(Boolean).join(" · ")}
         titleAccessory={view ? <DrawerStatus label={view.label} tone={view.tone} /> : undefined}
         footer={footer}
@@ -333,9 +427,24 @@ export function ActCard({
           <DrawerSummaryItem icon={<DrawerAvatar name={author} src={card.author.avatarUrl} />} avatar label="Оформил">
             {author}
           </DrawerSummaryItem>
+          {card.processing?.fromStore && card.processing.toStore && (
+            <DrawerSummaryItem icon={<ArrowLeftRight />} label={card.processing.name}>
+              {card.processing.fromStore} → {card.processing.toStore}
+            </DrawerSummaryItem>
+          )}
           {card.qrNumbers.length > 0 && (
             <DrawerSummaryItem icon={<Hash />} label="Номер в Quick Resto">
-              {card.qrNumbers.join(", ")}
+              {card.qrNumbers.map(docNumber).join(", ")}
+            </DrawerSummaryItem>
+          )}
+          {backdated && (
+            <DrawerSummaryItem icon={<CalendarClock />} label="Внесён в Sheerly">
+              {formatDayMonthTime(card.createdAt, new Date(), timezone)}
+            </DrawerSummaryItem>
+          )}
+          {card.reason && (
+            <DrawerSummaryItem icon={<Tag />} label="Причина">
+              {card.reason}
             </DrawerSummaryItem>
           )}
           {card.comment && (
@@ -345,13 +454,23 @@ export function ActCard({
           )}
         </DrawerSummary>
 
-        {unsent && (
+        {rejected && (
           <p role="note" className={warningClass}>
-            Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически. Провести акт
-            можно после отправки
+            Акт отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}. Если нужно, оформите новый
           </p>
         )}
-        {posting && (
+        {inProgress && (
+          <p role="status" className="rounded-lg border p-3 text-sm text-muted-foreground">
+            Проводим акт в Quick Resto. Обычно это меньше минуты
+          </p>
+        )}
+        {unsent && (
+          <p role="note" className={warningClass}>
+            Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически.{" "}
+            {card.autoPost ? "Проведётся он тоже сам" : "Провести акт можно после отправки"}
+          </p>
+        )}
+        {posting && !inProgress && (
           <p role="note" className={warningClass}>
             Проведение не закончилось{card.lastError ? `: ${card.lastError}` : ""}. Проведите ещё раз — продолжим с
             того, что не провелось
@@ -366,77 +485,76 @@ export function ActCard({
           <p role="note" className={cn(warningClass, "flex gap-2")}>
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
             <span>
-              На складе меньше, чем списываем:{" "}
-              {shortages.map((l) => l.name).join(", ")}. Провести всё равно можно — остаток уйдёт в минус
+              {isCooking
+                ? "На складе меньше, чем нужно по техкарте:"
+                : isProcessing
+                  ? "На складе меньше, чем перекладываем:"
+                  : "На складе меньше, чем списываем:"}{" "}
+              {shortages.join(", ")}. Провести всё равно можно — остаток уйдёт в минус
             </span>
           </p>
         )}
 
-        <DrawerSection title={`Позиции · ${card.lines.length}`}>
+        {card.processing && card.processing.results.length > 0 && (
+          <DrawerSection title="Что получилось">
+            <ul className="space-y-2">
+              {card.processing.results.map((r) => (
+                <li key={r.id} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words">{r.name}</span>
+                  <span className="shrink-0 font-medium tabular-nums">{formatSmall(r.quantity, r.unitName)}</span>
+                </li>
+              ))}
+            </ul>
+          </DrawerSection>
+        )}
+
+        <DrawerSection
+          title={`${isCooking ? "Что получилось" : isProcessing ? "Что переложили" : "Позиции"} · ${card.lines.length}`}
+        >
           <ul className="divide-y">
             {card.lines.map((line) => {
               const level = levels.get(line.id);
-              const short = level !== undefined && level.after < 0;
               return (
-                <li key={line.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="flex shrink-0 gap-1.5">
+                <li key={line.id} className={cn("flex min-w-0 gap-3 first:pt-0 last:pb-0", isProcessing ? "py-2" : "py-3")}>
+                  {(!isProcessing || line.catalogPhotoUrl) && (
                     <PhotoButton
                       url={line.catalogPhotoUrl}
                       fullUrl={line.catalogPhotoFullUrl}
                       name={line.name}
-                      label={`Фото из каталога: ${line.name}`}
+                      kind={line.productKind}
+                      className="size-12"
                       onOpen={setViewer}
                     />
-                    {line.photoUrl && (
-                      <PhotoButton
-                        url={line.photoUrl}
-                        name={line.name}
-                        label={`Фото сотрудника: ${line.name}`}
-                        onOpen={setViewer}
-                      />
-                    )}
-                  </div>
+                  )}
                   <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="break-words text-sm font-medium">{line.name}</p>
-                    <p className="text-[13px] text-muted-foreground">
-                      {[formatInventoryQuantity(line.quantity, line.unitName), line.reason, line.myFault ? "по моей вине" : null]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                    {line.lineFiles.length > 1 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {line.lineFiles.slice(1).map((f) => (
-                          <PhotoButton
-                            key={f.fileId}
-                            url={f.url}
-                            name={line.name}
-                            label={`Фото сотрудника: ${line.name}`}
-                            onOpen={setViewer}
-                            small
-                          />
-                        ))}
-                      </div>
+                    {isProcessing ? (
+                      // Табаков в акте десятки: количество справа, чтобы список был короче.
+                      <p className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                        <span className="min-w-0 break-words">{line.name}</span>
+                        <span className="shrink-0 tabular-nums">{formatSmall(line.quantity, line.unitName)}</span>
+                      </p>
+                    ) : (
+                      <>
+                        <p className="break-words text-sm font-medium">{line.name}</p>
+                        <p className="text-[13px] text-muted-foreground">
+                          {formatInventoryQuantity(line.quantity, line.unitName)}
+                        </p>
+                      </>
                     )}
                     {!posted &&
+                      !inProgress &&
+                      !isCooking &&
                       (stock.kind === "loading" ? (
                         <Skeleton className="h-4 w-40" />
                       ) : level ? (
-                        <p
-                          className={cn(
-                            "text-[13px] tabular-nums",
-                            short ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
-                          )}
-                        >
-                          На складе {formatInventoryQuantity(level.before, line.unitName)} → станет{" "}
-                          {formatInventoryQuantity(level.after, line.unitName)}
-                        </p>
+                        <LineStock result={level} unitName={line.unitName} small={isProcessing} />
                       ) : null)}
                   </div>
                 </li>
               );
             })}
           </ul>
-          {!posted && (stock.kind === "error" || stock.kind === "unavailable") && (
+          {!posted && !inProgress && (stock.kind === "error" || stock.kind === "unavailable") && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>
                 Остаток не загрузился: {stock.kind === "error" ? stock.message : stock.reason}
@@ -452,7 +570,68 @@ export function ActCard({
           )}
         </DrawerSection>
 
-        {isWriteoff && (
+        {card.photos.length > 0 && (
+          <DrawerSection title="Фото сотрудника">
+            <div className="flex flex-wrap gap-2">
+              {card.photos.map((p, i) => (
+                <PhotoButton
+                  key={p.fileId}
+                  url={p.url}
+                  name={`Фото ${i + 1}`}
+                  label={`Открыть фото ${i + 1}`}
+                  className="size-20"
+                  onOpen={setViewer}
+                />
+              ))}
+            </div>
+          </DrawerSection>
+        )}
+
+        {isCooking && !posted && (stock.kind === "loading" || stock.kind === "ready") && (
+          <DrawerSection title="Спишется по техкарте">
+            {stock.kind === "loading" ? (
+              // Раздел виден сразу, с заглушками строк: карточка не прыгает, когда состав придёт.
+              <ul className="divide-y" aria-busy="true" aria-label="Состав загружается">
+                {[0, 1].map((i) => (
+                  <li key={i} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-48" />
+                  </li>
+                ))}
+              </ul>
+            ) : components.length === 0 ? (
+              <p role="note" className={warningClass}>
+                Состав не найден — проверьте техкарту в Quick Resto
+              </p>
+            ) : (
+              <ul className="divide-y">
+                {components.map((c, i) => (
+                  <li key={`${c.name}:${i}`} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+                    <p className="break-words text-sm font-medium">{c.name}</p>
+                    {c.before === null || c.after === null ? (
+                      // Остаток Quick Resto не отдал: только расход.
+                      <p className="text-[13px] tabular-nums text-muted-foreground">
+                        Спишется {formatComponentQuantity(c.quantity, c.unitName)}
+                      </p>
+                    ) : (
+                      <p
+                        className={cn(
+                          "text-[13px] tabular-nums",
+                          c.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                        )}
+                      >
+                        На складе {formatComponentQuantity(c.before, c.unitName)} → станет{" "}
+                        {formatComponentQuantity(c.after, c.unitName)}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DrawerSection>
+        )}
+
+        {isWriteoff && (choosePayer || card.payer) && (
           <DrawerSection title="Кто платит">
             {choosePayer ? (
               <PayerFields
@@ -471,12 +650,12 @@ export function ActCard({
               />
             ) : (
               <p className="break-words text-sm">
-                {card.payer ? payerLabel(card.payer, targets) : "Без разнесения"}
+                {card.payer ? payerLabel(card.payer, targets) : null}
               </p>
             )}
             {choosePayer && !pool && (
               <p className="text-xs text-muted-foreground">
-                Можно провести без разнесения — выбрать плательщика можно и потом, в журнале
+                Можно не выбирать: плательщик поставится сам по типу акта
               </p>
             )}
           </DrawerSection>
@@ -517,6 +696,22 @@ export function ActCard({
       </ConfirmDialog>
 
       <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={(v) => {
+          if (!v && busy === null) setDeleteOpen(false);
+        }}
+        tone="destructive"
+        title="Удалить акт?"
+        description={card.qrNumbers.length > 0 ? "Акт пропадёт из списка и из Quick Resto" : "Акт пропадёт из списка"}
+        consequences={[{ text: "Удаление нельзя отменить", kind: "irreversible" }]}
+        confirmLabel="Удалить акт"
+        pendingLabel="Удаляем…"
+        busy={busy === "delete"}
+        error={deleteError}
+        onConfirm={() => void remove()}
+      />
+
+      <ConfirmDialog
         open={unpostOpen}
         onOpenChange={(v) => {
           if (!v && busy === null) setUnpostOpen(false);
@@ -533,46 +728,7 @@ export function ActCard({
         onConfirm={() => void unpost()}
       />
 
-      <Dialog open={!!viewer} onOpenChange={(v) => !v && setViewer(null)}>
-        <DialogContent className="max-w-[min(92vw,720px)] p-3">
-          <DialogTitle className="sr-only">{viewer?.name ?? "Фото"}</DialogTitle>
-          {viewer && (
-            // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media
-            <img src={viewer.url} alt={viewer.name} className="max-h-[80vh] w-full rounded-lg object-contain" />
-          )}
-        </DialogContent>
-      </Dialog>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
     </>
-  );
-}
-
-function PhotoButton({
-  url,
-  fullUrl,
-  name,
-  label,
-  small,
-  onOpen,
-}: {
-  url: string | null;
-  /** Крупный адрес для просмотра; без него — тот же `url`. */
-  fullUrl?: string | null;
-  name: string;
-  label: string;
-  small?: boolean;
-  onOpen: (photo: { url: string; name: string }) => void;
-}) {
-  const size = small ? "size-9 rounded-md" : "size-12 rounded-lg";
-  if (!url) return <ProductPhoto url={null} name={name} className={size} />;
-  return (
-    <button
-      type="button"
-      className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={label}
-      data-tip={label}
-      onClick={() => onOpen({ url: fullUrl ?? url, name })}
-    >
-      <ProductPhoto url={url} name={name} className={size} />
-    </button>
   );
 }

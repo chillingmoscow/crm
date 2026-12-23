@@ -652,7 +652,43 @@ export function CategoriesClient({
         rowClassName={(row) => (row.original.type === "group" ? "bg-muted/30" : undefined)}
         totals={totals}
         empty={null}
-        mobile={{ label: "Карточки статей", nameColumn: "name" }}
+        mobile={{
+          label: "Карточки статей",
+          nameColumn: "name",
+          row: (item) => {
+            if (item.type === "group") {
+              const totals = showActivity ? groupTotals(item.items) : null;
+              return {
+                group: true,
+                expanded: item.expanded,
+                title: item.group.name,
+                value: totals?.total ? <Money value={totals.total} className="text-muted-foreground" /> : null,
+                meta: [
+                  countRu(item.count, "статья", "статьи", "статей"),
+                  item.group.isPayroll ? "статьи должностей" : null,
+                ],
+              };
+            }
+            const { category } = item;
+            return {
+              depth: item.depth,
+              media: (
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <CategoryColorDot color={category.color} />
+                </span>
+              ),
+              title: category.name,
+              value: showActivity && category.operations ? <Money value={category.total} /> : null,
+              meta: [
+                CATEGORY_TYPE_LABEL[category.type],
+                category.archivedAt ? `в архиве с ${formatDateCell(category.archivedAt)}` : null,
+                showActivity && category.operations
+                  ? countRu(category.operations, "операция", "операции", "операций")
+                  : null,
+              ],
+            };
+          },
+        }}
       />
     );
   }

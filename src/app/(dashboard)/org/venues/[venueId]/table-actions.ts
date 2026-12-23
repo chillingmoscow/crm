@@ -185,7 +185,7 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
     const { data, error } = await supabase
       .from("venue_tables").delete().eq("id", id).eq("venue_id", venueId).not("archived_at", "is", null).select("id, code, name");
     if (error) {
-      if (error.code === "23503") throw new Error("Стол есть в бронях — удалить нельзя, он останется в архиве");
+      if (error.code === "23503") throw new Error("Стол есть в резервах: удалить нельзя, он останется в архиве");
       dbError(error);
     }
     if (!data?.length) {

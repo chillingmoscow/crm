@@ -14,6 +14,7 @@ import {
   formatSignedInventoryQuantity,
   signedAmountClass,
 } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { countRu, pluralRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import {
@@ -108,7 +109,7 @@ function HistoryMarks({ item }: { item: IngredientHistoryEntry }) {
             : "Ревьюер исключил строку из управленческих итогов акта"
         }
       >
-        <span className="inline-flex cursor-help items-center gap-1.5 text-xs text-destructive">
+        <span className="inline-flex cursor-help items-center gap-1.5 text-xs text-muted-foreground">
           <XCircle className="size-3.5 shrink-0" />
           Не учитывать
         </span>
@@ -190,9 +191,9 @@ export function NomenclatureHistory({
                             ? `/documents/inventory/${item.documentId}/results`
                             : `/documents/inventory/${item.documentId}`
                         }
-                        className="font-medium transition-colors duration-200 hover:text-brand"
+                        className="whitespace-nowrap font-medium transition-colors duration-200 hover:text-brand"
                       >
-                        {item.documentNumber}
+                        {docNumber(item.documentNumber)}
                       </Link>
                       <div className="whitespace-nowrap text-xs text-muted-foreground">
                         <LocalDateTime value={item.invoiceDate} variant="date" />

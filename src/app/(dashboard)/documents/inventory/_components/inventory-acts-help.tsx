@@ -27,6 +27,14 @@ export function InventoryActsHelp() {
         </ul>
       </Section>
 
+      <Section title="Заполнение">
+        <ul className="space-y-1.5">
+          <Li>Позиции собраны по категориям, счётчик «4 из 6» показывает, сколько посчитано.</Li>
+          <Li>Дробное количество пишите через запятую. Enter ведёт в следующее пустое поле.</Li>
+          <Li>Проведённый акт открывается на итогах, форма у него только для чтения.</Li>
+        </ul>
+      </Section>
+
       <Section title="Синхронизация с Quick Resto">
         <ul className="space-y-1.5">
           <Li>

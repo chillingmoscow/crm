@@ -1,4 +1,4 @@
-// Фразы журнала актов из Sheerly (`stock.acts.*`, миграция 526 и src/lib/stock/acts/runtime.ts).
+// Фразы журнала актов из Sheerly (`stock.acts.*`, миграции 526 и 533 и src/lib/stock/acts/runtime.ts).
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет stock-acts.tsx.
 // Автора действия ставит лента перед фразой («Система» для событий без автора); «(а)» согласует
 // с полом автора gender.ts.
@@ -96,6 +96,12 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
     case "stock.acts.settings_saved": {
       const before = (d.before ?? {}) as Record<string, unknown>;
       const after = (d.after ?? {}) as Record<string, unknown>;
+      // Шаблоны переработки — отдельный блок настроек и отдельная запись журнала.
+      if ("processingTemplates" in after) {
+        const names = (v: unknown) => (Array.isArray(v) ? v.map((t) => str((t as { name?: unknown } | null)?.name)).filter(Boolean) : []);
+        const list = names(after.processingTemplates);
+        return text("изменил(а) шаблоны переработки", [list.length ? `Шаблоны: ${list.join(", ")}` : "Шаблонов нет"]);
+      }
       const lines: string[] = [];
       if (JSON.stringify(before.defaultStore) !== JSON.stringify(after.defaultStore)) lines.push("Склад по умолчанию изменён");
       if (JSON.stringify(before.categoryRules) !== JSON.stringify(after.categoryRules)) lines.push("Исключения по категориям изменены");

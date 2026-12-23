@@ -40,8 +40,8 @@ function PageRow({
         <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
           <KbPageIcon icon={icon} color={iconColor} size={16} />
         </span>
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate text-sm transition-colors group-hover/title:text-brand">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 break-words text-sm transition-colors group-hover/title:text-brand">
             {title.trim() || "Без названия"}
           </span>
           {badge}
@@ -119,7 +119,7 @@ export function KbHomeSections({ sections }: { sections: KbHomeSection[] }) {
   if (sections.length === 0) return null;
   return (
     <HomeSection title="Разделы">
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {sections.map((section, i) => (
           <li key={section.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
             <Link
@@ -135,7 +135,7 @@ export function KbHomeSections({ sections }: { sections: KbHomeSection[] }) {
                 <KbPageIcon icon={section.icon} color={section.iconColor} size={20} />
               </span>
               <span className="flex min-w-0 flex-col">
-                <span className="truncate text-sm font-medium transition-colors group-hover/title:text-brand">
+                <span className="line-clamp-3 break-words text-sm font-medium transition-colors group-hover/title:text-brand">
                   {section.title.trim() || "Без названия"}
                 </span>
                 <span className="text-[13px] text-muted-foreground">

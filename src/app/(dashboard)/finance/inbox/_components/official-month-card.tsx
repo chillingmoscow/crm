@@ -12,6 +12,7 @@ import { AmountInput } from "@/components/finance/amount-input";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Money } from "@/components/shared/money";
 import { resolveOfficialMonth, skipOfficialMonth } from "@/lib/finance/official-inbox";
+import { formatDateCell } from "@/lib/format/date";
 import { officialTaxOf } from "@/lib/payroll/official-payment";
 import {
   officialMonthName,
@@ -128,7 +129,7 @@ export function OfficialMonthCard({ item, draft, onDraftChange, onResolved, bank
       <div className="min-w-0 space-y-1">
         <h2 className="break-words text-xl font-semibold tracking-normal">{copy.title}</h2>
         <p className="text-[13px] text-muted-foreground">
-          {agency ? "Через агентство" : "Официальная часть"} · срок {formatDue(officialPayDate(item.month, payDay), today)}
+          {agency ? "Через агентство" : "Официальная часть"}, срок {formatDateCell(officialPayDate(item.month, payDay))}
         </p>
         <p className="pt-1 text-sm text-muted-foreground">{copy.hint}</p>
       </div>
@@ -270,10 +271,4 @@ export function OfficialMonthCard({ item, draft, onDraftChange, onResolved, bank
       />
     </section>
   );
-}
-
-/** Срок `05.12`; год дописывается, только если он не текущий. */
-function formatDue(due: string, today: string): string {
-  const [y, m, d] = due.split("-");
-  return y === today.slice(0, 4) ? `${d}.${m}` : `${d}.${m}.${y}`;
 }

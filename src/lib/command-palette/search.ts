@@ -6,13 +6,14 @@ import {
   getCachedPermissions,
   getCachedStationBrowserWorkstation,
 } from "@/lib/supabase/server";
-import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
+import { getActiveAccountAmountRoundingScale, getActiveAccountTimezone } from "@/lib/settings/account";
 import type { AmountRoundingScale } from "@/lib/format/amount";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { INVENTORY_STATUS_LABEL } from "@/components/shared/inventory-status-badge";
 import { STATUSES as CANDIDATE_STATUSES } from "@/lib/candidates/types";
 import { formatMoney } from "@/lib/format/amount";
 import { formatDateCell } from "@/lib/format/date";
+import { docNumber, withoutNumberSign } from "@/lib/format/number";
 import { mediaUrl } from "@/lib/storage/media";
 import type { PaletteGroup, PaletteHit, PaletteSearchResult } from "./types";
 
@@ -189,7 +190,7 @@ async function searchGuests(db: LooseDb, venueId: VenueLookup, query: string): P
 }
 
 async function searchActs(db: LooseDb, query: string, perms: Set<string>): Promise<PaletteHit[]> {
-  const term = likeTerm(query.replace(/^№\s*/, ""));
+  const term = likeTerm(withoutNumberSign(query));
   if (!term) return [];
   const { data, error } = await db
     .from<Array<{ id: string; document_number: string | null; invoice_date: string | null; status: string; comment: string | null }>>(
@@ -203,12 +204,14 @@ async function searchActs(db: LooseDb, query: string, perms: Set<string>): Promi
     .limit(PER_GROUP);
   if (error) throw new Error(error.message);
   const results = perms.has("inventory.view_results");
+  // Дата акта — момент времени, сервер живёт в UTC: без пояса ночной акт уехал бы на вчера.
+  const timeZone = await getActiveAccountTimezone();
   return (data ?? []).map((d) => ({
     group: "acts" as const,
     id: d.id,
-    title: `Акт ${d.document_number ? `№ ${d.document_number}` : "без номера"}`,
+    title: `Акт ${docNumber(d.document_number)}`,
     subtitle:
-      [formatDateCell(d.invoice_date), INVENTORY_STATUS_LABEL[d.status]].filter(Boolean).join(" · ") ||
+      [formatDateCell(d.invoice_date, timeZone), INVENTORY_STATUS_LABEL[d.status]].filter(Boolean).join(" · ") ||
       undefined,
     // Подсчитанный акт открывается итогами — как из списка актов.
     href:
@@ -250,7 +253,7 @@ async function searchTransactions(
   return rows.map((t) => ({
     group: "transactions" as const,
     id: t.id,
-    title: t.description?.trim() || (t.public_id ? `Операция № ${t.public_id}` : "Операция"),
+    title: t.description?.trim() || (t.public_id ? `Операция ${docNumber(t.public_id)}` : "Операция"),
     subtitle: [formatDateCell(t.date), `${sign(t.type)}${formatMoney(Math.abs(t.amount), t.currency ?? "RUB", scale)}`]
       .filter(Boolean)
       .join(" · "),

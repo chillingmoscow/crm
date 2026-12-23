@@ -1,6 +1,7 @@
 "use client";
 import type { ReactNode } from "react";
 import { ColorDot } from "@/components/ui/color-dot";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryAction, SummaryCard } from "@/components/shared/card-layout";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
@@ -46,7 +47,7 @@ export function eventChangeLines(event: SalesEvent): string[] {
       k === "note" ? "Заметка" : (metricLabels[k as MetricKey] ?? "Показатель");
     const fmt = (v: unknown) =>
       k === "note" ? String(v || "—") : showMetric(k as MetricKey, v as number | null);
-    return `${label}: ${fmt(c.before)} → ${fmt(c.after)}${c.reset ? " · возвращено значение Quick Resto" : ""}`;
+    return `${label}: ${fmt(c.before)} → ${fmt(c.after)}${c.reset ? ", возвращено значение Quick Resto" : ""}`;
   });
 }
 
@@ -152,7 +153,7 @@ function Row({
   );
 }
 
-/** Под блоком: исправленные показатели — «было X · кто, когда — «причина»». */
+/** Под блоком: исправленные показатели — что было, почему, кто и когда. */
 function Adjusted({
   day,
   keys,
@@ -176,13 +177,11 @@ function Adjusted({
             className="rounded-lg bg-violet-500/10 px-3 py-2 text-[13px] leading-snug text-foreground/80"
           >
             {metricLabels[k]} исправлено: было {showMetric(k, quickRestoValue(day, k))}
+            {e?.reason && <span className="block break-words">Причина: {e.reason}</span>}
             {e && (
-              <>
-                {" "}
-                · {e.actor_name || "Сотрудник"},{" "}
-                {formatDayMonthTime(e.created_at, new Date(), timezone)}
-                {e.reason ? ` — «${e.reason}»` : ""}
-              </>
+              <span className="block text-foreground/60">
+                {e.actor_name || "Сотрудник"}, {formatDayMonthTime(e.created_at, new Date(), timezone)}
+              </span>
             )}
           </p>
         );
@@ -388,9 +387,13 @@ export function DayMetricsAside({
               <div key={r.label} className="flex items-center justify-between gap-3 text-sm">
                 <dt>{r.label}</dt>
                 <dd className="min-w-0">
-                  <StatusBadge tone={r.summary!.tone} tip={r.summary!.hint}>
-                    {r.summary!.label}
-                  </StatusBadge>
+                  {r.summary!.loading ? (
+                    <Skeleton className="h-5 w-20 rounded-full" />
+                  ) : (
+                    <StatusBadge tone={r.summary!.tone} tip={r.summary!.hint}>
+                      {r.summary!.label}
+                    </StatusBadge>
+                  )}
                 </dd>
               </div>
             ))}

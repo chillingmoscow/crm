@@ -16,7 +16,7 @@ begin
  insert into public.payroll_settings(account_id,venue_id,starts_on,quickresto_venue_id) values(a,v,'2026-09-01',1) on conflict do nothing;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id,opening_confirmed) values(a,v,'Payroll regression','Мастер',waiter_id,true) returning id into e;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,opening_confirmed) values(a,v,'Other payroll regression','Мастер',true) returning id into other_e;
- insert into public.payroll_periods(account_id,venue_id,month,status) values(a,v,'2040-01-01','checked') returning id into p;
+ insert into public.payroll_periods(account_id,venue_id,month) values(a,v,'2040-01-01') returning id into p;
  insert into public.payroll_accruals(account_id,venue_id,employee_id,business_date,period_id,salary,tips,status) values(a,v,e,'2040-01-02',p,1000,1100,'approved') returning id into ac;
  insert into public.payroll_accruals(account_id,venue_id,employee_id,business_date,period_id,salary,tips,status) values(a,v,other_e,'2040-01-02',p,1000,1100,'approved') returning id into ac2;
  payload:=jsonb_build_object('request_key',gen_random_uuid(),'kind','salary','amount',400,'bank_account_id',bank,'category_id',cat,'date',now(),'allocations',jsonb_build_array(jsonb_build_object('employee_id',e,'month','2040-01-01','amount',400,'settled_amount',400)));

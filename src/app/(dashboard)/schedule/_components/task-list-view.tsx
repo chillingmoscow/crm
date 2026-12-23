@@ -15,7 +15,8 @@ export const STATUS_TONE: Record<TaskOccurrence["status"], StatusTone> = {
   submitted: "accent",
   returned: "warning",
   completed: "success",
-  missed: "danger",
+  // Срок уже прошёл, сделать сейчас нечего — предупреждение, а не красный.
+  missed: "warning",
   blocked: "warning",
 };
 
@@ -80,7 +81,7 @@ export function TaskListView({
           <span className="block text-[13px] tabular-nums">
             {timeInZone(shift.starts_at, timezone)}–{timeInZone(shift.ends_at, timezone)}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block break-words text-xs text-muted-foreground">
             {template ? shiftTemplateLabel(template) : shift.title}
           </span>
         </span>
@@ -94,7 +95,7 @@ export function TaskListView({
     return (
       <span className="flex min-w-0 items-center gap-2">
         <DrawerAvatar name={name} src={who?.avatar} size="sm" />
-        <span className="truncate text-[13px]">
+        <span className="min-w-0 break-words text-[13px]">
           {name}
           {task.user_id === userId && <span className="text-muted-foreground"> (вы)</span>}
         </span>

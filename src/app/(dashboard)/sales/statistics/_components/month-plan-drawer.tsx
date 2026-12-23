@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Info, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { AmountInput } from "@/components/finance/amount-input";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Field } from "@/components/ui/field";
@@ -67,10 +68,10 @@ function ForecastLine({ forecast, format, fact, adjusted }: {
         <span className="cursor-help text-amber-700 dark:text-amber-400"
           data-tip="Оценки отличаются больше чем на 15%"
           data-tip-sub="Итог — их среднее с весами. Проверьте, какая оценка ближе к ожиданиям, и задайте план сами">
-          {" "}· оценки расходятся
+          {", "}оценки расходятся
         </span>
       )}
-      {fact && <> · {fact}</>}
+      {fact && <>, {fact}</>}
     </span>
   );
 }
@@ -94,7 +95,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"plan" | "price" | "season" | "reset" | null>(null);
   // План
-  const [turnover, setTurnover] = useState("");
+  const [turnover, setTurnover] = useState<number | null>(null);
   const [share, setShare] = useState("");
   // Цены
   const [day, setDay] = useState("");
@@ -106,7 +107,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
   const { confirm, dialog } = useConfirm();
 
   const showPlan = (v: MonthPlanView) => {
-    setTurnover(v.turnover.plan != null ? String(v.turnover.plan) : "");
+    setTurnover(v.turnover.plan ?? null);
     setShare(v.alcoholShare.plan != null ? String(v.alcoholShare.plan) : "");
   };
   const showSeason = (v: MonthPlanView) => setSeason(v.season.index.map((x) => String(x)));
@@ -136,7 +137,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
 
   const savePlan = async () => {
     if (!view) return;
-    const t = num(turnover);
+    const t = turnover;
     // Замороженная доля (итоги KPI подведены) уходит как есть.
     const sh = frozen ? view.alcoholShare.plan : num(share);
     if (t !== null && (!Number.isFinite(t) || t <= 0)) return toast.error("План оборота должен быть больше нуля");
@@ -206,9 +207,9 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
     : null;
   const factShare = view?.alcoholShare.fact != null ? `факт${view.alcoholShare.pending === "month" ? " на сейчас" : ""} ${pct(view.alcoholShare.fact)}` : null;
   // Действие над значением поля — текстовая ссылка справа в строке подписи (DS «Боковая панель»).
-  const fill = (value: number | null, set: (v: string) => void) =>
+  const fill = (value: number | null, set: (v: number) => void) =>
     value !== null && canEdit ? (
-      <button type="button" className="text-[13px] font-normal text-brand hover:underline" onClick={() => set(String(value))}>
+      <button type="button" className="text-[13px] font-normal text-brand hover:underline" onClick={() => set(value)}>
         Подставить прогноз
       </button>
     ) : null;
@@ -277,12 +278,11 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
             <>
               <DrawerSection title="Оборот">
                 <Field
-                  label={<span className="flex w-full items-center justify-between gap-3"><span>План, ₽</span>{fill(view.turnover.forecast.value, setTurnover)}</span>}
+                  label={<span className="flex w-full items-center justify-between gap-3"><span>План</span>{fill(view.turnover.forecast.value, setTurnover)}</span>}
                   hint={<ForecastLine forecast={view.turnover.forecast} format={(v) => formatRub(v)} fact={factTurnover} adjusted />}
                 >
                   {(control) => (
-                    <Input {...control} type="number" inputMode="decimal" min={1} step="any" className="text-base sm:text-sm"
-                      value={turnover} disabled={!canEdit} placeholder="Не задан" onChange={(e) => setTurnover(e.target.value)} />
+                    <AmountInput {...control} value={turnover} disabled={!canEdit} placeholder="Не задан" onChange={setTurnover} />
                   )}
                 </Field>
               </DrawerSection>
@@ -292,7 +292,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
                     <span className="cursor-help" data-tip="Продажи алкоголя по отчёту Quick Resto к очищенному обороту" data-tip-sub="Без столов сотрудников, депозитов, парковки, чаевых и сервисного сбора">
                       План, % оборота
                     </span>
-                    {!frozen && fill(view.alcoholShare.forecast.value, setShare)}
+                    {!frozen && fill(view.alcoholShare.forecast.value, (v) => setShare(String(v)))}
                   </span>}
                   hint={frozen
                     ? "Итоги KPI за этот месяц подведены — долю не меняем"

@@ -22,84 +22,34 @@ export const payrollMonthHref = (month: string) =>
 const warningClass =
   "flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between";
 
-/**
- * Удержание по недостаче за выбранный месяц: не посчитано, посчитано или
- * устарело из-за списаний. Устаревший расчёт - встроенное предупреждение со
- * ссылкой на «Зарплату», остальное - одна строка под итогами месяца.
- */
+/** Удержание за месяц посчитано, а списания с тех пор изменились: его нужно пересчитать. */
 export function WriteoffDeductionLine({
   month,
   status,
-  failed,
   timezone,
   canOpenPayroll,
-  onRetry,
 }: {
   month: string;
-  status: WriteoffDeductionStatus | null;
-  failed: boolean;
+  status: Extract<WriteoffDeductionStatus, { state: "stale" }>;
   timezone: string;
   /** Ссылку на «Зарплату» видит только тот, кому она откроется. */
   canOpenPayroll: boolean;
-  onRetry: () => void;
 }) {
-  const name = writeoffMonthName(month);
-  const payroll = canOpenPayroll ? (
-    <Link href={payrollMonthHref(month)} className="text-brand hover:underline">
-      Открыть «Зарплату»
-    </Link>
-  ) : null;
-
-  if (failed)
-    return (
-      <p role="status" className="text-sm text-muted-foreground">
-        Не удалось проверить удержание за {name}.{" "}
-        <button
-          type="button"
-          className="text-brand hover:underline"
-          onClick={onRetry}
-        >
-          Повторить
-        </button>
-      </p>
-    );
-  if (!status) return null;
-
-  if (status.state === "stale")
-    return (
-      <div role="status" className={warningClass}>
-        <p>
-          Удержание за {name} посчитано{" "}
-          {writeoffStamp(status.capturedAt, timezone)}, но разнесение списаний
-          с тех пор изменилось.{" "}
-          {status.unresolved > 0
-            ? "Разнесите оставшиеся акты и пересчитайте месяц в «Зарплате»."
-            : "Пересчитайте месяц в «Зарплате»."}
-        </p>
-        {canOpenPayroll && (
-          <Button variant="outline" size="sm" className="shrink-0" asChild>
-            <Link href={payrollMonthHref(month)}>Открыть «Зарплату»</Link>
-          </Button>
-        )}
-      </div>
-    );
-
   return (
-    <p role="status" className="text-sm text-muted-foreground">
-      {status.state === "posted" ? (
-        <>
-          Удержание за {name} посчитано{" "}
-          {writeoffStamp(status.capturedAt, timezone)}
-        </>
-      ) : status.reversedAt ? (
-        <>
-          Удержание за {name} не посчитано: расчёт сторнирован{" "}
-          {writeoffStamp(status.reversedAt, timezone)}
-        </>
-      ) : (
-        <>Удержание за {name} не посчитано</>
+    <div role="status" className={warningClass}>
+      <p>
+        Удержание за {writeoffMonthName(month)} посчитано{" "}
+        {writeoffStamp(status.capturedAt, timezone)}, но списания с тех пор
+        изменились.{" "}
+        {status.unresolved > 0
+          ? "Выберите, кто платит за оставшиеся акты, и пересчитайте месяц в «Зарплате»."
+          : "Пересчитайте месяц в «Зарплате»."}
+      </p>
+      {canOpenPayroll && (
+        <Button variant="outline" size="sm" className="shrink-0" asChild>
+          <Link href={payrollMonthHref(month)}>Открыть «Зарплату»</Link>
+        </Button>
       )}
-      {payroll && <> · {payroll}</>}
-    </p>
+    </div>
   );
 }

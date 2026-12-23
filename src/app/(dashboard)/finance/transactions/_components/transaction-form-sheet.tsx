@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Trash2, Undo2 } from "lucide-react";
@@ -26,6 +26,7 @@ import {
 } from "@/lib/finance/transactions";
 import { formatDayMonth } from "@/lib/format/date";
 import type { AmountRoundingScale } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { cn } from "@/lib/utils";
 import type {
   BankAccountRow,
@@ -243,30 +244,33 @@ export function TransactionFormSheet({
       : mode.kind === "create"
         ? `create:${mode.copyOf?.id ?? ""}`
         : "closed";
-  useEffect(() => {
+  // Форма заполняется при открытии, а не при каждом обновлении списков. И сразу
+  // при рендере, а не эффектом: иначе панель на миг показывала бы пустую сумму
+  // и первый счёт вместо данных операции.
+  const [filledKey, setFilledKey] = useState("closed");
+  if (filledKey !== formKey) {
+    setFilledKey(formKey);
     if (mode.kind === "closed") {
       setLocalAccounts([]);
-      return;
+    } else {
+      const initial =
+        mode.kind === "edit"
+          ? formFromTransaction(mode.transaction, timeZone)
+          : mode.copyOf
+            ? { ...formFromTransaction(mode.copyOf, timeZone), date: todayIso() }
+            : emptyForm(mode.type, bankAccountsProp, preferredAccountId, preferredVenueId);
+      setForm(initial);
+      autofill.reset(
+        initial,
+        mode.kind === "create" && !mode.copyOf ? (preferredVenueId ?? null) : null,
+        initial.description,
+      );
+      setPendingFiles([]);
+      setErrors({});
+      setServerError(null);
+      setDirty(false);
     }
-    const initial =
-      mode.kind === "edit"
-        ? formFromTransaction(mode.transaction, timeZone)
-        : mode.copyOf
-          ? { ...formFromTransaction(mode.copyOf, timeZone), date: todayIso() }
-          : emptyForm(mode.type, bankAccountsProp, preferredAccountId, preferredVenueId);
-    setForm(initial);
-    autofill.reset(
-      initial,
-      mode.kind === "create" && !mode.copyOf ? (preferredVenueId ?? null) : null,
-      initial.description,
-    );
-    setPendingFiles([]);
-    setErrors({});
-    setServerError(null);
-    setDirty(false);
-    // Форма заполняется при открытии, а не при каждом обновлении списков.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formKey]);
+  }
 
   const patch = (next: Partial<FormState>) => {
     setForm((f) => ({ ...f, ...next }));
@@ -460,17 +464,17 @@ export function TransactionFormSheet({
   // ─── Шапка ────────────────────────────────────────────────────────────────
 
   const title = tx
-    ? `${TYPE_LABEL[tx.type]} №${tx.public_id}`
+    ? `${TYPE_LABEL[tx.type]} ${docNumber(tx.public_id)}`
     : mode.kind === "create" && mode.copyOf
       ? "Копия операции"
       : NEW_TYPE_TITLE[form.type];
   const description = tx
     ? [
         `Создана ${formatDayMonth(tx.created_at) ?? ""}`.trim(),
-        tx.source !== "manual" ? SOURCE_LABEL[tx.source] : null,
+        tx.source !== "manual" ? `источник: ${SOURCE_LABEL[tx.source]}` : null,
       ]
         .filter(Boolean)
-        .join(" · ")
+        .join(", ")
     : undefined;
 
   const readOnlyReason = !tx
@@ -805,7 +809,7 @@ export function TransactionFormSheet({
         onOpenChange={(next) => {
           if (!next && !deleteBusy) setConfirmDelete(false);
         }}
-        title={tx ? `Удалить операцию №${tx.public_id}?` : "Удалить операцию?"}
+        title={tx ? `Удалить операцию ${docNumber(tx.public_id)}?` : "Удалить операцию?"}
         consequences={[
           { kind: "remove", text: "Операция пропадёт из списка, остаток счёта пересчитается" },
           { kind: "info", text: "Вернуть можно сразу кнопкой «Отменить» или позже из «Удалённых операций»" },

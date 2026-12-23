@@ -5,8 +5,8 @@
  * Палитра — общая (`StatusBadge`, design-system § «Статусные бейджи»): один
  * рецепт на обе темы, без рамки. Соседние этапы процесса не делят цвет:
  * «Назначен» синий, «В работе» янтарный, «Готов к проверке» фиолетовый,
- * «Проведен» зелёный; «На пересчёте» и «Итоги требуют проверки» — красные,
- * они требуют действия менеджера.
+ * «Проведён» зелёный. «На пересчёте» янтарный, как «В работе»: акт снова у исполнителя,
+ * проверяющему делать нечего. Красный — только «Итоги требуют проверки»: ждут решения.
  */
 
 import { StatusBadge, statusTones, type StatusTone } from "@/components/ui/status-badge";
@@ -17,7 +17,7 @@ export const INVENTORY_STATUS_LABEL: Record<string, string> = {
   in_progress: "В работе",
   ready_for_review: "Готов к проверке",
   recount_pending: "На пересчёте",
-  processed: "Проведен",
+  processed: "Проведён",
   results_blocked: "Итоги требуют проверки",
 };
 
@@ -26,7 +26,7 @@ export const INVENTORY_STATUS_TONE: Record<string, StatusTone> = {
   assigned: "info",
   in_progress: "warning",
   ready_for_review: "accent",
-  recount_pending: "danger",
+  recount_pending: "warning",
   processed: "success",
   results_blocked: "danger",
 };

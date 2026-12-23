@@ -19,6 +19,7 @@ import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { formatMoney, formatSignedMoney, signedAmountClass } from "@/lib/format/amount";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   dayInZone,
@@ -203,7 +204,7 @@ function ReconciliationRow({
           <DiffBadge diff={state.diff} currency={currency} />
         </div>
         <span className="text-[13px] tabular-nums text-muted-foreground">
-          По выписке {money(row.bank_balance, currency)} · по операциям {money(row.calculated_balance, currency)}
+          По выписке {money(row.bank_balance, currency)}, по операциям {money(row.calculated_balance, currency)}
         </span>
         {state.changedSince ? (
           <span className="text-[13px] text-amber-700 dark:text-amber-400">
@@ -479,7 +480,7 @@ function ReconciliationDrawer({
                     {period.from
                       ? `${formatDayMonth(period.from)} – ${formatDayMonth(period.to)}`
                       : `По ${formatDayMonth(period.to)}`}
-                    {search ? ` · ${countRu(search.operations, "операция", "операции", "операций")}` : ""}
+                    {search ? `, ${countRu(search.operations, "операция", "операции", "операций")}` : ""}
                   </span>
                   <Button variant="outline" size="sm" className="gap-2" asChild>
                     <Link href={transactionsSearchHref(bankAccountId, period)} target="_blank">
@@ -492,7 +493,7 @@ function ReconciliationDrawer({
                   <ul className="flex flex-col gap-1.5 text-sm">
                     {search.suspects.map((s) => (
                       <li key={s.id} className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
-                        Операция №{s.public_id} от {formatDayMonth(s.date, new Date(), timezone)} на{" "}
+                        Операция {docNumber(s.public_id)} от {formatDayMonth(s.date, new Date(), timezone)} на{" "}
                         {money(s.amount, currency)}:{" "}
                         {s.reason === "duplicate"
                           ? diff > 0

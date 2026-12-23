@@ -1,5 +1,6 @@
 /**
  * Фоновая сверка актов заведения с Quick Resto — шаг тика `/api/cron/sales-shifts`.
+ * Все виды сверяются одинаково, каждый — через порт своего вида.
  *
  *  - «Ждёт проведения» / «Проводится» старше 2 минут: документы проведены прямо в Quick
  *    Resto — акт «Проведён» (журнал от «Системы»), удалены — «Удалён», удалена часть —
@@ -10,6 +11,8 @@
  *  - Досылка: «сохранён» (отправка не записалась) и неотправленная правка — через 2 минуты,
  *    «Не отправлен» / «проверить» — не чаще раза в 10 минут (по `updated_at`, его двигает
  *    каждая попытка).
+ *  - Переработка с меткой `auto_post_by` проводится здесь, если форма не успела: дошедшая до
+ *    Quick Resto — через 2 минуты, прерванное проведение — раз в 10 минут.
  *  - Удалённые и отклонённые акты с неубранными черновиками — повтор удаления раз в 10 минут.
  *  - «Проведён» с ошибкой (отмена проведения прошла не по всем документам) — статус
  *    доводится до Quick Resto.
@@ -17,26 +20,31 @@
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
-import { loadScopedAct, removeStockActDrafts, sendStockAct } from "./send.ts";
+import { autopostStockAct } from "./autopost.ts";
+import { loadScopedAct, portForAct, removeStockActDrafts, sendStockAct } from "./send.ts";
 import {
   refreshJournalQuietly,
   withActLock,
+  type ActCommands,
   type ActFollowUp,
   type ActScope,
   type QrPort,
   type ReconcileActBrief,
   type ReconcileStore,
+  type StockActKind,
 } from "./ports.ts";
 
 /** `scope` — заведение, которое сверяется, и аккаунт его подключения Quick Resto. */
 export type ReconcileDeps = {
   db: ReconcileStore;
-  port: QrPort;
+  portFor: (kind: StockActKind) => QrPort;
   now: () => number;
   scope: ActScope;
   /** Мс: после этого момента новые акты не начинаются (дедлайн тика). */
   deadline?: number;
   followUp?: ActFollowUp;
+  /** Серверные команды проведения для актов, которые проводятся сами. */
+  autopost?: ActCommands;
 };
 
 export type ReconcileSummary = {
@@ -95,9 +103,10 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
     const docs = act.docs.filter((d) => !d.deleted);
     if (docs.length === 0 || docs.some((d) => d.qrExternalId === null)) return "none";
     summary.checked += 1;
+    const port = portForAct(deps, act);
     const states: Array<{ id: string; processed: boolean; deleted: boolean }> = [];
     for (const doc of docs) {
-      const qr = await deps.port.read(doc.qrExternalId as number);
+      const qr = await port.read(doc.qrExternalId as number);
       states.push({ id: doc.id, processed: qr.processed === true, deleted: qr.deleted === true });
     }
     // Правка не дошла до Quick Resto: прерванная правка удаляет старый черновик раньше, чем
@@ -107,24 +116,29 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
     if (states.every((s) => s.deleted)) {
       if (await deps.db.markDeletedFromQr(act)) {
         summary.deleted += 1;
-        await refreshJournalQuietly(deps.followUp, deps.scope);
+        // Журнал «Списаний» — только у списания: приготовления в нём нет.
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
       }
       return "final";
     }
     if (states.every((s) => s.processed && !s.deleted)) {
       if (await deps.db.markPostedFromQr(act)) {
         summary.posted += 1;
-        try {
-          await deps.followUp?.afterPosted({
-            accountId: act.accountId,
-            venueId: act.venueId,
-            actId: act.id,
-            qrExternalIds: docs.map((d) => d.qrExternalId as number),
-            payerPool: act.payerPool,
-            source: "quickresto",
-          });
-        } catch (error) {
-          console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+        // Журнал «Списаний» и удержание — только у списания: приготовления в нём нет.
+        if (act.kind === "writeoff") {
+          try {
+            await deps.followUp?.afterPosted({
+              accountId: act.accountId,
+              venueId: act.venueId,
+              actId: act.id,
+              qrExternalIds: docs.map((d) => d.qrExternalId as number),
+              occurredAt: act.occurredAt,
+              payerPool: act.payerPool,
+              source: "quickresto",
+            });
+          } catch (error) {
+            console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+          }
         }
       }
       return "final";
@@ -149,12 +163,13 @@ async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: Rec
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return;
     summary.checked += 1;
+    const port = portForAct(deps, act);
     const processed: boolean[] = [];
-    for (const doc of docs) processed.push((await deps.port.read(doc.qrExternalId as number)).processed === true);
+    for (const doc of docs) processed.push((await port.read(doc.qrExternalId as number)).processed === true);
     if (processed.every((p) => !p)) {
       if (await deps.db.markUnpostedFromQr(act)) {
         summary.unposted += 1;
-        await refreshJournalQuietly(deps.followUp, deps.scope);
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
       }
     } else if (processed.every((p) => p)) {
       await deps.db.clearLastError(act);
@@ -198,7 +213,14 @@ async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summa
     const r = await sendStockAct(deps, brief.id);
     if (r.status === "pending") summary.sent += 1;
     else summary.sendFailed += 1;
+    if (r.status !== "pending") return;
+  } else if (!(brief.status === "pending" && age >= SEND_AGE_MS) && !(brief.status === "posting" && age >= RETRY_MS)) {
+    return;
   }
+  if (!brief.autoPost || !deps.autopost) return;
+  const posted = await autopostStockAct({ ...deps, commands: deps.autopost }, brief.id);
+  if (posted?.ok) summary.posted += 1;
+  else if (posted) summary.errors += 1;
 }
 
 /** Сверить, дослать и подчистить акты заведения `deps.scope`. Сбой акта не останавливает остальные. */

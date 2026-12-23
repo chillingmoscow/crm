@@ -48,10 +48,10 @@ const STATUS_TONE: Record<KbReadingStatus, StatusTone> = {
 };
 
 function statusLabel(row: KbRequiredReadingStatsRow, timeZone: string): string {
-  if (row.status === "unread") return "Не прочитал";
+  if (row.status === "unread") return "Не прочитано";
   if (row.status === "reread") return "Нужно перечитать";
   const day = formatDayMonth(row.read_at, new Date(), timeZone);
-  return day ? `Прочитал ${day}` : "Прочитал";
+  return day ? `Прочитано ${day}` : "Прочитано";
 }
 
 export default async function KbRequiredReadingAdminPage({
@@ -99,7 +99,7 @@ export default async function KbRequiredReadingAdminPage({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <Link
             href={`/knowledge/${page.slug}`}
-            className="truncate text-base font-semibold transition-colors hover:text-brand"
+            className="break-words text-base font-semibold transition-colors hover:text-brand"
           >
             {title}
           </Link>
@@ -137,11 +137,17 @@ export default async function KbRequiredReadingAdminPage({
       ) : (
         <ul className="flex flex-col divide-y rounded-lg border bg-card">
           {sorted.map((row) => (
-            <li key={row.user_id} className="flex items-center gap-3 px-4 py-3">
-              <span className="min-w-0 flex-1">
+            <li
+              key={row.user_id}
+              className="flex flex-col items-start gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-3"
+            >
+              <span className="w-full min-w-0 sm:w-auto sm:flex-1">
                 <EmployeeIdentity name={row.name} role={row.roleName} avatarUrl={row.avatar_url} />
               </span>
-              <StatusBadge tone={STATUS_TONE[row.status]}>{statusLabel(row, timeZone)}</StatusBadge>
+              {/* На телефоне — второй строкой под именем, а не за счёт его ширины. */}
+              <span className="shrink-0 max-sm:pl-12">
+                <StatusBadge tone={STATUS_TONE[row.status]}>{statusLabel(row, timeZone)}</StatusBadge>
+              </span>
             </li>
           ))}
         </ul>

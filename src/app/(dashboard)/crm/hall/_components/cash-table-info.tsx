@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ReceiptText, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/actions/error-text";
 import { pluralRu } from "@/lib/format/plural";
@@ -33,9 +34,8 @@ export function CashTableInfo({
   const hall = useHall();
   const [error, setError] = useState<string | null>(null);
   const sat = closedWithOpenCheck(hall.day.openOrders, hall.day.reservations, table.id);
-  const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(order.total));
   const facts = [
-    { label: "Сумма", value: `${money} ₽` },
+    { label: "Сумма", value: formatRub(order.total) },
     ...(order.guests > 0 ? [{ label: pluralRu(order.guests, "Гость", "Гостя", "Гостей"), value: String(order.guests) }] : []),
     { label: "Открыт", value: `с ${clockIn(new Date(order.openedAt), hall.day.timezone)}` },
   ];

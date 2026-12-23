@@ -8,6 +8,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import {
   createClient,
   getCachedActiveAccountId,
+  getCachedActiveVenueId,
   getCachedPermissions,
   getCachedUser,
 } from "@/lib/supabase/server";
@@ -38,13 +39,12 @@ export type HomeContext = {
  */
 export const getHomeContext = cache(async (): Promise<HomeContext | null> => {
   const supabase = await createClient();
-  const [user, accountId, permissions, venue] = await Promise.all([
+  const [user, accountId, permissions, venueId] = await Promise.all([
     getCachedUser(),
     getCachedActiveAccountId(),
     getCachedPermissions(),
-    supabase.rpc("get_active_venue_id"),
+    getCachedActiveVenueId(),
   ]);
-  const venueId = (venue.data as string | null) ?? null;
   if (!user || !accountId || !venueId) return null;
 
   const [venueRow, settings] = await Promise.all([

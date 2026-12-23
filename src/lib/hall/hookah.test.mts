@@ -6,7 +6,6 @@ import {
   hookahCardFor,
   hookahMixError,
   hookahMixText,
-  hookahRightText,
   showHookahMark,
 } from "./hookah.ts";
 
@@ -63,9 +62,4 @@ test("карточка стола: резерв в теле важнее сле�
   assert.equal(hookahCardFor(handed, next, 1225, true), next);
   assert.equal(hookahCardFor(handed, next, 1200, true), null);
   assert.equal(hookahCardFor(null, null, 1200, true), null);
-});
-
-test("отказ права из базы — словом «резерв»", () => {
-  assert.equal(hookahRightText("Нет права менять брони"), "Нет права менять резервы");
-  assert.equal(hookahRightText("Резерв недоступен. Обновите зал"), "Резерв недоступен. Обновите зал");
 });

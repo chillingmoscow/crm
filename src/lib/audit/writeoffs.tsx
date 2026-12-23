@@ -18,11 +18,10 @@ import type { AuditEventSpec } from "./format";
 const INFO = "text-brand bg-brand/10";
 
 /** «акт списания № 15» — ссылка на карточку акта в журнале списаний. */
-function ActRef({ event, genitive = false }: { event: AuditEvent; genitive?: boolean }) {
+function ActRef({ event }: { event: AuditEvent }) {
   const number = writeoffJournalNumber(event.details.number);
   const ext = Number(event.details.externalId);
-  const noun = genitive ? "акта списания" : "акт списания";
-  const label = number ? `${noun} ${number}` : noun;
+  const label = number ? `акт списания ${number}` : "акт списания";
   if (!Number.isSafeInteger(ext) || ext <= 0)
     return <strong className="font-medium">{label}</strong>;
   return (
@@ -44,12 +43,12 @@ export const writeoffAuditSpecs: Record<string, AuditEventSpec> = {
       if (!after)
         return (
           <>
-            снял(а) разнесение <ActRef event={e} genitive />
+            отменил(а) свой выбор плательщика: <ActRef event={e} />
           </>
         );
       return (
         <>
-          разнес(ла) <ActRef event={e} />: {after}
+          выбрал(а), кто платит за <ActRef event={e} />: {after}
         </>
       );
     },
@@ -72,7 +71,7 @@ export const writeoffAuditSpecs: Record<string, AuditEventSpec> = {
       const after = writeoffJournalPayer(e.details.after) ?? "плательщик не указан";
       return (
         <>
-          разнес(ла) {count} {pluralRu(count, "акт", "акта", "актов")} списания:{" "}
+          выбрал(а), кто платит за {count} {pluralRu(count, "акт", "акта", "актов")} списания:{" "}
           {after}
         </>
       );

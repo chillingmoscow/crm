@@ -27,13 +27,14 @@ import { unwrapAction } from "@/lib/actions/result";
 const statusTone: Record<SwapDisplayStatus, StatusTone> = {
   pending: "warning",
   approved: "success",
-  rejected: "danger",
+  // Решение принято, действий не ждёт.
+  rejected: "neutral",
   cancelled: "neutral",
   voided: "neutral",
   expired: "neutral",
 };
 const answerTone = (answer: ShiftSwap["candidate_answer"]): StatusTone =>
-  answer === "accepted" ? "success" : answer === "declined" ? "danger" : "neutral";
+  answer === "accepted" ? "success" : answer === "declined" ? "warning" : "neutral";
 
 /** Последняя заявка по смене: открытая важнее решённых. */
 export function shiftSwap(swaps: ShiftSwap[], shiftId: string) {
@@ -98,7 +99,7 @@ export function SwapSection({ data, swap, shift }: { data: ScheduleData; swap: S
           </DrawerSummaryItem>
         )}
         {decider && (status === "approved" || status === "rejected") && (
-          <DrawerSummaryItem icon={<Check />} label={status === "approved" ? "Утвердил(а)" : "Отклонил(а)"}>
+          <DrawerSummaryItem icon={<Check />} label={status === "approved" ? "Утверждено" : "Отклонено"}>
             {decider}
             {swap.decision_comment && (
               <span className="block whitespace-pre-wrap text-muted-foreground">{swap.decision_comment}</span>
@@ -337,7 +338,7 @@ export function SwapRequestDrawer({
               >
                 <DrawerAvatar name={c.name} src={c.avatar_url} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{c.name}</span>
+                  <span className="block break-words text-sm font-medium">{c.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">{c.role_name}</span>
                 </span>
                 {picked === c.user_id && <Check className="size-4 shrink-0 text-brand" />}

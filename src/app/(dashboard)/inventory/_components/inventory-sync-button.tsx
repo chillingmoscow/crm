@@ -92,9 +92,11 @@ export function InventorySyncButton({ canSync, lastSyncedAt, layout = "stacked" 
         data-tip="Загрузить склады, номенклатуру и акты из Quick Resto"
         data-tip-sub={`Последняя синхронизация: ${lastSyncedText}`}
       >
-        <Button type="button" size="sm" className="h-9 min-w-44 gap-2" onClick={runSync} disabled={isPending}>
+        <Button type="button" size="sm" className="h-9 gap-2 sm:min-w-44" onClick={runSync} disabled={isPending}>
           {isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-          {isPending ? "Синхронизируем…" : "Синхронизировать"}
+          <span className="max-sm:sr-only">
+            {isPending ? "Синхронизируем…" : "Синхронизировать"}
+          </span>
         </Button>
       </span>
     );

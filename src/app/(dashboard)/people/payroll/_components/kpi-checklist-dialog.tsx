@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Money, formatRub } from "@/components/shared/money";
+import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { hasTwoDecimals, kpiItemAmount, KPI_OVERRIDE_FACTOR, kpiResult, KPI_MAX_COUNT, parseKpiOverrides, type KpiAnswers, type KpiItem, type KpiLine, type KpiOverride, type KpiOverrides, type KpiPositions } from "@/lib/payroll/kpi";
 import type { KpiMonthPerson, KpiMonthView } from "@/lib/payroll/kpi-month";
@@ -14,17 +15,12 @@ import { transferMonthLabel } from "@/lib/payroll/transfer-reason";
 import { saveKpiReview } from "../kpi-actions";
 import { PayrollDetailDialog } from "./payroll-detail-dialog";
 
-const dayLabel = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
-
 function inventoryHint(view: KpiMonthView): string {
   if (!view.inventory.length) return `Актов инвентаризации за ${transferMonthLabel(view.month)} нет`;
   const acts = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? "акт" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "акта" : "актов"}`;
-  const text = view.inventory.map((d) => `${dayLabel(d.date)} (${acts(d.count)})`).join(", ");
+  const text = view.inventory.map((d) => `${formatDayMonth(d.date)} (${acts(d.count)})`).join(", ");
   return view.inventory.some((d) => d.beforeDeadline) ? `Проведено ${text}` : `Проведено ${text} — позже 20-го`;
 }
-
-const dateTime = (iso: string) => new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 /** Пометка «изменено вручную»: что и от чего; кто и когда — для сохранённого значения. */
 function manualNote(item: KpiItem, o: KpiOverride | undefined, person: KpiMonthPerson) {
@@ -36,7 +32,7 @@ function manualNote(item: KpiItem, o: KpiOverride | undefined, person: KpiMonthP
     o.amount !== undefined ? `сумма изменена вручную (по условиям ${formatRub(kpiItemAmount(item))}${item.type === "each" ? " за каждую" : ""})` : null,
     o.counted !== undefined ? (o.counted ? "план засчитан вручную" : "план не засчитан вручную") : null,
   ].filter(Boolean).join("; ");
-  const by = same && saved.at ? ` · ${who ? `${who}, ` : ""}${dateTime(saved.at)}` : "";
+  const by = same && saved.at ? ` · ${who ? `${who}, ` : ""}${formatDayMonthTime(saved.at)}` : "";
   return <p className="text-[13px] text-amber-700 dark:text-amber-400">{parts.charAt(0).toUpperCase() + parts.slice(1)}{by}</p>;
 }
 
@@ -78,7 +74,7 @@ function AmountEditor({ item, value, disabled, onChange }: {
             autoFocus
             aria-label={`${item.label}: сумма`}
             aria-invalid={invalid || undefined}
-            className="h-8 w-28 text-base sm:text-sm"
+            className="h-10 w-28 text-base sm:h-8 sm:text-sm"
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -99,7 +95,7 @@ function AmountEditor({ item, value, disabled, onChange }: {
               type="button"
               size="icon"
               variant="ghost"
-              className="size-6"
+              className="size-10 sm:size-6"
               aria-label={`Изменить сумму: ${item.label}`}
               onClick={() => { setText(String(shown)); setEditing(true); }}
             >
@@ -107,7 +103,7 @@ function AmountEditor({ item, value, disabled, onChange }: {
             </Button>
           )}
           {value !== undefined && !disabled && (
-            <Button type="button" size="icon" variant="ghost" className="size-6" aria-label={`Вернуть сумму из условий: ${item.label}`} onClick={() => onChange(undefined)}>
+            <Button type="button" size="icon" variant="ghost" className="size-10 sm:size-6" aria-label={`Вернуть сумму из условий: ${item.label}`} onClick={() => onChange(undefined)}>
               <RotateCcw className="size-3.5" />
             </Button>
           )}
@@ -198,7 +194,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       return { lines: [], total: 0, error: e instanceof Error ? e.message : "Проверьте ответы" };
     }
   }, [person.items, answers, view.plan, overrides]);
-  const blocked = view.blocked ?? person.blocked;
+  const blocked = view.blocked;
   const readOnly = !view.canSave || Boolean(blocked);
   const line = (id: string) => result.lines.find((l) => l.id === id);
   const inventoryItem = person.items.find((i) => i.type === "done" && /инвентар/i.test(i.label));
@@ -231,8 +227,8 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       open={open}
       onOpenChange={(v) => { if (!busy) onOpenChange(v); }}
       title={`Итоги KPI за ${transferMonthLabel(view.month)}`}
-      description="Отметьте, что выполнено. Сумму пункта и зачёт плана можно изменить вручную. Итог уйдёт надбавкой во вторую выплату"
-      employee={{ name: person.name, role: person.since ? `${person.roleName} с ${dayLabel(person.since)}` : person.roleName, avatarUrl: person.avatarUrl }}
+      description={`Отметьте, что выполнено. Сумму пункта и зачёт плана можно изменить вручную. Итог уйдёт надбавкой ${person.note ? "в следующую выплату" : "во вторую выплату"}`}
+      employee={{ name: person.name, role: person.since ? `${person.roleName} с ${formatDayMonth(person.since)}` : person.roleName, avatarUrl: person.avatarUrl }}
       amount={<Money value={result.total} />}
       amountLabel="Итог KPI"
       footer={
@@ -246,9 +242,11 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
         </div>
       }
     >
-      {blocked && <p role="status" className="text-sm text-muted-foreground">{blocked}</p>}
+      {(blocked ?? (readOnly ? null : person.note)) && (
+        <p role="status" className="mb-4 rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">{blocked ?? person.note}</p>
+      )}
       {person.manual.length > 0 && (
-        <p role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+        <p role="alert" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
           Уже начислено вручную: {person.manual.map((m) => `${formatRub(m.amount)} «${m.reason}»`).join(", ")} — проверьте, чтобы не заплатить дважды
         </p>
       )}
@@ -344,7 +342,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       {result.error && <p role="alert" className="text-sm text-destructive">{result.error}</p>}
       {person.review && (
         <p className="text-[13px] text-muted-foreground">
-          Сохранено {new Date(person.review.savedAt).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}
+          Сохранено {formatDayMonthTime(person.review.savedAt)}
           {person.review.savedBy ? ` · ${person.review.savedBy}` : ""}
         </p>
       )}

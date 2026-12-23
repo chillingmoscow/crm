@@ -1,4 +1,5 @@
 "use client";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
   officialAccountSelectable,
@@ -7,6 +8,7 @@ import {
 } from "@/lib/payroll/payment-journal";
 import { canChangeOfficialAccount, checkingBanks } from "@/lib/payroll/official-payment";
 import { officialPaymentLabel } from "@/lib/payroll/official";
+import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -90,9 +92,7 @@ export function PayrollPaymentsTable({
         cell: ({ row }) =>
           id === "date" ? (
             <time dateTime={row.original.date} className="whitespace-nowrap">
-              {new Date(row.original.date).toLocaleDateString("ru-RU", {
-                timeZone: data.timezone,
-              })}
+              {formatDateCell(row.original.date, data.timezone)}
             </time>
           ) : id === "amount" ? (
             <Money value={row.original.amount} className="font-semibold" />
@@ -101,6 +101,7 @@ export function PayrollPaymentsTable({
               name={row.original.employee}
               role={row.original.roleName}
               avatarUrl={row.original.avatarUrl}
+              tone={row.original.tone}
             />
           ) : id === "status" ? (
             <span className="inline-flex items-center gap-2">
@@ -153,6 +154,20 @@ export function PayrollPaymentsTable({
         label="Выплаты"
         rows={rows}
         onRow={(row) => setSelectedId(row.id)}
+        // Момент выплаты — в дату заведения: ночная выдача чаевых по UTC ещё «вчера».
+        mobileDate={(row) => new Date(row.date).toLocaleDateString("sv-SE", { timeZone: data.timezone })}
+        mobileRow={(row) => ({
+          media: <PersonAvatar src={row.avatarUrl} name={row.employee} tone={row.tone} />,
+          title: row.employee,
+          value: <Money value={row.amount} />,
+          meta: [
+            row.kind,
+            row.bonus ? "премия" : null,
+            row.official ? officialPaymentLabel(row.agency).toLocaleLowerCase("ru") : null,
+          ],
+          // «Проведена» — обычное состояние: бейдж только у удалённых.
+          status: row.posted ? null : <PaymentStatus posted={row.posted} />,
+        })}
         columns={columns}
         labels={labels}
         numeric={numeric}
@@ -361,6 +376,7 @@ export function PaymentDetails({
         name: row.employee,
         role: row.roleName,
         avatarUrl: row.avatarUrl,
+        tone: row.tone,
       }}
       amount={<Money value={row.amount} fraction />}
       amountLabel={row.agency ? "Получено через агентство" : "Выдано сотруднику"}

@@ -41,7 +41,7 @@ import {
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
 import { formatDayMonth } from "@/lib/format/date";
-import { countRu } from "@/lib/format/plural";
+import { countRu, pluralRu } from "@/lib/format/plural";
 import {
   buildStatisticsRows,
   type StatisticsRow,
@@ -262,7 +262,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
         enableHiding: false,
         cell: ({ row }) => {
           const r = row.original;
-          const sub = `${countRu(r.native!.shifts, "смена", "смены", "смен")}${r.native!.preliminary ? ` · предварительных ${r.native!.preliminary}` : ""}`;
+          const sub = `${countRu(r.native!.shifts, "смена", "смены", "смен")}${r.native!.preliminary ? `, предварительных ${r.native!.preliminary}` : ""}`;
           return (
             <div className="min-w-0">
               <button
@@ -413,7 +413,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       setData(next);
       setRefreshOpen(false);
       toast.success(
-        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}${queued.skipped ? ` · ещё ${queued.skipped} уже обновляются` : ""}`,
+        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}${queued.skipped ? `, ещё ${queued.skipped} уже ${pluralRu(queued.skipped, "обновляется", "обновляются", "обновляются")}` : ""}`,
       );
     } catch (e) {
       toast.error(salesErrorText(e instanceof Error ? e.message : null, "Не удалось запросить отчёты"));
@@ -528,6 +528,14 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       <TablePageHeader
         title="Статистика"
         count={isFiltered ? `${rows.length} из ${months.length}` : months.length}
+        period={
+          <StatisticsPeriodButton
+            value={period}
+            onChange={setPeriod}
+            months={monthOptions}
+            currentMonth={currentMonth}
+          />
+        }
         actions={
           <TableControls
             search={{
@@ -584,15 +592,10 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
             }
             primaryActions={
               <>
-                <StatisticsPeriodButton
-                  value={period}
-                  onChange={setPeriod}
-                  months={monthOptions}
-                  currentMonth={currentMonth}
-                />
                 <Button size="sm" variant="outline" onClick={() => setPlanMonth(currentMonth)}>
                   <Target className="size-4" />
-                  План продаж
+                  <span className="sm:hidden">План</span>
+                  <span className="hidden sm:inline">План продаж</span>
                 </Button>
                 {reportsButton}
               </>
@@ -640,8 +643,8 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
               <li key={r.id}>
                 <span className="first-letter:uppercase">
                   {monthLabel(r.month.slice(0, 7))}
-                </span>{" "}
-                · {reportKinds[r.kind] ?? "Отчёт"}:{" "}
+                </span>
+                , {reportKinds[r.kind] ?? "Отчёт"}:{" "}
                 {salesErrorText(r.last_error)}
               </li>
             ))}
@@ -709,7 +712,27 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
             numeric={valueColumns}
             onRowClick={(row) => router.push(shiftHref(row.original.month))}
             empty={null}
-            mobile={{ label: "Карточки месяцев", nameColumn: "month" }}
+            mobile={{
+              label: "Карточки месяцев",
+              nameColumn: "month",
+              row: (r) => {
+                const turnover = r.values.turnover?.value ?? null;
+                const plan = plans.get(r.month)?.turnover ?? null;
+                return {
+                  title: monthLabel(r.month),
+                  value: <Money value={turnover} />,
+                  meta: [
+                    r.native ? countRu(r.native.shifts, "смена", "смены", "смен") : null,
+                    plan && turnover !== null ? `план ${Math.round((turnover / plan) * 100)}%` : null,
+                    r.native?.errors ? (
+                      <span className="text-amber-700 dark:text-amber-400">{`ошибок обновления: ${r.native.errors}`}</span>
+                    ) : r.native?.preliminary ? (
+                      "предварительно"
+                    ) : null,
+                  ],
+                };
+              },
+            }}
           />
         </>
       )}

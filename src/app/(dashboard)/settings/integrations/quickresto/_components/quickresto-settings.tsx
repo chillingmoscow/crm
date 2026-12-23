@@ -20,10 +20,10 @@ export function QuickRestoSettings({ accountId, connection, bot, sync, venues, a
   const working = connection?.status === "active" && !!connection.last_tested_at;
   const [mode, setMode] = useState<"view" | "connect" | "import">(working ? "view" : "connect");
   const status = working ? "Работает" : connection?.status === "disabled" ? "Выключено" : connection ? "Требует внимания" : "Не настроено";
-  const flow = <div className="flex justify-center"><QuickRestoIntegrationFlow key={mode} accountId={accountId}
+  const flow = <QuickRestoIntegrationFlow key={mode} accountId={accountId}
     initialLogin={connection?.login ?? ""} initialConnectionId={connection?.id ?? null} initialBackOfficeLogin={connection?.backoffice_login ?? ""}
     initialBotRoleExternalId={bot.role} initialBotEmployeeExternalId={bot.employee}
-    initialStep={mode === "import" ? 5 : 1} onExit={working ? () => setMode("view") : undefined} /></div>;
+    initialStep={mode === "import" ? 5 : 1} onExit={working ? () => setMode("view") : undefined} />;
 
   return <IntegrationLayout provider="quickresto" title="Quick Resto"
     status={<IntegrationStatus tone={working ? "success" : connection && connection.status !== "disabled" ? "warning" : "neutral"}>{status}</IntegrationStatus>}
@@ -35,9 +35,9 @@ export function QuickRestoSettings({ accountId, connection, bot, sync, venues, a
         {mode === "view" && connection ? <>
           <IntegrationSection title="Учётные записи" actions={<Button variant="outline" size="sm" onClick={() => setMode("connect")}><RefreshCcw className="size-4" />Переподключить</Button>}>
             <IntegrationFacts items={[
-              { label: "Чтение данных", value: <>{connection.login}<span className="text-muted-foreground"> · проверено <LocalDateTime value={connection.last_tested_at} /></span></> },
+              { label: "Чтение данных", value: <>{connection.login}<span className="block text-[13px] text-muted-foreground">Проверено <LocalDateTime value={connection.last_tested_at} variant="dayTime" /></span></> },
               { label: "Бэк-офис (проведение актов)", value: connection.backoffice_login
-                ? <>{connection.backoffice_login}{connection.backoffice_last_tested_at ? <span className="text-muted-foreground"> · проверено <LocalDateTime value={connection.backoffice_last_tested_at} /></span> : null}</>
+                ? <>{connection.backoffice_login}{connection.backoffice_last_tested_at ? <span className="block text-[13px] text-muted-foreground">Проверено <LocalDateTime value={connection.backoffice_last_tested_at} variant="dayTime" /></span> : null}</>
                 : <span className="text-muted-foreground">Не настроен</span> },
             ]} />
           </IntegrationSection>

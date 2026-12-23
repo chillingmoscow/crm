@@ -3,6 +3,7 @@
 import { createContext, useContext } from "react";
 import { Archive, ArchiveRestore, Check, ChevronDown } from "lucide-react";
 
+import { formatDateCell } from "@/lib/format/date";
 import { cn } from "@/lib/utils";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { statusTones } from "@/components/ui/status-badge";
@@ -571,11 +572,6 @@ function relativeTime(iso: string, now: number, timeZone?: string): string {
   if (hours < 24) return `${hours} ч назад`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days} дн назад`;
-  return new Date(iso).toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone,
-  });
+  return formatDateCell(iso, timeZone, { now: new Date(now) }) ?? "";
 }
 

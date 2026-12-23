@@ -63,12 +63,12 @@ export function safeLink(value: string) {
     return null;
   }
 }
-const ZONE = "Europe/Moscow";
+export const ZONE = "Europe/Moscow";
 const yearOf = (d: Date) =>
   new Intl.DateTimeFormat("ru-RU", { year: "numeric", timeZone: ZONE }).format(d);
 /**
  * Даты модуля по DS («Деньги, числа, даты»): в карточке и ленте — «17 ноября»
- * (год только если не текущий), в ячейке таблицы — `ДД.ММ.ГГГГ`.
+ * (год только если не текущий). В ячейке таблицы — общий `formatDateCell`.
  */
 export function dateLabel(value: string) {
   const d = new Date(value);
@@ -80,14 +80,6 @@ export function dateLabel(value: string) {
   })
     .format(d)
     .replace(/\s*г\.$/, "");
-}
-export function dateCell(value: string) {
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone: ZONE,
-  }).format(new Date(value));
 }
 /** «17 ноября, 14:03» — время события без секунд. */
 export function dateTimeLabel(value: string) {

@@ -20,6 +20,7 @@ import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { amountsError } from "@/lib/format/amount-expression";
 import type { RuleDirectories } from "@/lib/finance/posting-rules/context";
 import {
   createPostingRule,
@@ -158,7 +159,11 @@ export function RuleSheet({
   };
 
   const save = () => {
-    setError(null);
+    const amounts = amountsError(
+      ...draft.conditions.flatMap((c) => (c.field === "amount" ? [c.min, c.max] : [])),
+    );
+    setError(amounts);
+    if (amounts) return;
     const payload = {
       name: draft.name,
       enabled: rule?.enabled ?? true,

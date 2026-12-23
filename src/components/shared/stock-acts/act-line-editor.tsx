@@ -1,238 +1,211 @@
 "use client";
 
-import { useId } from "react";
-import { Camera, ImagePlus, Loader2, Trash2, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Field, RequiredMark } from "@/components/ui/field";
-import { fileLabelFocusClass } from "@/components/ui/field-styles";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { OptionSelect } from "@/components/ui/option-select";
 import {
-  MAX_PHOTOS_PER_LINE,
+  componentShort,
+  COOKING_ISSUE_TEXT,
+  formatComponentQuantity,
+  PREVIEW_PENDING_TEXT,
+  lineQuantity,
   quantityHint,
   type ActFormLine,
-  type ActFormReason,
+  type ActKind,
+  type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
-import { ProductPhoto, ProductPicker } from "./product-picker";
+import { formatSmall, smallUnit } from "@/lib/stock/acts/processing";
+import { ProductKindLine } from "./product-kind";
+import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 /**
- * Строка акта: позиция (поиск с фото), количество в единице позиции, причина (только
- * видимые), «По моей вине», фото с камеры или из файла. Чего не хватает для отправки, форма
- * пишет одной строкой у кнопки «Отправить».
+ * Строка акта, как в чеке: фото и название, справа — сколько, единица прямо в поле. У
+ * приготовления ниже — что спишется по техкарте, у переработки — граммы и остаток склада
+ * «откуда». Причина и фото — на весь акт, в форме.
+ * Позицию не меняют: убирают строку и находят другую.
  */
 export function ActLineEditor({
-  index,
+  kind,
   line,
-  venueId,
-  reasons,
-  reasonsLoading,
-  uploading,
-  photoError,
+  composition,
+  stock,
+  onRecompute,
   disabled,
-  canRemove,
+  focusQuantity,
   onChange,
   onRemove,
-  onAddPhotos,
+  onOpenPhoto,
 }: {
-  index: number;
+  kind: ActKind;
   line: ActFormLine;
-  venueId: string;
-  reasons: ActFormReason[];
-  reasonsLoading: boolean;
-  /** Сколько фото строки сейчас загружается. */
-  uploading: number;
-  photoError: string | null;
+  /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
+  composition: CookingLinePreview | "pending" | null;
+  /** Переработка: сколько на складе «откуда»; null — неизвестно или не про неё. */
+  stock: number | null;
+  /** Посчитать состав заново (после отказа строки: техкарту могли поправить). */
+  onRecompute: () => void;
   disabled: boolean;
-  canRemove: boolean;
+  /** Строку только что добавили: курсор — в количестве, число выделено. */
+  focusQuantity: boolean;
   onChange: (next: ActFormLine) => void;
   onRemove: () => void;
-  onAddPhotos: (files: File[]) => void;
+  onOpenPhoto: (photo: ViewedPhoto) => void;
 }) {
-  const id = useId();
-  const reason = reasons.find((r) => r.externalId === line.reasonExternalId) ?? null;
-  const photoRequired = reason?.photoRequired ?? false;
-  const unit = line.product?.unitName ?? null;
-  const roomForPhotos = MAX_PHOTOS_PER_LINE - line.photos.length - uploading;
+  const name = line.product?.name ?? "Позиция";
+  const small = kind === "processing" ? smallUnit(line.product?.unitName ?? null) : null;
+  const unit = small?.label ?? line.product?.unitName ?? null;
+  const hint = kind === "processing" ? null : quantityHint(unit, line.quantity);
+  const quantity = lineQuantity(kind, line);
+  const short = stock !== null && quantity !== null && quantity > stock;
 
-  const pickFiles = (list: FileList | null) => {
-    const files = list ? [...list].slice(0, Math.max(0, roomForPhotos)) : [];
-    if (files.length) onAddPhotos(files);
-  };
-  const fileButton = cn(buttonVariants({ variant: "outline", size: "sm" }), fileLabelFocusClass, "cursor-pointer");
+  const quantityRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusQuantity) return;
+    quantityRef.current?.focus({ preventScroll: true });
+    quantityRef.current?.select();
+    // Только при появлении строки: дальше курсором распоряжается человек.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
-    <section aria-label={`Позиция ${index + 1}`} className="space-y-4 py-5 first:pt-0 last:pb-0">
-      <header className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold leading-snug">Позиция {index + 1}</h3>
-        {canRemove && (
+    <li aria-label={name} className="motion-rise space-y-3 py-3 first:pt-0">
+      <div className="flex min-w-0 items-start gap-3">
+        {/* В переработке десятки табаков, и фото у них обычно нет: заглушки только съели бы ширину. */}
+        {(kind !== "processing" || line.product?.photoUrl) && (
+          <PhotoButton
+            url={line.product?.photoUrl ?? null}
+            fullUrl={line.product?.photoFullUrl}
+            name={name}
+            kind={line.product?.kind}
+            className="size-12"
+            onOpen={onOpenPhoto}
+          />
+        )}
+        <div className="min-w-0 flex-1 pt-0.5">
+          <p className="break-words text-sm font-medium">{name}</p>
+          {kind !== "processing" ? (
+            <ProductKindLine kind={line.product?.kind ?? null} rest={[line.product?.groupName]} className="text-xs" />
+          ) : (
+            stock !== null && (
+              <p
+                className={cn(
+                  "mt-0.5 flex items-start gap-1 text-[13px] tabular-nums",
+                  short ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                )}
+              >
+                {short && <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
+                На складе {short ? "только " : ""}
+                {formatSmall(stock, line.product?.unitName ?? null)}
+              </p>
+            )
+          )}
+        </div>
+        {/* На телефоне корзина под количеством, иначе названию не хватает ширины. */}
+        <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-1 gap-y-0.5">
+          <div className="relative col-span-2 sm:col-span-1">
+            <Input
+              ref={quantityRef}
+              aria-label={`Количество: ${name}${unit ? `, ${unit}` : ""}`}
+              aria-required
+              inputMode={small ? "numeric" : "decimal"}
+              autoComplete="off"
+              enterKeyHint="done"
+              placeholder="0"
+              value={line.quantity}
+              disabled={disabled}
+              onChange={(e) => onChange({ ...line, quantity: e.target.value.slice(0, 12) })}
+              className={cn("w-28 text-right font-medium tabular-nums", (unit ?? "").length > 3 ? "pr-14" : "pr-10")}
+            />
+            <span className="pointer-events-none absolute inset-y-0 right-3 flex max-w-10 items-center truncate text-sm text-muted-foreground">
+              {unit ?? "ед."}
+            </span>
+          </div>
+          <p className="col-start-1 row-start-2 text-right text-xs tabular-nums text-muted-foreground">{hint}</p>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="touch-target size-8 text-destructive hover:text-destructive"
-            aria-label={`Убрать позицию ${index + 1}`}
+            className="touch-target col-start-2 row-start-2 size-8 text-muted-foreground hover:text-destructive sm:row-start-1 sm:size-9"
+            aria-label={`Убрать позицию: ${name}`}
             data-tip="Убрать позицию"
             disabled={disabled}
             onClick={onRemove}
           >
             <Trash2 />
           </Button>
-        )}
-      </header>
+        </div>
+      </div>
+      {kind === "cooking" && composition && (
+        <CookingComposition composition={composition} disabled={disabled} onRecompute={onRecompute} />
+      )}
+    </li>
+  );
+}
 
-      {line.product ? (
-        <div className="flex min-w-0 items-center gap-3">
-          <ProductPhoto url={line.product.photoUrl} name={line.product.name} />
-          <div className="min-w-0 flex-1">
-            <p className="break-words text-sm font-medium">{line.product.name}</p>
-            <p className="text-[13px] text-muted-foreground">
-              {[line.product.groupName, line.product.unitName].filter(Boolean).join(" · ") || "Без категории"}
-            </p>
-          </div>
+/**
+ * «Спишется по техкарте:» — компоненты с количеством в своей единице. Если на складе меньше,
+ * чем спишется, у компонента жёлтая пометка с остатком: отправить и провести это не мешает.
+ * Отказ строки (нет техкарты, не связана с Quick Resto, нельзя приготовить) — красным, с
+ * «Пересчитать»: техкарту или номенклатуру могли поправить, пока форма открыта.
+ */
+function CookingComposition({
+  composition,
+  disabled,
+  onRecompute,
+}: {
+  composition: CookingLinePreview | "pending";
+  disabled: boolean;
+  onRecompute: () => void;
+}) {
+  if (composition === "pending")
+    return (
+      <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+        {PREVIEW_PENDING_TEXT}
+      </p>
+    );
+  if (composition.issue)
+    return (
+      <div role="alert" className="flex items-start gap-2 text-[13px] text-destructive">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span>{COOKING_ISSUE_TEXT[composition.issue]}</span>
           <button
             type="button"
-            className="shrink-0 text-[13px] text-brand disabled:opacity-50"
+            className="text-brand hover:underline disabled:opacity-50"
             disabled={disabled}
-            onClick={() => onChange({ ...line, product: null })}
+            onClick={onRecompute}
           >
-            Изменить
+            Пересчитать
           </button>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <ProductPicker
-            venueId={venueId}
-            disabled={disabled}
-            onPick={(product) => onChange({ ...line, product })}
-          />
-        </div>
-      )}
-
-      <Field
-        label="Количество"
-        required
-        hint={quantityHint(unit) ?? undefined}
-      >
-        {(control) => (
-          <div className="flex items-center gap-3">
-            <Input
-              {...control}
-              aria-required
-              inputMode="decimal"
-              autoComplete="off"
-              enterKeyHint="done"
-              value={line.quantity}
-              disabled={disabled}
-              onChange={(e) => onChange({ ...line, quantity: e.target.value.slice(0, 12) })}
-              className="w-32 tabular-nums"
-            />
-            <span className="min-w-0 text-sm text-muted-foreground">{unit ?? "—"}</span>
-          </div>
-        )}
-      </Field>
-
-      <Field
-        label="Причина"
-        required
-      >
-        {(control) => (
-          <OptionSelect
-            {...control}
-            aria-required
-            value={line.reasonExternalId === null ? "" : String(line.reasonExternalId)}
-            onValueChange={(v) => onChange({ ...line, reasonExternalId: v ? Number(v) : null })}
-            placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
-            disabled={disabled || reasonsLoading || reasons.length === 0}
-            options={reasons.map((r) => ({ value: String(r.externalId), label: r.title }))}
-          />
-        )}
-      </Field>
-
-      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm">
-        <Checkbox
-          checked={line.myFault}
-          disabled={disabled}
-          onCheckedChange={(v) => onChange({ ...line, myFault: v === true })}
-        />
-        По моей вине
-      </label>
-
-      <div className="space-y-2">
-        <Label id={`${id}-photos`}>
-          Фото
-          {photoRequired && <RequiredMark />}
-        </Label>
-        {(line.photos.length > 0 || uploading > 0) && (
-          <ul className="flex flex-wrap gap-2" aria-labelledby={`${id}-photos`}>
-            {line.photos.map((p, i) => (
-              <li key={p.fileId} className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media */}
-                <img src={p.url} alt={`Фото ${i + 1}`} className="size-16 rounded-lg bg-muted object-cover" />
-                <button
-                  type="button"
-                  aria-label={`Убрать фото ${i + 1}`}
-                  data-tip="Убрать фото"
-                  disabled={disabled}
-                  onClick={() => onChange({ ...line, photos: line.photos.filter((x) => x.fileId !== p.fileId) })}
-                  className="touch-target absolute -right-1.5 -top-1.5 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </li>
-            ))}
-            {Array.from({ length: uploading }, (_, i) => (
-              <li
-                key={`up-${i}`}
-                className="flex size-16 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-                aria-label="Фото загружается"
-              >
-                <Loader2 className="size-4 animate-spin" />
-              </li>
-            ))}
-          </ul>
-        )}
-        {roomForPhotos > 0 && (
-          <div className="flex flex-wrap gap-2">
-            <label className={fileButton}>
-              <Camera />
-              Сфотографировать
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="sr-only"
-                disabled={disabled}
-                onChange={(e) => {
-                  pickFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            <label className={fileButton}>
-              <ImagePlus />
-              Выбрать фото
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                className="sr-only"
-                disabled={disabled}
-                onChange={(e) => {
-                  pickFiles(e.target.files);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          </div>
-        )}
-        {photoError && (
-          <p role="alert" className="text-xs text-destructive">{photoError}</p>
-        )}
+        </p>
       </div>
-    </section>
+    );
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <p className="text-[13px] text-muted-foreground">Спишется по техкарте:</p>
+      <ul className="space-y-1.5">
+        {composition.components.map((c, i) => {
+          const short = componentShort(c);
+          return (
+            <li key={`${c.name}-${i}`} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+              <span className="min-w-0 break-words">{c.name}</span>
+              <span className="shrink-0 text-right tabular-nums">
+                {formatComponentQuantity(c.quantity, c.unitName)}
+                {short && (
+                  <span className="flex items-center justify-end gap-1 text-[13px] text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                    на складе {formatComponentQuantity(c.storeQuantity, c.unitName)}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

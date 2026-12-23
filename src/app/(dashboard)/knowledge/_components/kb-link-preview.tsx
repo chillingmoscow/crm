@@ -200,8 +200,8 @@ function PagePreviewBody({ data }: { data: KbPagePreview }) {
         <KbPageIcon icon={data.icon} color={data.icon_color} size={16} />
       </span>
       <div className="flex-1 flex flex-col gap-1 min-w-0">
-        <div className="flex items-center gap-1.5 text-sm font-medium text-foreground truncate">
-          <span className="truncate">{data.title || "Без названия"}</span>
+        <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+          <span className="line-clamp-2 min-w-0 break-words">{data.title || "Без названия"}</span>
           {data.is_locked && (
             <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Заблокирована" />
           )}
@@ -217,7 +217,7 @@ function PagePreviewBody({ data }: { data: KbPagePreview }) {
         </p>
         {data.reading_minutes !== null && (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-            <Clock className="size-3.5" />≈ {data.reading_minutes} мин
+            <Clock className="size-3.5" />около {data.reading_minutes} мин
           </span>
         )}
       </div>
@@ -235,7 +235,7 @@ function StaffPreviewBody({ data }: { data: KbStaffPreview }) {
         interactive={false}
       />
       <div className="flex-1 flex flex-col min-w-0">
-        <span className="text-sm font-medium text-foreground truncate">
+        <span className="line-clamp-2 break-words text-sm font-medium text-foreground">
           {data.full_name || "Без имени"}
         </span>
         {data.role_name && (

@@ -50,8 +50,10 @@ import {
   useTableState,
   type TableStateColumn,
 } from "@/components/shared/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { formatDateCell } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   formatSignedMoney,
@@ -123,10 +125,9 @@ const reviewerLock = (row: DocumentListRow) =>
 const REALTIME_REFRESH_DELAY_MS = 400;
 /** Как часто перечитывать список, пока какой-то акт создаётся. */
 const CREATION_REFRESH_MS = 4000;
-// v2: служебные столбцы (выбор, «⋯») больше не хранятся в настройках, а
-// ширины по умолчанию пересчитаны под общий каркас — старые сохранённые
-// ширины сжимали «Номер» до многоточия.
-const TABLE_ID = "documents.list.v2";
+// v3: дата ушла в заголовок группы, склад — под номер, ширину получили люди и статус.
+// Со старыми сохранёнными ширинами их имена и статусы оставались бы обрезаны.
+const TABLE_ID = "documents.list.v3";
 
 /** Подписи столбцов: шапка, «Столбцы», сортировка, поля карточек на телефоне. */
 const LABELS: Record<string, string> = {
@@ -146,16 +147,18 @@ const LABELS: Record<string, string> = {
  * (design-system § «Ширина столбца не уже его заголовка»).
  */
 const DATA_COLUMNS: Array<{ id: string; size: number; min: number; hidden?: boolean; fixed?: boolean }> = [
-  { id: "document_number", size: 150, min: 120, fixed: true },
+  { id: "document_number", size: 140, min: 120, fixed: true },
+  // Виден, только когда список не сгруппирован по дате: иначе она в заголовке группы.
   { id: "invoice_date", size: 110, min: 96 },
-  { id: "status", size: 190, min: 120 },
-  { id: "store_title", size: 160, min: 96 },
-  { id: "comment", size: 200, min: 120 },
-  { id: "results", size: 130, min: 96 },
+  { id: "status", size: 230, min: 120 },
+  // По умолчанию скрыт: склад стоит под номером акта.
+  { id: "store_title", size: 160, min: 96, hidden: true },
+  { id: "assigned_to", size: 245, min: 116 },
+  { id: "reviewer_id", size: 245, min: 116 },
+  { id: "results", size: 120, min: 96 },
   // По умолчанию скрыт: это другая метрика, чем «Итоги» (см. ячейку).
   { id: "qr_results", size: 170, min: 150, hidden: true },
-  { id: "assigned_to", size: 180, min: 116 },
-  { id: "reviewer_id", size: 180, min: 116 },
+  { id: "comment", size: 150, min: 120 },
 ];
 
 const STATE_COLUMNS: TableStateColumn[] = DATA_COLUMNS.map((column) => ({
@@ -199,6 +202,8 @@ type Props = {
   canManage: boolean;
   canSync: boolean;
   canViewResults: boolean;
+  /** Кто открывает итоги своих проведённых актов без права на итоги (исполнитель); иначе null. */
+  ownResultsFor: string | null;
   /** Доступ к разделу «Сотрудники» (people.view_staff) → исполнитель/
    *  проверяющий завершённого акта становятся ссылкой на страницу сотрудника. */
   canViewStaff: boolean;
@@ -223,6 +228,7 @@ export function DocumentsTable({
   canManage,
   canSync,
   canViewResults,
+  ownResultsFor,
   canViewStaff,
   amountRoundingScale,
 }: Props) {
@@ -243,6 +249,7 @@ export function DocumentsTable({
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const isPhone = useIsMobile();
 
   // ── URL sync ───────────────────────────────────────────────
   const updateUrl = useCallback(
@@ -369,7 +376,7 @@ export function DocumentsTable({
       } else if (e.key === "Enter") {
         if (focusedIndex >= 0 && focusedIndex <= lastIndex) {
           e.preventDefault();
-          router.push(getDocHref(rows[focusedIndex], canViewResults));
+          router.push(getDocHref(rows[focusedIndex], canViewResults, ownResultsFor));
         }
       } else if (e.key === "Escape") {
         setFocusedIndex(-1);
@@ -377,7 +384,7 @@ export function DocumentsTable({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [initial.rows, focusedIndex, canViewResults, router]);
+  }, [initial.rows, focusedIndex, canViewResults, ownResultsFor, router]);
 
   // Подскролл к выделенной клавиатурой строке.
   useEffect(() => {
@@ -482,21 +489,27 @@ export function DocumentsTable({
   // ── Columns ────────────────────────────────────────────────
   const searchActive = Boolean(filtersFromUrl.q);
   const timeZoneOf = useMemo(() => actTimeZones(venues), [venues]);
+  // Склад в строке на телефоне нужен, только когда в списке они разные.
+  const severalStores = new Set(initial.rows.map((doc) => doc.store_title)).size > 1;
 
   const columns = useMemo<ColumnDef<DocumentListRow>[]>(() => {
     const cells: Record<string, ColumnDef<DocumentListRow>["cell"]> = {
-      document_number: ({ row }) => {
+      document_number: ({ row, table: t }) => {
         const doc = row.original;
+        const storeColumn = t.getColumn("store_title")?.getIsVisible();
         return (
           <div className="min-w-0">
             <Link
-              href={getDocHref(doc, canViewResults)}
+              href={getDocHref(doc, canViewResults, ownResultsFor)}
               className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={`№ ${doc.document_number}`}
+              data-tip={docNumber(doc.document_number)}
               data-tip-overflow
             >
-              № {doc.document_number}
+              {doc.document_number}
             </Link>
+            {doc.store_title && !storeColumn ? (
+              <span className="block break-words text-xs text-muted-foreground">{doc.store_title}</span>
+            ) : null}
             {searchActive && doc.matched_ingredients && doc.matched_ingredients.length > 0 ? (
               // Найдено по составу акта: подсвечиваем, какие позиции совпали.
               <div className="mt-1 flex flex-wrap gap-1">
@@ -657,7 +670,7 @@ export function DocumentsTable({
                 <Checkbox
                   checked={row.getIsSelected()}
                   onCheckedChange={(checked) => row.toggleSelected(checked === true)}
-                  aria-label={`Выбрать акт № ${row.original.document_number}`}
+                  aria-label={`Выбрать акт ${docNumber(row.original.document_number)}`}
                   className="align-middle"
                 />
               ),
@@ -682,11 +695,16 @@ export function DocumentsTable({
         enableHiding: false,
         enableResizing: false,
         cell: ({ row }) => (
-          <DocumentRowMenu doc={row.original} canManage={canManage} canViewResults={canViewResults} />
+          <DocumentRowMenu
+            doc={row.original}
+            canManage={canManage}
+            canViewResults={canViewResults}
+            ownResultsFor={ownResultsFor}
+          />
         ),
       },
     ];
-  }, [amountRoundingScale, canManage, canViewResults, canViewStaff, eligibleFor, searchActive, staff, timeZoneOf]);
+  }, [amountRoundingScale, canManage, canViewResults, canViewStaff, eligibleFor, ownResultsFor, searchActive, staff, timeZoneOf]);
 
   const st = useTableState({ tableId: TABLE_ID, columns: STATE_COLUMNS });
   // Служебные столбцы не участвуют в порядке и видимости: раньше их
@@ -710,6 +728,8 @@ export function DocumentsTable({
       columnVisibility: {
         ...st.columnVisibility,
         document_number: true,
+        // В списке по дате она уже в заголовке группы.
+        ...(groupsByDate(sortFromUrl) ? { invoice_date: false } : {}),
         select: true,
         actions: true,
       },
@@ -858,10 +878,17 @@ export function DocumentsTable({
                 ),
               }}
               columns={{
-                active: dataOrder.some((id) => table.getColumn(id)?.getIsVisible() === false),
+                // Подсвечиваем только отличие от исходного набора: «Склад» скрыт у всех.
+                active: DATA_COLUMNS.some(
+                  (column) =>
+                    !(column.id === "invoice_date" && groupsByDate(sortFromUrl)) &&
+                    dataOrder.includes(column.id) &&
+                    (st.columnVisibility[column.id] ?? !column.hidden) !== !column.hidden,
+                ),
                 content: (
                   <TableColumnManager
                     columns={dataOrder.flatMap((id) => {
+                      if (id === "invoice_date" && groupsByDate(sortFromUrl)) return [];
                       const column = table.getColumn(id);
                       return column
                         ? [
@@ -888,33 +915,41 @@ export function DocumentsTable({
                   />
                 ),
               }}
-              secondaryActions={
-                canManage ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-2 sm:h-9"
-                    onClick={() => setCreateOpen(true)}
-                  >
-                    <Plus className="size-4" />
-                    Создать акт
-                  </Button>
-                ) : null
-              }
               primaryActions={
-                canSync ? (
-                  <TableSplitButton
-                    label={isSyncing ? "Синхронизируем…" : "Синхронизировать"}
-                    icon={isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                    primaryTooltip="Загрузить акты из Quick Resto"
-                    menuTooltip="Выбрать, что синхронизировать"
-                    disabled={isSyncing}
-                    onPrimaryClick={() => runSync("documents")}
-                    options={[
-                      { label: "Только акты", onSelect: () => runSync("documents") },
-                      { label: "Акты, ингредиенты и склады", onSelect: () => runSync("full") },
-                    ]}
-                  />
+                canManage || canSync ? (
+                  <>
+                    {canManage ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        // На телефоне при синхронизации — пунктом её меню: три кнопки
+                        // и длинный заголовок не помещаются в одну строку.
+                        className={cn("h-8 gap-2 sm:h-9", canSync && "max-sm:hidden")}
+                        onClick={() => setCreateOpen(true)}
+                      >
+                        <Plus className="size-4" />
+                        Создать акт
+                      </Button>
+                    ) : null}
+                    {canSync ? (
+                      <TableSplitButton
+                        iconOnPhone
+                        label={isSyncing ? "Синхронизируем…" : "Синхронизировать"}
+                        icon={isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                        primaryTooltip="Загрузить акты из Quick Resto"
+                        menuTooltip="Выбрать, что синхронизировать"
+                        disabled={isSyncing}
+                        onPrimaryClick={() => runSync("documents")}
+                        options={[
+                          ...(canManage && isPhone
+                          ? [{ label: "Создать акт", icon: <Plus />, onSelect: () => setCreateOpen(true) }]
+                          : []),
+                        { label: "Только акты", onSelect: () => runSync("documents") },
+                          { label: "Акты, ингредиенты и склады", onSelect: () => runSync("full") },
+                        ]}
+                      />
+                    ) : null}
+                  </>
                 ) : null
               }
               summary={
@@ -1025,7 +1060,7 @@ export function DocumentsTable({
           numeric={NUMERIC_COLUMNS}
           controlColumns={["select", "actions"]}
           renderControlHeader={(header) => (header.column.id === "select" ? selectAllCheckbox : null)}
-          onRowClick={(row) => router.push(getDocHref(row.original, canViewResults))}
+          onRowClick={(row) => router.push(getDocHref(row.original, canViewResults, ownResultsFor))}
           rowClassName={(row) =>
             row.index === focusedIndex ? "bg-muted/50 ring-1 ring-inset ring-brand/40" : undefined
           }
@@ -1051,6 +1086,55 @@ export function DocumentsTable({
             nameColumn: "document_number",
             statusColumn: "status",
             actionsPlacement: canManage ? "footer" : "header",
+            // Исполнителя и проверяющего на телефоне назначают через выбор актов.
+            row: (doc) => {
+              const net =
+                doc.results_has_line_amounts && hasCountedResults(doc.status) && !doc.totals_unavailable
+                  ? (doc.surplus_sum ?? 0) - (doc.shortfall_sum ?? 0)
+                  : null;
+              const person = (id: string | null) => (id ? (staff.find((m) => m.id === id)?.name ?? null) : null);
+              const assigned = person(doc.assigned_to);
+              return {
+                title: docNumber(doc.document_number),
+                value:
+                  net === null ? null : (
+                    <span className={signedAmountClass(net)}>
+                      {formatSignedMoney(net, "RUB", amountRoundingScale)}
+                    </span>
+                  ),
+                meta: [
+                  groupsByDate(sortFromUrl)
+                    ? null
+                    : formatDayMonthShort(doc.invoice_date, undefined, timeZoneOf(doc.venue_id)),
+                  severalStores ? doc.store_title : null,
+                  // Имени может не быть и у назначенного: в списке только действующие сотрудники.
+                  assigned ?? (doc.assigned_to ? null : "без исполнителя"),
+                  doc.comment,
+                ],
+                // Статус — своей строкой: рядом с именем и комментарием длинный статус
+                // оставлял бы тексту узкий столбик.
+                badges: (
+                    <>
+                      {doc.creation ? (
+                        <ActCreationStatus creation={doc.creation} />
+                      ) : (
+                        <InventoryStatusBadge status={doc.status} />
+                      )}
+                      {doc.recount_of_document_id ? <StatusBadge tone="info">Пересчёт</StatusBadge> : null}
+                      {doc.results_reopened_after_processed ? (
+                        <StatusBadge tone="warning">Итоги правились</StatusBadge>
+                      ) : null}
+                      {searchActive
+                        ? doc.matched_ingredients?.map((name) => (
+                            <StatusBadge key={name} tone="warning" icon={<SearchIcon />}>
+                              {name}
+                            </StatusBadge>
+                          ))
+                        : null}
+                    </>
+                  ),
+              };
+            },
             selection: canManage ? (
               <label className="flex min-h-10 items-center gap-3 text-sm text-muted-foreground">
                 {selectAllCheckbox}

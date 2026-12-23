@@ -29,12 +29,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Tabs,
-  ProfileTabsList,
-  TabsTrigger,
-  TabsContent,
-} from "@/components/ui/tabs";
-import {
   ProfileSection,
   ProfileSectionAddButton,
 } from "@/components/shared/profile-section";
@@ -55,11 +49,15 @@ import {
   taskSetupParts,
   taskStatus as definitionStatus,
   taskStatusTone,
+  type TaskSection,
 } from "./task-status";
 import { toast } from "sonner";
 import type { Answer, ChecklistItem } from "@/lib/schedule/types";
 import { dayLabel } from "@/lib/schedule/utils";
 import { countRu } from "@/lib/format/plural";
+import { formatDayMonthTime } from "@/lib/format/date";
+import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError, isAmountInvalid } from "@/lib/format/amount-expression";
 import {
   missingItems,
   taskStatus,
@@ -499,22 +497,20 @@ export function TasksClient({
 /**
  * Чего не хватает задаче — прямо под статусом, а не в подсказке при
  * наведении: иначе «Не настроена» выглядит как сбой после сохранения.
- * Каждая часть ведёт на вкладку, где её заполняют.
+ * Каждая часть прокручивает карточку к секции, где её заполняют.
  */
 function TaskSetupHint({
   task,
-  onOpenTab,
 }: {
   task: TaskDefinition;
-  onOpenTab: (tab: string) => void;
 }) {
   const parts = taskSetupParts(task);
-  const link = (label: string, tab: string) => (
+  const link = (label: string, section: TaskSection) => (
     <button
       key={label}
       type="button"
       className="text-brand hover:underline"
-      onClick={() => onOpenTab(tab)}
+      onClick={() => openSection(section)}
     >
       {label}
     </button>
@@ -527,14 +523,38 @@ function TaskSetupHint({
           {parts.map((part, i) => (
             <span key={part.label}>
               {i > 0 && ", "}
-              {link(part.label, part.tab)}
+              {link(part.label, part.section)}
             </span>
           ))}
         </>
       ) : (
-        <>Не назначается сотрудникам — включите {link("автоматическое назначение", "settings")}</>
+        <>Не назначается сотрудникам. Включите {link("автоматическое назначение", "recurrence")}</>
       )}
     </span>
+  );
+}
+
+const sectionId = (section: TaskSection) => `task-${section}`;
+
+/** Прокрутить карточку к секции и поставить на неё фокус. */
+function openSection(section: TaskSection) {
+  const element = document.getElementById(sectionId(section));
+  if (!element) return;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+  element.focus({ preventScroll: true });
+}
+
+/** Обёртка секции, к которой ведут подсказка в шапке и ошибка сохранения. */
+function SectionAnchor({ section, children }: { section: TaskSection; children: React.ReactNode }) {
+  return (
+    <div
+      id={sectionId(section)}
+      tabIndex={-1}
+      className="scroll-mt-20 rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -552,7 +572,6 @@ function DefinitionEditor({
   onSaved: () => Promise<void>;
 }) {
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTab] = useState("main");
   const canFinance = data.permissions.includes("payroll.configure"),
     canPublish = data.permissions.includes("schedule.checklist_publish");
   const [value, setValue] = useState<TaskInput>(() =>
@@ -608,14 +627,14 @@ function DefinitionEditor({
       toast.error(
         `Чтобы задача назначалась, добавьте: ${missing.map((part) => part.label).join(", ")}`,
       );
-      setTab(missing[0].tab);
+      openSection(missing[0].section);
       return;
     }
     if (counting) {
       const problem = value.count_config && countConfigProblem(value.count_config);
       if (problem) {
         toast.error(problem);
-        setTab("checklist");
+        openSection("checklist");
         return;
       }
     }
@@ -642,6 +661,8 @@ function DefinitionEditor({
       await flushAllPendingSaves();
       const r = await saveTask({
         ...value,
+        // Штраф выключен и поле скрыто: непрочитанный текст в нём сохранению не мешает.
+        fine_amount: isAmountInvalid(value.fine_amount) ? null : value.fine_amount,
         // Взвешивание принимается автоматически и не имеет пунктов чек-листа.
         ...(counting ? { review_mode: "auto", items: [] } : {}),
         equipment_groups: equipmentGroups,
@@ -699,34 +720,12 @@ function DefinitionEditor({
           <StatusBadge tone={taskStatusTone(status)}>{status}</StatusBadge>
         )}
         {task !== "new" && status !== "Работает" && (
-          <TaskSetupHint task={task} onOpenTab={setTab} />
+          <TaskSetupHint task={task} />
         )}
       </ProfileHeader>
-      <Tabs value={tab} onValueChange={setTab} className="w-full">
-        <ProfileTabsList>
-          <TabsTrigger value="main">Основное</TabsTrigger>
-          <TabsTrigger value="checklist">
-            {counting ? "Взвешивание" : "Чек-лист"}
-          </TabsTrigger>
-          <TabsTrigger value="settings">Настройки</TabsTrigger>
-          {editable && task !== "new" && (
-            <TabsTrigger value="danger">Опасная зона</TabsTrigger>
-          )}
-        </ProfileTabsList>
-        {editable && task !== "new" && (
-          <TabsContent value="danger">
-            <ProfileDangerAction
-              icon={Trash2}
-              title="Удалить задачу"
-              description="Задача исчезнет из списка, будущие незаполненные задания отменятся. Задания на сегодня, отчёты, история и начисления сохранятся."
-              actionLabel="Удалить"
-              onAction={() => setDeleting(true)}
-              disabled={busy}
-            />
-          </TabsContent>
-        )}
-        <fieldset disabled={!editable || busy} className="min-w-0">
-          <TabsContent value="main" className="space-y-5">
+      {/* Все секции подряд, без вкладок: полей немного, и видно задачу целиком. */}
+      <div className="space-y-5">
+        <fieldset disabled={!editable || busy} className="min-w-0 space-y-5">
         <ProfileSection title="Основное">
           <Field label="Вид задачи">
             {task === "new" ? (
@@ -781,8 +780,7 @@ function DefinitionEditor({
                 </Disclosure>
               )}
         </ProfileSection>
-          </TabsContent>
-          <TabsContent value="checklist" className="space-y-5">
+          <SectionAnchor section="checklist">
         {counting ? (
           <CountConfigEditor
             value={value.count_config}
@@ -790,7 +788,6 @@ function DefinitionEditor({
             disabled={!editable || busy}
           />
         ) : (
-          <>
         <ProfileSection
           title="Чек-лист"
           description={
@@ -960,10 +957,9 @@ function DefinitionEditor({
             ))}
           </div>
         </ProfileSection>
-          </>
         )}
-          </TabsContent>
-          <TabsContent value="settings" className="space-y-5">
+          </SectionAnchor>
+          <SectionAnchor section="assignment">
         <ProfileSection title="Выполнение">
           <Field label="Шаблон смены">
             <TaskSelect
@@ -991,7 +987,7 @@ function DefinitionEditor({
           ) : (
             <SwitchRow
               label="Требуется приёмка"
-              description="Выполнение засчитывается после проверки управляющим, для этого нужен чек-лист. Без приёмки — сразу, как сотрудник отметит выполнение; чек-лист можно не заводить."
+              description="Выполнение засчитывается после проверки управляющим, для этого нужен чек-лист. Без приёмки засчитывается сразу, как сотрудник отметит выполнение, и чек-лист можно не заводить."
               checked={value.review_mode === "manager"}
               onChange={(required) =>
                 set("review_mode", required ? "manager" : "auto")
@@ -1000,7 +996,9 @@ function DefinitionEditor({
             />
           )}
         </ProfileSection>
+          </SectionAnchor>
 
+          <SectionAnchor section="recurrence">
         <ProfileSection title="Повторение">
               <SwitchRow
                 label="Повторять задачу"
@@ -1076,6 +1074,7 @@ function DefinitionEditor({
             />
           </div>
         </ProfileSection>
+          </SectionAnchor>
 
         <ProfileSection title="Начисления">
           <fieldset disabled={!canFinance} className="min-w-0 space-y-4">
@@ -1086,33 +1085,19 @@ function DefinitionEditor({
               onChange={(enabled) => set("penalty_enabled", enabled)}
             />
             {value.penalty_enabled && (
-              <Field label="Штраф, ₽">
-                <Input
-                  type="number"
-                  min={0}
-                  value={value.fine_amount ?? ""}
+              <Field label="Штраф">
+                <AmountInput
+                  value={value.fine_amount ?? null}
                   placeholder="По правилам заведения"
-                  onChange={(e) =>
-                    set(
-                      "fine_amount",
-                      e.target.value === "" ? null : Number(e.target.value),
-                    )
-                  }
+                  onChange={(amount) => set("fine_amount", amount)}
                 />
               </Field>
             )}
             <Field label="Премия за выполнение после переноса">
-              <Input
-                type="number"
-                min={0}
-                value={value.reward_amount ?? ""}
+              <AmountInput
+                value={value.reward_amount ?? null}
                 placeholder="Без премии"
-                onChange={(e) =>
-                  set(
-                    "reward_amount",
-                    e.target.value === "" ? null : Number(e.target.value),
-                  )
-                }
+                onChange={(amount) => set("reward_amount", amount)}
               />
             </Field>
             <p className="text-[13px] leading-snug text-muted-foreground">
@@ -1147,14 +1132,27 @@ function DefinitionEditor({
             </div>
           </ProfileSection>
         )}
-          </TabsContent>
       </fieldset>
-      </Tabs>
+        {editable && task !== "new" && (
+          <ProfileDangerAction
+            icon={Trash2}
+            title="Удалить задачу"
+            description="Задача исчезнет из списка, будущие незаполненные задания отменятся. Задания на сегодня, отчёты, история и начисления сохранятся."
+            actionLabel="Удалить"
+            onAction={() => setDeleting(true)}
+            disabled={busy}
+          />
+        )}
+      </div>
       {editable && (
         <SaveBar
           dirty={dirty}
           saving={busy}
-          blocked={!value.name.trim() ? "Укажите название задачи" : null}
+          blocked={
+            !value.name.trim()
+              ? "Укажите название задачи"
+              : amountsError(value.penalty_enabled ? value.fine_amount : null, value.reward_amount)
+          }
           onSave={() => void submit()}
           onReset={reset}
         />
@@ -1321,9 +1319,7 @@ export function TaskReport({
                 <div key={h.id} className="text-sm">
                   <p>{actionLabels[h.action] || "Событие задачи"}</p>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(h.created_at).toLocaleString("ru-RU", {
-                      timeZone: data.timezone,
-                    })}
+                    {formatDayMonthTime(h.created_at, new Date(), data.timezone)}
                   </p>
                   {h.details.comment && <p>{h.details.comment}</p>}
                 </div>
@@ -1401,9 +1397,7 @@ export function TaskReport({
         {o.deadline_at && (
           <p className="text-sm text-muted-foreground">
             Сдать до{" "}
-            {new Date(o.deadline_at).toLocaleString("ru-RU", {
-              timeZone: data.timezone,
-            })}
+            {formatDayMonthTime(o.deadline_at, new Date(), data.timezone)}
           </p>
         )}
         {o.review_comment && (

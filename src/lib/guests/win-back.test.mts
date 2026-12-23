@@ -108,11 +108,11 @@ test("выжимка: «Любит» и 2–3 позиции", () => {
 
 test("контакт: рабочая дата, канал и итог", () => {
   // Дату считает база (рабочая дата заведения): здесь только вид.
-  assert.equal(contactDateText("2026-11-12", "2026-12-07"), "12.11");
-  assert.equal(contactDateText("2025-11-11", "2026-12-07"), "11.11.2025");
+  assert.equal(contactDateText("2026-11-12", "2026-12-07"), "12\u00a0ноя");
+  assert.equal(contactDateText("2025-11-11", "2026-12-07"), "11\u00a0ноя\u00a02025");
   const c = { at: "2026-11-12T22:30:00Z", date: "2026-11-12", channel: "call" as const, outcome: "обещал прийти" };
-  assert.equal(lastContactText(c, "2026-12-07"), "Связывались 12.11: звонок, обещал прийти");
-  assert.equal(lastContactText({ ...c, channel: "telegram", outcome: null }, "2026-12-07"), "Связывались 12.11: Telegram");
+  assert.equal(lastContactText(c, "2026-12-07"), "Связывались 12\u00a0ноя: звонок, обещал прийти");
+  assert.equal(lastContactText({ ...c, channel: "telegram", outcome: null }, "2026-12-07"), "Связывались 12\u00a0ноя: Telegram");
 });
 
 test("визиты за год под общим числом", () => {

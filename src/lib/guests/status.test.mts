@@ -15,6 +15,7 @@ import {
   GUEST_TABS,
   guestStatusRuleConflicts,
   guestStatusSinceText,
+  splitGuestTabs,
 } from "./status.ts";
 import { guestRulesSchema, guestStatusRulesSchema } from "./types.ts";
 
@@ -39,7 +40,7 @@ test("тоны и подписи — как в договорённостях", 
       active: ["Активный", "success"],
       slowing: ["Ходит реже", "warning"],
       cooling: ["Остывает", "warning"],
-      lost: ["Пропал", "danger"],
+      lost: ["Пропал", "neutral"],
       returned: ["Вернулся", "accent"],
     },
   );
@@ -108,10 +109,11 @@ test("«Обычно раз в N дней»: округление до дней,
   assert.equal(guestIntervalText(3), "Обычно раз в 3 дня");
 });
 
-test("«с 12.11»: дата смены статуса, другой год — с годом", () => {
-  assert.equal(guestStatusSinceText("2026-11-12", "2026-12-01"), "с 12.11");
-  assert.equal(guestStatusSinceText("2025-11-12", "2026-12-01"), "с 12.11.2025");
+test("«с 12 ноя»: дата смены статуса, другой год — с годом", () => {
+  assert.equal(guestStatusSinceText("2026-11-12", "2026-12-01"), "с 12\u00a0ноя");
+  assert.equal(guestStatusSinceText("2025-11-12", "2026-12-01"), "с 12\u00a0ноя\u00a02025");
   assert.equal(guestStatusSinceText(null), null);
+  assert.equal(guestStatusSinceText("вчера"), null);
 });
 
 test("несогласованные пороги — ошибка у второго поля пары, как в базе", () => {
@@ -188,4 +190,21 @@ test("пояснение вкладки: склонения сроков и кр
     "За последние 2 месяца визитов не больше 40% от числа визитов за 2 месяца до этого (было хотя бы 3).",
   );
   assert.equal(ex("new", { newDays: 1, oneTimeDays: 5 }), "Был один раз, в последний день.");
+});
+
+test("ряд вкладок: пустые — под «Ещё», «Все» и открытые остаются в ряду", () => {
+  const counts = { ...(Object.fromEntries(GUEST_TABS.map((t) => [t, 0])) as Record<(typeof GUEST_TABS)[number], number>) };
+  counts.all = 40;
+  counts.new = 3;
+  assert.deepEqual(splitGuestTabs(counts, []).shown, ["all", "new"]);
+  assert.equal(splitGuestTabs(counts, []).more.length, GUEST_TABS.length - 2);
+  // Открыли по ссылке пустую вкладку — она в ряду на своём месте.
+  assert.deepEqual(splitGuestTabs(counts, ["lost"]).shown, ["all", "new", "lost"]);
+  // База пустая: «Все (0)» всё равно в ряду.
+  assert.deepEqual(splitGuestTabs({ ...counts, all: 0, new: 0 }, []).shown, ["all"]);
+  // Чисел нет — ряд целый.
+  assert.deepEqual(splitGuestTabs(null, []), { shown: [...GUEST_TABS], more: [] });
+  // Пустая одна — меню из одного пункта не заводим.
+  const full = Object.fromEntries(GUEST_TABS.map((t) => [t, t === "none" ? 0 : 5])) as typeof counts;
+  assert.deepEqual(splitGuestTabs(full, []), { shown: [...GUEST_TABS], more: [] });
 });

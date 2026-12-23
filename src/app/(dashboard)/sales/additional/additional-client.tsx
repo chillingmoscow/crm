@@ -63,11 +63,11 @@ import {
 import { defaultAdditionalRules } from "@/lib/sales/additional";
 import { lineKey, type UpsellTarget } from "@/lib/sales/upsell";
 import type { UpsellPickerItem } from "@/lib/sales/upsell-prefill";
-import { dayLabel, formatQuantity, weekdayLabel } from "@/lib/sales/format";
+import { daySearchText, formatQuantity, weekdayLabel } from "@/lib/sales/format";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
-import { formatDateCell, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { formatDateCell, formatDateFull, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { DayTeamPanel } from "../_components/day-team";
 import { DayDiscussionPanel } from "../_components/day-discussion";
@@ -258,7 +258,7 @@ function Detail({
     <EditDrawer
       open={open}
       onOpenChange={(v) => !v && onClose()}
-      title={`${name} · ${formatDayMonth(row.date) ?? ""}`}
+      title={`${name}, ${formatDayMonth(row.date) ?? ""}`}
       titleAccessory={
         state && state !== "ready" ? (
           <DrawerStatus label={stateLabels[state]} tone={stateTone} />
@@ -640,10 +640,7 @@ export function AdditionalClient({
     () =>
       monthRows.filter(
         (r) =>
-          !query ||
-          `${formatDateCell(r.date)} ${dayLabel(r.date)} ${weekdayLabel(r.date)}`
-            .toLowerCase()
-            .includes(query),
+          !query || daySearchText(r.date).includes(query),
       ),
     [monthRows, query],
   );
@@ -685,18 +682,16 @@ export function AdditionalClient({
                 type="button"
                 onClick={() => setDetail(row.original)}
               >
-                {formatDateCell(row.original.date)}
+                {formatDateCell(row.original.date, data.timezone, { weekday: true })}
               </button>
-              <span className="block truncate text-xs text-muted-foreground first-letter:uppercase">
-                {state && state !== "ready"
-                  ? stateLabels[state]
-                  : weekdayLabel(row.original.date)}
-              </span>
+              {state && state !== "ready" ? (
+                <span className="block text-xs text-muted-foreground">{stateLabels[state]}</span>
+              ) : null}
             </div>
           );
         },
       })),
-    [monthCols, labels],
+    [monthCols, labels, data.timezone],
   );
   const monthSorting = useMemo(
     () => st.sorting.filter((x) => monthIds.has(x.id)),
@@ -791,7 +786,7 @@ export function AdditionalClient({
         const state = rowState(r);
         lines.push([
           ...visible.map((c) =>
-            c.id === "date" ? formatDateCell(r.date) : additionalValue(r, c.id),
+            c.id === "date" ? formatDateFull(r.date) : additionalValue(r, c.id),
           ),
           r.native?.request.imported_from === "glide"
             ? "Прежний учёт (Glide)"
@@ -972,6 +967,13 @@ export function AdditionalClient({
                   ? "Посчитайте завершённые рабочие дни кнопкой «Пересчитать месяц»"
                   : "Источники допродаж пока не подключены"
             }
+            action={
+              switchDate ? (
+                <Button variant="outline" asChild>
+                  <Link href="/sales/shifts">Открыть «Смены»</Link>
+                </Button>
+              ) : undefined
+            }
           />
         ) : !rows.length ? (
           <EmptyState
@@ -1004,7 +1006,30 @@ export function AdditionalClient({
                 </span>,
               ]),
             )}
-            mobile={{ label: "Карточки дней", nameColumn: "date" }}
+            mobile={{
+              label: "Карточки дней",
+              nameColumn: "date",
+              row: (r) => {
+                const state = rowState(r);
+                // Показатели дня — в порядке столбцов, первые три с данными; остальное в самом дне.
+                const known = table
+                  .getVisibleLeafColumns()
+                  .filter((c) => c.id !== "date" && c.id !== "turnover" && additionalValue(r, c.id) !== null)
+                  .slice(0, 3);
+                return {
+                  title: formatDateCell(r.date, data.timezone, { weekday: true }) ?? r.date,
+                  value: additionalValue(r, "turnover") === null ? null : <Money value={additionalValue(r, "turnover")} />,
+                  meta:
+                    state && state !== "ready"
+                      ? [stateLabels[state]]
+                      : known.map((c) => (
+                          <span key={c.id}>
+                            {labels[c.id]} <Value id={c.id} value={additionalValue(r, c.id)} />
+                          </span>
+                        )),
+                };
+              },
+            }}
           />
         )}
       </div>
@@ -1037,7 +1062,7 @@ export function AdditionalClient({
             </PeriodStepper>
             {month !== currentMonth ? (
               <Button
-                variant="ghost"
+                variant="ghost" className="max-sm:hidden"
                 size="sm"
                 onClick={() => setMonth(currentMonth)}
               >
@@ -1189,8 +1214,15 @@ export function AdditionalClient({
           title="Допродажи не настроены"
           description={
             rulesHref
-              ? "Правила допродаж задаются в карточке подразделения: Люди → Подразделения, вкладка «Допродажи»"
+              ? "Начните с подразделения: в его карточке на вкладке «Допродажи» задайте, за какие позиции и сколько платить"
               : "Правила допродаж задаёт управляющий"
+          }
+          action={
+            rulesHref ? (
+              <Button asChild>
+                <Link href={rulesHref}>Выбрать подразделение</Link>
+              </Button>
+            ) : undefined
           }
         />
       )}

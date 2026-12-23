@@ -17,6 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { formatMoney } from "../format/amount.ts";
 import { allocateMonthlyShortage, type MonthlyShortagePool } from "./monthly-shortage.ts";
 import type { MonthlySnapshot, SnapshotDataProblems } from "./monthly-snapshot.ts";
 import {
@@ -109,7 +110,7 @@ export type PostDeps = {
   /**
    * Сторно всех живых строк месяца без замены. Нужно, когда правила месяца выключены:
    * заведение покрывает недостачу целиком, и прежние строки не должны остаться в ведомости.
-   * Ошибка (например, зафиксированный период) пробрасывается: её нельзя проглотить.
+   * Ошибка пробрасывается: её нельзя проглотить.
    */
   reverse: (args: { venueId: string; month: string; reason: string }) => Promise<{ reversed: number }>;
   notifyAnomaly: (info: {
@@ -246,8 +247,7 @@ export async function postMonthlyDeduction(deps: PostDeps): Promise<PostOutcome>
 
 // ── Текст для человека ───────────────────────────────────────
 
-const rub = (n: number) =>
-  `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Math.abs(n))} ₽`;
+const rub = (n: number) => formatMoney(Math.abs(n), "RUB", 2);
 
 /** Чего не хватает месяцу, словами: по префиксу устойчивого ID источника. */
 export function describeUnresolved(refs: string[]): string {
@@ -294,7 +294,7 @@ export function describePostOutcome(out: PostOutcome): string {
   );
   if (r.reversed > 0) parts.push(`Прежних строк сторнировано: ${r.reversed}.`);
   if (r.displaced && r.targetMonth)
-    parts.push(`Период ${label} зафиксирован, строки перенесены в ${monthLabel(r.targetMonth)}.`);
+    parts.push(`За ${label} учёт зарплаты ещё не вёлся, строки поставлены в ${monthLabel(r.targetMonth)}.`);
   if (r.inactive.length > 0)
     parts.push(`Внимание, строка поставлена уволенному сотруднику: ${r.inactive.map((i) => i.name).join(", ")}.`);
   if (out.anomaly?.kind === "anomaly")

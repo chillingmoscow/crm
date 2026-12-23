@@ -14,7 +14,7 @@ declare
   e1 uuid; e2 uuid; e3 uuid; e_foreign uuid; r uuid; x uuid;
 begin
   insert into public.payroll_settings(account_id, venue_id, starts_on, quickresto_venue_id)
-    values (a, v, '2026-01-01', 1) on conflict do nothing;
+    values (a, v, '2026-09-01', 1) on conflict do nothing;
   insert into public.payroll_employees(account_id, venue_id, name, role_name) values (a, v, 'Иван IDL QA', 'Бармен') returning id into e1;
   insert into public.payroll_employees(account_id, venue_id, name, role_name) values (a, v, 'Пётр IDL QA', 'Бармен') returning id into e2;
   insert into public.payroll_employees(account_id, venue_id, name, role_name, active) values (a, v, 'Уволенный IDL QA', 'Бармен', false) returning id into e3;
@@ -63,20 +63,10 @@ begin
   end if;
 end $setup$;
 
--- Закрытый период: август. Сентябрь и октябрь открыты.
-insert into public.payroll_periods(account_id, venue_id, month, status)
-  values ('cccccccc-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-000000000001', '2026-08-01', 'closed');
-
 -- Баланс месяца считает приватная функция ведомости; под ролью authenticated она недоступна.
 create function pg_temp.idl_balance(e uuid, m date) returns numeric language sql security definer as
 $$ select private.payroll_month_balance(e, m) $$;
 grant execute on function pg_temp.idl_balance(uuid, date) to authenticated, service_role;
-
-create function pg_temp.idl_period(m date, st text) returns void language sql security definer as
-$$ insert into public.payroll_periods(account_id, venue_id, month, status)
-   values ('cccccccc-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-000000000001', m, st)
-   on conflict (venue_id, month) do update set status = excluded.status $$;
-grant execute on function pg_temp.idl_period(date, text) to authenticated, service_role;
 
 -- ── Серверный клиент (service_role) от имени владельца ──────
 -- Под service_role сессии пользователя нет: исполнитель приходит параметром p_actor.
@@ -210,30 +200,7 @@ begin
     raise exception 'FAIL 8b: incomplete month wrote or reversed something';
   end if;
 
-  -- 9. Зафиксированный период: ни поставить, ни сторнировать. Тот же расчёт - без ошибки.
-  perform pg_temp.idl_period('2026-10-01', 'checked');
-  begin
-    perform public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-10-01', jsonb_build_array(
-        jsonb_build_object('employee_id', e1, 'amount', 2500, 'request_key', gen_random_uuid(), 'reason', 'Недостача за октябрь 2026')),
-      jsonb_build_object('id', gen_random_uuid(), 'state', 'ready', 'captured_at', t0 + interval '5 minutes', 'rule_version_id', rule_id,
-        'shortage_total', 2500, 'company_total', 0, 'employees_total', 2500, 'payload', '{}'::jsonb));
-    raise exception 'FAIL 9a: recalculation in a locked period accepted';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like '%Период зафиксирован%' then raise; end if; end;
-  if (select count(*) from public.payroll_adjustments where venue_id = v and origin = 'inventory_deduction' and deleted_at is null) <> 1
-     or (select amount from public.payroll_adjustments where inventory_snapshot_id = s3) <> -2000 then
-    raise exception 'FAIL 9b: locked period lines were touched';
-  end if;
-  res := public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-10-01', jsonb_build_array(
-      jsonb_build_object('employee_id', e1, 'amount', 2000, 'request_key', gen_random_uuid(), 'reason', 'Недостача за октябрь 2026')),
-    jsonb_build_object('id', gen_random_uuid(), 'state', 'ready', 'captured_at', t0 + interval '6 minutes', 'rule_version_id', rule_id,
-      'shortage_total', 2000, 'company_total', 0, 'employees_total', 2000, 'payload', '{}'::jsonb));
-  if (res->>'unchanged')::boolean is not true then raise exception 'FAIL 9c: identical recalculation after lock: %', res; end if;
-  begin
-    perform public.reverse_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-10-01', 'Итоги акта переоткрыты');
-    raise exception 'FAIL 9d: reversal in a locked period accepted';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like '%Период зафиксирован%' then raise; end if; end;
-
-  -- 10. Месяц закрыт: строка уходит в ближайший открытый, со ссылкой на исходный; август не тронут.
+  -- 10. Учёт начат с сентября: строка за август уходит в первый месяц учёта, со ссылкой на исходный.
   res := public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-08-01', jsonb_build_array(
       jsonb_build_object('employee_id', e2, 'amount', 300, 'request_key', gen_random_uuid(), 'reason', 'Недостача за август 2026')),
     jsonb_build_object('id', s5, 'state', 'ready', 'captured_at', t0, 'rule_version_id', rule_id,
@@ -247,25 +214,8 @@ begin
     raise exception 'FAIL 10b: displaced line: %/%/%/%', row.business_date, row.amount, row.rule_snapshot, row.reason;
   end if;
   if exists (select 1 from public.payroll_adjustments where venue_id = v and business_date < '2026-09-01' and origin = 'inventory_deduction') then
-    raise exception 'FAIL 10c: a line was written into the closed month';
+    raise exception 'FAIL 10c: a line was written before accounting started';
   end if;
-
-  -- 11. Нет ни одного открытого месяца: явная ошибка, ничего не записано.
-  perform pg_temp.idl_period('2026-09-01', 'closed');
-  perform pg_temp.idl_period('2026-10-01', 'closed');
-  perform pg_temp.idl_period(date_trunc('month', (now() at time zone 'Europe/Moscow'))::date, 'closed');
-  select count(*) into n from public.payroll_adjustments where venue_id = v;
-  begin
-    perform public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-08-01', jsonb_build_array(
-        jsonb_build_object('employee_id', e1, 'amount', 5, 'request_key', gen_random_uuid(), 'reason', 'Недостача за август 2026')),
-      jsonb_build_object('id', gen_random_uuid(), 'state', 'ready', 'captured_at', t0 + interval '9 minutes', 'rule_version_id', rule_id,
-        'shortage_total', 5, 'company_total', 0, 'employees_total', 5, 'payload', '{}'::jsonb));
-    raise exception 'FAIL 11a: posted although no period is open';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like '%открыт%' then raise; end if; end;
-  if (select count(*) from public.payroll_adjustments where venue_id = v) <> n then raise exception 'FAIL 11b: rows changed'; end if;
-  perform pg_temp.idl_period('2026-09-01', 'draft');
-  perform pg_temp.idl_period('2026-10-01', 'draft');
-  perform pg_temp.idl_period(date_trunc('month', (now() at time zone 'Europe/Moscow'))::date, 'draft');
 
   -- 12. Валидация входа.
   begin perform public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-10-15', '[]', jsonb_build_object('id', gen_random_uuid(), 'state', 'ready', 'captured_at', t0, 'rule_version_id', rule_id, 'shortage_total', 0, 'company_total', 0, 'employees_total', 0));
@@ -414,19 +364,6 @@ begin
   end if;
   res := public.reverse_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-09-01', 'Пересчёт удержания по недостаче за 09.2026: правила удержаний выключены');
   if (res->>'reversed')::integer <> 0 then raise exception 'FAIL 20d: repeat reversed again: %', res; end if;
-  -- ...а в зафиксированном периоде выключенные правила не вскрывают его.
-  res := public.post_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-09-01', jsonb_build_array(
-      jsonb_build_object('employee_id', e1, 'amount', 41, 'request_key', gen_random_uuid(), 'reason', 'Недостача за сентябрь 2026')),
-    jsonb_build_object('id', gen_random_uuid(), 'state', 'ready', 'captured_at', t0 + interval '21 minutes', 'rule_version_id', rule_id,
-      'shortage_total', 41, 'company_total', 0, 'employees_total', 41, 'payload', '{}'::jsonb));
-  perform pg_temp.idl_period('2026-09-01', 'closed');
-  begin perform public.reverse_inventory_deduction('aaaaaaaa-0000-0000-0000-000000000001', v, '2026-09-01', 'Пересчёт удержания по недостаче за 09.2026: правила удержаний выключены');
-    raise exception 'FAIL 20e: disabled reversal reached into a closed period';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like '%Период зафиксирован%' then raise; end if; end;
-  if not exists (select 1 from public.payroll_adjustments a join public.inventory_deduction_snapshots sn on sn.id = a.inventory_snapshot_id
-                 where sn.venue_id = v and sn.month = '2026-09-01' and a.deleted_at is null and a.amount = -41) then
-    raise exception 'FAIL 20f: closed-period line was touched';
-  end if;
 end $test$;
 
 -- ── Браузерная сессия: прямой вызов закрыт ──────────────────
@@ -486,6 +423,6 @@ begin
   if exists (select 1 from public.payroll_adjustments where origin = 'inventory_deduction' and reason like '%сентябрь%' and amount = -5) then
     raise exception 'FAIL 17d: the denied call left a row';
   end if;
-  raise notice 'PASS: inventory deduction lines (idempotency, sign, reversal, locked period, displacement, incomplete, actor, closed browser door, disabled rules)';
+  raise notice 'PASS: inventory deduction lines (idempotency, sign, reversal, displacement, incomplete, actor, closed browser door, disabled rules)';
 end $test$;
 rollback;

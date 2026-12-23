@@ -39,6 +39,7 @@ import type { HistoryMonth } from "@/lib/stock/deduction-anomaly";
 import { buildMonthlySnapshot, businessMonthOf, monthBounds } from "@/lib/stock/monthly-snapshot";
 import { stockCalendarDate } from "@/lib/stock/writeoffs";
 import { addDays } from "@/lib/sales/time";
+import { formatMoney } from "@/lib/format/amount";
 import { assertVenueInAccount } from "@/lib/stock/deduction-guard";
 import { whenAutopostEnabled } from "@/lib/stock/deduction-flag";
 import { actionErrorMessage, getActiveContext } from "./actions-shared";
@@ -203,7 +204,7 @@ async function runRecalculation(ctx: Ctx, venueId: string, month: string): Promi
     notifyAnomaly: async (info) => {
       const recipients = await deductionRecipients(admin, info.venueId);
       if (recipients.length === 0) return;
-      const money = (n: number) => `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n)} ₽`;
+      const money = (n: number) => formatMoney(n, "RUB", 2);
       const rows = recipients.map((userId) => ({
         user_id: userId,
         venue_id: info.venueId,
@@ -305,8 +306,7 @@ export async function recalculateInventoryDeductionForDocument(input: {
 
 /**
  * Сторно строк месяца акта без замены: итоги акта переоткрыты, расчёт больше не
- * соответствует действительности. Если строк нет - ничего не делает. Строки в
- * зафиксированном периоде не сторнируются: возвращается явная ошибка.
+ * соответствует действительности. Если строк нет - ничего не делает.
  */
 export async function reverseInventoryDeductionForDocument(input: {
   documentId: string;

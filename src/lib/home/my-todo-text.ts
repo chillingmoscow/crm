@@ -1,3 +1,5 @@
+import { formatDayMonth } from "../format/date.ts";
+
 /**
  * «Что нужно сделать» на главной: чего не хватает в профиле сотрудника и
  * медкнижка. Пункт пропадает сам, когда данные появились; задач в базе нет.
@@ -32,7 +34,8 @@ export type MyMedical = {
   validUntil: string | null;
 };
 
-const dmy = (iso: string) => iso.split("-").reverse().join(".");
+/** «10 декабря», для другого года — с годом. */
+const dayText = (iso: string, today: string) => formatDayMonth(iso, new Date(`${today}T12:00:00Z`));
 
 function medicalTodo(medical: MyMedical, today: string, soonUntil: string): MyTodo | null {
   if (!medical.required) return null;
@@ -41,7 +44,7 @@ function medicalTodo(medical: MyMedical, today: string, soonUntil: string): MyTo
   if (!medical.validUntil || medical.validUntil > soonUntil) return null;
   return medical.validUntil < today
     ? item("Медкнижка просрочена", "Принесите управляющему новую", "danger")
-    : item(`Медкнижка действует до ${dmy(medical.validUntil)}`, "Обновите её заранее и передайте управляющему", "warning");
+    : item(`Медкнижка действует до ${dayText(medical.validUntil, today)}`, "Обновите её заранее и передайте управляющему", "warning");
 }
 
 export function myTodos(

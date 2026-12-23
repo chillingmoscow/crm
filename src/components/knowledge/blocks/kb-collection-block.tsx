@@ -34,6 +34,7 @@ import { KbPageIcon } from "@/components/knowledge/kb-page-icon";
 import { Button } from "@/components/ui/button";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Popover,
   PopoverContent,
@@ -2525,9 +2526,11 @@ function KbCollectionBlock({ block, editor }: CollectionRenderProps) {
       </div>
 
       {loading || collectionLoading ? (
-        <div className="kb-collection-state">
-          <Loader2 className="size-4 animate-spin" />
-          Загружаем записи
+        <div role="status" className="space-y-2 py-1">
+          <span className="sr-only">Загружаем записи</span>
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-9 w-full" />
+          ))}
         </div>
       ) : items.length === 0 && view !== "table" ? (
         <button

@@ -675,6 +675,7 @@ export function PropertyEditorPopover({
             <div className={PROPERTY_EDITOR_STATIC_ROW}>
               <span className="text-muted-foreground">Сворачивать</span>
               <Switch
+                aria-label="Сворачивать"
                 checked={property.collapsed === true}
                 onCheckedChange={() => onToggleCollapse()}
               />
@@ -685,6 +686,7 @@ export function PropertyEditorPopover({
             <div className={PROPERTY_EDITOR_STATIC_ROW}>
               <span className="text-muted-foreground">Сокращать ссылку</span>
               <Switch
+                aria-label="Сокращать ссылку"
                 checked={property.urlCollapsed === true}
                 onCheckedChange={() => onToggleCollapse()}
               />
@@ -816,7 +818,7 @@ function ShowValueRow({
   return (
     <div className={PROPERTY_EDITOR_STATIC_ROW}>
       <span className="text-muted-foreground">Показывать число</span>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} />
+      <Switch aria-label="Показывать число" checked={checked} onCheckedChange={onCheckedChange} />
     </div>
   );
 }

@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isActProduct, productSearchFilter, productSearchPattern, productSearchWords } from "./product-search.ts";
+import {
+  COOKING_PRODUCT_KINDS,
+  PRODUCT_KIND_LABEL,
+  WRITEOFF_PRODUCT_KINDS,
+  productSearchFilter,
+  productSearchPattern,
+  productSearchWords,
+  rankProducts,
+} from "./product-search.ts";
 
 test("шаблон: «е» и «ё» равны, служебные символы экранируются", () => {
   assert.equal(productSearchPattern("  Мёд "), "%М_д%");
@@ -25,11 +33,22 @@ test("фильтр: запятые, скобки, кавычки и обратн
   assert.equal(productSearchFilter("100%"), 'and(or(name.ilike."%100\\\\%%",article.ilike."%100\\\\%%"))');
 });
 
-test("что можно списывать: блюда только порционные", () => {
-  assert.equal(isActProduct({ kind: "ingredient", unit: "кг", sellingType: null }), true);
-  assert.equal(isActProduct({ kind: "semi_finished", unit: "л", sellingType: null }), true);
-  assert.equal(isActProduct({ kind: "dish", unit: "порция", sellingType: "WHOLE" }), true);
-  assert.equal(isActProduct({ kind: "dish", unit: "порция", sellingType: "WEIGHT" }), false);
-  assert.equal(isActProduct({ kind: "dish", unit: "кг", sellingType: "WHOLE" }), false);
-  assert.equal(isActProduct({ kind: "modifier", unit: "шт", sellingType: null }), false);
+test("списать можно всё, приготовить — полуфабрикат и блюдо; у каждого вида есть подпись", () => {
+  assert.deepEqual([...WRITEOFF_PRODUCT_KINDS], ["ingredient", "semi_finished", "dish", "modifier"]);
+  assert.deepEqual([...COOKING_PRODUCT_KINDS], ["semi_finished", "dish"]);
+  for (const kind of WRITEOFF_PRODUCT_KINDS) assert.ok(PRODUCT_KIND_LABEL[kind], kind);
+});
+
+test("порядок выдачи: сначала начинающиеся с запроса, модификаторы — последними", () => {
+  const rows = [
+    { name: "Аперитив / Сироп", kind: "ingredient" },
+    { name: "Сироп / Мёд", kind: "modifier" },
+    { name: "Сироп / Мята", kind: "dish" },
+    { name: "Сироп / Анис", kind: "semi_finished" },
+  ];
+  assert.deepEqual(
+    rankProducts(rows, " СИРОП ").map((r) => r.kind),
+    ["semi_finished", "dish", "ingredient", "modifier"],
+  );
+  assert.equal(rankProducts([{ name: "Чай", kind: "dish" }, { name: "Мёд", kind: "dish" }], "мед")[0].name, "Мёд");
 });

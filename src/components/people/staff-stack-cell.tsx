@@ -12,7 +12,6 @@ import {
 import { personInitials } from "@/lib/format/initials";
 import { pluralRu } from "@/lib/format/plural";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
-import { cn } from "@/lib/utils";
 
 export type StaffStackMember = {
   id: string;
@@ -23,21 +22,12 @@ export type StaffStackMember = {
 const STACK = 3;
 
 /** Круг 24px: фото или две буквы на сером, как у всех людей без фото. */
-function MiniAvatar({
-  person,
-  className,
-}: {
-  person: StaffStackMember;
-  className?: string;
-}) {
+function MiniAvatar({ person }: { person: StaffStackMember }) {
   const [failed, setFailed] = useState(false);
   const src = avatarThumbUrl(person.avatarUrl) ?? person.avatarUrl;
   return (
     <span
-      className={cn(
-        "relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-[10px] font-medium text-muted-foreground ring-2 ring-background",
-        className,
-      )}
+      className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-[10px] font-medium text-muted-foreground"
     >
       <span aria-hidden>{personInitials(person.name)}</span>
       {src && !failed ? (
@@ -58,7 +48,9 @@ function MiniAvatar({
 
 /**
  * Ячейка «Сотрудники» в списках должностей и подразделений: до трёх аватаров
- * и число. По наведению (или нажатию на телефоне) — карточка со списком
+ * и число. Круги стоят рядом, а не внахлёст: иначе у людей без фото видна
+ * половина инициалов. Слово «сотрудников» не повторяем — оно в заголовке
+ * столбца. По наведению (или нажатию на телефоне) — карточка со списком
  * людей, каждый ведёт в свою карточку сотрудника.
  */
 export function StaffStackCell({
@@ -85,14 +77,14 @@ export function StaffStackCell({
             event.stopPropagation();
             setOpen((v) => !v);
           }}
-          className="-mx-1 inline-flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          className="touch-target -mx-1 inline-flex items-center gap-2 rounded-md px-1 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="flex shrink-0 -space-x-1.5">
+          <span className="flex shrink-0 gap-1">
             {staff.slice(0, STACK).map((p) => (
               <MiniAvatar key={p.id} person={p} />
             ))}
           </span>
-          <span className="truncate tabular-nums">{label}</span>
+          <span className="tabular-nums">{staff.length}</span>
         </button>
       </HoverCardTrigger>
       <HoverCardContent
@@ -111,8 +103,8 @@ export function StaffStackCell({
                 href={`/people/staff/${p.id}`}
                 className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent"
               >
-                <MiniAvatar person={p} className="ring-0" />
-                <span className="truncate">{p.name}</span>
+                <MiniAvatar person={p} />
+                <span className="min-w-0 break-words">{p.name}</span>
               </Link>
             </li>
           ))}

@@ -3,6 +3,8 @@
  * Без server-only: считают и браузер, и сервер, и тесты node.
  */
 
+import { formatDateCell } from "../format/date.ts";
+
 export type MedbookStatus = {
   kind: "expired" | "soon" | "missing";
   label: string;
@@ -57,11 +59,13 @@ export function medbookStatus(
     month: "2-digit",
     year: "numeric",
   });
+  // В подсказке — как в списках: «16 ноя»; полная дата идёт в сообщение чата.
+  const day = formatDateCell(medicalBookDate, undefined, { now: today });
   if (diffDays < 0) {
     return {
       kind: "expired",
       label: "Медкнижка просрочена",
-      title: `Срок действия медкнижки истёк ${until}.`,
+      title: `Срок действия медкнижки истёк ${day}.`,
       until,
     };
   }
@@ -69,7 +73,7 @@ export function medbookStatus(
     return {
       kind: "soon",
       label: diffDays === 0 ? "Истекает сегодня" : `Истекает через ${diffDays} дн.`,
-      title: `Срок действия медкнижки заканчивается ${until}.`,
+      title: `Срок действия медкнижки заканчивается ${day}.`,
       until,
     };
   }

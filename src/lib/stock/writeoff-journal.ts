@@ -1,3 +1,4 @@
+import { docNumber } from "../format/number.ts";
 import { countRu } from "../format/plural.ts";
 
 /**
@@ -18,7 +19,7 @@ export type WriteoffBulkResult = {
   notFound: number;
 };
 
-/** «Разнесено: 7 актов, пропущено: 3 акта» и пояснение, почему пропущены. */
+/** «Плательщик сохранён: 7 актов, пропущено: 3 акта» и пояснение, почему пропущены. */
 export function writeoffBulkSummary(r: WriteoffBulkResult): {
   title: string;
   description: string | null;
@@ -26,8 +27,8 @@ export function writeoffBulkSummary(r: WriteoffBulkResult): {
   const skipped = r.unchanged + r.notCounted + r.notFound;
   const title =
     skipped > 0
-      ? `Разнесено: ${acts(r.applied)}, пропущено: ${acts(skipped)}`
-      : `Разнесено: ${acts(r.applied)}`;
+      ? `Плательщик сохранён: ${acts(r.applied)}, пропущено: ${acts(skipped)}`
+      : `Плательщик сохранён: ${acts(r.applied)}`;
   const reasons = [
     r.unchanged > 0 ? `уже с этим плательщиком: ${r.unchanged}` : null,
     r.notCounted > 0 ? `черновики и акты, которых нет в Quick Resto: ${r.notCounted}` : null,
@@ -64,7 +65,7 @@ export function writeoffJournalPayer(value: unknown): string | null {
 
 /** «№ 15» по номеру акта из журнала; у старых строк номера нет - `null`. */
 export function writeoffJournalNumber(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? `№ ${value.trim()}` : null;
+  return typeof value === "string" && value.trim() ? docNumber(value) : null;
 }
 
 /** Номера актов массового разнесения: «№ 1, № 2, № 3 и ещё 9». */

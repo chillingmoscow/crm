@@ -36,6 +36,8 @@ type TableSplitButtonProps = {
   primaryTooltip?: string;
   menuTooltip?: string;
   className?: string;
+  /** На телефоне только значок: для шапок с длинным заголовком. */
+  iconOnPhone?: boolean;
 };
 
 export function TableSplitButton({
@@ -47,6 +49,7 @@ export function TableSplitButton({
   primaryTooltip,
   menuTooltip = "Дополнительные действия",
   className,
+  iconOnPhone = false,
 }: TableSplitButtonProps) {
   return (
     // Адаптив: на мобильном кнопка ниже/компактнее (h-8, px-2.5, text-xs),
@@ -64,7 +67,7 @@ export function TableSplitButton({
             onClick={onPrimaryClick}
           >
             {icon ? <span className="flex h-4 w-4 items-center justify-center">{icon}</span> : null}
-            {label}
+            <span className={cn(iconOnPhone && "max-sm:sr-only")}>{label}</span>
           </Button>
         </TooltipTrigger>
         <TooltipContent sideOffset={6}>

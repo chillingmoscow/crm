@@ -377,9 +377,10 @@ export default async function StaffMemberPage({
   // (у импортированного остаётся true после admin-смены email).
   const needsPasswordSetup = identity.needs_password_setup;
 
+  const timezone = salesSettings?.timezone ?? "Europe/Moscow";
   const venueToday = businessDate(
     new Date(),
-    salesSettings?.timezone ?? "Europe/Moscow",
+    timezone,
     salesSettings?.day_start_hour ?? 9,
   );
 
@@ -394,7 +395,7 @@ export default async function StaffMemberPage({
             ? {
                 name: [profileRow.first_name, profileRow.last_name].filter(Boolean).join(" "),
                 state: chatInvites,
-                timezone: salesSettings?.timezone ?? "Europe/Moscow",
+                timezone,
               }
             : null
         }
@@ -421,6 +422,7 @@ export default async function StaffMemberPage({
         email={identity.email}
         uvrId={targetUvr.id}
         venueToday={venueToday}
+        timezone={timezone}
         roleId={targetUvr.role_id}
         roleName={targetUvr.roles?.name ?? ""}
         roleCode={targetUvr.roles?.code ?? ""}

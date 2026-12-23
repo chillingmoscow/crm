@@ -24,7 +24,7 @@ import { NAV_SECTIONS } from "../../../../../../components/shared/nav-sections.t
 const DB_PERMISSIONS: Record<string, string[]> = {
   "crm": ["crm.adjust_loyalty_balance", "crm.cancel_reservation", "crm.delete_reservations", "crm.manage_guests", "crm.manage_loyalty", "crm.manage_reservations", "crm.view_guest_details", "crm.view_guests", "crm.view_loyalty", "crm.view_reservations"],
   "finance": ["finance.create_transaction", "finance.delete_attachments", "finance.delete_bank_account", "finance.delete_category", "finance.delete_counterparty", "finance.delete_transaction", "finance.export", "finance.manage_bank_accounts", "finance.manage_categories", "finance.manage_counterparties", "finance.manage_posting_rules", "finance.update_any_transaction", "finance.update_transaction", "finance.upload_attachments", "finance.view_all_legal_entities", "finance.view_all_venues", "finance.view_attachments", "finance.view_bank_accounts", "finance.view_categories", "finance.view_counterparties", "finance.view_dashboard", "finance.view_transactions"],
-  "inventory_documents": ["inventory.adjust_results", "inventory.assign_writeoff_pool", "inventory.comment_results", "inventory.fill_assigned_documents", "inventory.finalize_results", "inventory.manage_documents", "inventory.post_deductions", "inventory.recount_documents", "inventory.use_ai_suggestions", "inventory.view_documents", "inventory.view_results"],
+  "inventory_documents": ["inventory.adjust_results", "inventory.assign_writeoff_pool", "inventory.comment_results", "inventory.fill_assigned_documents", "inventory.finalize_results", "inventory.manage_documents", "inventory.post_deductions", "inventory.recount_documents", "inventory.use_ai_suggestions", "inventory.view_documents", "inventory.view_results", "stock.create_acts", "stock.create_processing", "stock.post_acts"],
   "inventory_integration": ["inventory.sync_quickresto"],
   "inventory_products": ["inventory.manage_products", "inventory.view_products"],
   "inventory_scope": ["inventory.view_all_venues"],
@@ -58,6 +58,17 @@ test("каждый код БД — ровно в одном подразделе
   }
   for (const code of ALL_CODES) assert.ok(seen.has(code), `${code} не разложен ни в один подраздел`);
   for (const code of seen.keys()) assert.ok(ALL_CODES.includes(code), `${code} нет в справочнике`);
+});
+
+test("право, открывающее пункт меню, разложено по уровням", () => {
+  // Снимок выше обновляют руками; меню ловит новое право, даже если снимок забыли.
+  const laidOut = new Set(PERMISSION_SUBSECTIONS.flatMap((s) => [...subsectionCodes(s)]));
+  const inMenu = NAV_SECTIONS.flatMap((s) => [s, ...(s.items ?? [])]).flatMap((x) => [
+    ...(x.permission ? [x.permission] : []),
+    ...(x.permissions ?? []),
+  ]);
+  assert.ok(inMenu.includes("stock.create_acts"));
+  for (const code of inMenu) assert.ok(laidOut.has(code), `${code} открывает пункт меню, но не разложен`);
 });
 
 test("id групп и подразделов уникальны, уровни внутри подраздела тоже", () => {
@@ -148,7 +159,13 @@ test("раскладка по спецификации: своё у зарпла
   assert.deepEqual(acts.levels.map((l) => l.id), ["own", "work", "full"]);
   assert.deepEqual([...acts.levels[0].codes].sort(), ["inventory.comment_results", "inventory.fill_assigned_documents", "inventory.view_results"]);
   assert.ok(sub("supplies").note && sub("supplies").levels.length === 0);
-  assert.ok(sub("writeoffs").note && sub("writeoffs").levels.length === 0);
+  const writeoffs = sub("writeoffs");
+  assert.ok(writeoffs.note);
+  assert.deepEqual(writeoffs.levels.map((l) => [l.id, [...l.codes]]), [
+    ["own", ["stock.create_acts"]],
+    ["full", ["stock.create_acts", "stock.post_acts"]],
+  ]);
+  assert.deepEqual(sub("processing").levels.map((l) => [l.id, [...l.codes]]), [["own", ["stock.create_processing"]]]);
 });
 
 test("опасные права — только на верхнем уровне, должности — отдельно от сотрудников", () => {

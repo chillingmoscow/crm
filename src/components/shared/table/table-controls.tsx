@@ -1,10 +1,18 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpDown,
   Download,
   Filter,
+  MoreHorizontal,
   Search,
   Settings2,
   Upload,
@@ -24,6 +32,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+/**
+ * Внутри меню «⋯» (телефон) кнопки инструментов рисуются строками с подписью.
+ * `close` закрывает меню после действия.
+ */
+const MenuRowContext = createContext<{ close: () => void } | null>(null);
+
+const menuRowClass =
+  "h-11 w-full justify-start gap-3 px-3 text-sm font-normal [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 
 type TableControlSearch = {
   value: string;
@@ -59,6 +76,12 @@ type TableControlsProps = {
   secondaryActions?: ReactNode;
   summary?: ReactNode;
   className?: string;
+  /**
+   * На телефоне сортировка, импорт, экспорт и второстепенные кнопки уходят в
+   * «⋯», настройка столбцов скрыта (в карточках она не нужна). `false` — для
+   * таблиц, которые и на телефоне остаются таблицами.
+   */
+  collapseOnPhone?: boolean;
 };
 
 export function TableControls({
@@ -72,12 +95,76 @@ export function TableControls({
   secondaryActions,
   summary,
   className,
+  collapseOnPhone = true,
 }: TableControlsProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (search?.open) inputRef.current?.focus();
   }, [search?.open]);
+
+  const [moreOpen, setMoreOpen] = useState(false);
+  const extras = [sort, importAction, exportAction, secondaryActions].filter(
+    Boolean,
+  ).length;
+  // Ради одной кнопки меню не заводим.
+  const collapse = collapseOnPhone && extras > 1;
+
+  const sortControl = sort ? (
+    sort.onClick ? (
+      <TooltipIconButton
+        label={sort.label ?? "Сортировка"}
+        active={sort.active}
+        onClick={sort.onClick}
+      >
+        <ArrowUpDown className="h-4 w-4" />
+      </TooltipIconButton>
+    ) : sort.content ? (
+      <TableControlPopoverButton
+        icon={<ArrowUpDown className="h-4 w-4" />}
+        active={sort.active}
+        label={sort.label ?? "Сортировка"}
+        align={sort.align}
+      >
+        {sort.content}
+      </TableControlPopoverButton>
+    ) : null
+  ) : null;
+
+  const columnsControl = columns ? (
+    <TableControlPopoverButton
+      icon={<Settings2 className="h-4 w-4" />}
+      active={columns.active}
+      label={columns.label ?? "Столбцы"}
+      align={columns.align}
+    >
+      {columns.content}
+    </TableControlPopoverButton>
+  ) : null;
+
+  const transferControls = (
+    <>
+      {importAction ? (
+        <TooltipIconButton
+          label={importAction.label}
+          disabled={importAction.disabled || importAction.loading}
+          onClick={importAction.onClick}
+        >
+          <Upload className="h-4 w-4" />
+        </TooltipIconButton>
+      ) : null}
+      {exportAction ? (
+        <TooltipIconButton
+          label={exportAction.label}
+          disabled={exportAction.disabled || exportAction.loading}
+          onClick={exportAction.onClick}
+        >
+          <Download className="h-4 w-4" />
+        </TooltipIconButton>
+      ) : null}
+      {secondaryActions}
+    </>
+  );
 
   return (
     // По умолчанию тулбар — content-width и прижат вправо родителем
@@ -86,7 +173,7 @@ export function TableControls({
     // открыт поиск, на мобильном тулбар становится w-full, чтобы поле
     // поиска уместилось отдельной строкой ниже; иконки при этом держим
     // справа через justify-end. На sm+ — всегда content-width.
-    <div className={cn("flex items-center gap-2", search?.open && "w-full sm:w-auto", className)}>
+    <div data-table-controls className={cn("flex items-center gap-2", search?.open && "w-full sm:w-auto", className)}>
       <div
         className={cn(
           // gap-1.5 на мобильном — чтобы ряд кнопок (вкл. «Обновить итоги»)
@@ -116,6 +203,7 @@ export function TableControls({
             сдвигая кнопки влево; на телефоне — отдельной строкой, как раньше. */}
         {search ? (
           <div
+            data-table-search={search.open ? "open" : "closed"}
             className={cn(
               "relative order-last sm:order-first",
               "transition-[width,opacity] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]",
@@ -167,60 +255,53 @@ export function TableControls({
           ) : null
         ) : null}
 
-        {sort ? (
-          sort.onClick ? (
-            <TooltipIconButton
-              label={sort.label ?? "Сортировка"}
-              active={sort.active}
-              onClick={sort.onClick}
-            >
-              <ArrowUpDown className="h-4 w-4" />
-            </TooltipIconButton>
-          ) : sort.content ? (
-            <TableControlPopoverButton
-              icon={<ArrowUpDown className="h-4 w-4" />}
-              active={sort.active}
-              label={sort.label ?? "Сортировка"}
-              align={sort.align}
-            >
-              {sort.content}
-            </TableControlPopoverButton>
-          ) : null
-        ) : null}
+        {collapse ? (
+          <>
+            <div className="hidden sm:contents">
+              {sortControl}
+              {columnsControl}
+              {transferControls}
+            </div>
+            <div className="sm:hidden">
+              <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Ещё"
+                    className="touch-target h-8 w-8 border-border text-muted-foreground"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  data-tools-menu
+                  align="end"
+                  collisionPadding={12}
+                  className="flex w-64 flex-col gap-0.5 rounded-xl p-1.5 shadow-lg"
+                >
+                  <MenuRowContext.Provider value={{ close: () => setMoreOpen(false) }}>
+                    {sortControl}
+                    {transferControls}
+                  </MenuRowContext.Provider>
+                </PopoverContent>
+              </Popover>
+            </div>
+          </>
+        ) : (
+          <>
+            {sortControl}
+            {collapseOnPhone ? (
+              <div className="hidden sm:contents">{columnsControl}</div>
+            ) : (
+              columnsControl
+            )}
+            {transferControls}
+          </>
+        )}
 
-        {columns ? (
-          <TableControlPopoverButton
-            icon={<Settings2 className="h-4 w-4" />}
-            active={columns.active}
-            label={columns.label ?? "Столбцы"}
-            align={columns.align}
-          >
-            {columns.content}
-          </TableControlPopoverButton>
-        ) : null}
-
-        {importAction ? (
-          <TooltipIconButton
-            label={importAction.label}
-            disabled={importAction.disabled || importAction.loading}
-            onClick={importAction.onClick}
-          >
-            <Upload className="h-4 w-4" />
-          </TooltipIconButton>
-        ) : null}
-
-        {exportAction ? (
-          <TooltipIconButton
-            label={exportAction.label}
-            disabled={exportAction.disabled || exportAction.loading}
-            onClick={exportAction.onClick}
-          >
-            <Download className="h-4 w-4" />
-          </TooltipIconButton>
-        ) : null}
-
-        {secondaryActions}
-        {primaryActions}
+        {primaryActions ? <div data-table-primary>{primaryActions}</div> : null}
       </div>
       {summary ? <span className="sr-only">{summary}</span> : null}
     </div>
@@ -243,6 +324,24 @@ export function TooltipIconButton({
   onClick: () => void;
   children: ReactNode;
 }) {
+  const menu = useContext(MenuRowContext);
+  if (menu)
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        className={cn(menuRowClass, active && "bg-accent")}
+        disabled={disabled}
+        aria-pressed={pressed}
+        onClick={() => {
+          menu.close();
+          onClick();
+        }}
+      >
+        {children}
+        <span className="min-w-0 truncate">{label}</span>
+      </Button>
+    );
   return (
     <Tooltip delayDuration={450}>
       <TooltipTrigger asChild>
@@ -301,32 +400,42 @@ export function TableControlPopoverButton({
   contentLabel?: string;
   children: ReactNode;
 }) {
+  const menu = useContext(MenuRowContext);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <Tooltip delayDuration={450}>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className={cn(
-                "touch-target h-9 w-9 border-border text-muted-foreground hover:border-brand/40 hover:bg-background hover:text-foreground",
-                "[&_svg]:h-4 [&_svg]:w-4",
-                active ? "border-brand bg-background text-foreground shadow-[0_0_0_2px_hsl(var(--brand)/0.16)] hover:border-brand hover:bg-background" : null,
-              )}
-              aria-label={label}
-            >
-              {icon}
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>
-          {label}
-        </TooltipContent>
-      </Tooltip>
+      {menu ? (
+        <PopoverTrigger asChild>
+          <Button type="button" variant="ghost" className={cn(menuRowClass, active && "bg-accent")}>
+            {icon}
+            <span className="min-w-0 truncate">{label}</span>
+          </Button>
+        </PopoverTrigger>
+      ) : (
+        <Tooltip delayDuration={450}>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className={cn(
+                  "touch-target h-8 w-8 sm:h-9 sm:w-9 border-border text-muted-foreground hover:border-brand/40 hover:bg-background hover:text-foreground",
+                  "[&_svg]:h-4 [&_svg]:w-4",
+                  active ? "border-brand bg-background text-foreground shadow-[0_0_0_2px_hsl(var(--brand)/0.16)] hover:border-brand hover:bg-background" : null,
+                )}
+                aria-label={label}
+              >
+                {icon}
+              </Button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent sideOffset={6}>
+            {label}
+          </TooltipContent>
+        </Tooltip>
+      )}
       <PopoverContent align={align} collisionPadding={12} tabIndex={-1} aria-label={contentLabel} onOpenAutoFocus={(event) => {event.preventDefault();if (event.target instanceof HTMLElement) event.target.focus({preventScroll:true});}} className={cn("max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl p-3 shadow-lg", contentClassName)}>
-        {children}
+        <MenuRowContext.Provider value={null}>{children}</MenuRowContext.Provider>
       </PopoverContent>
     </Popover>
   );

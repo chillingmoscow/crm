@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
-import { Cake } from "lucide-react";
+import { Cake, Sparkles } from "lucide-react";
 
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { AnimatedMoney } from "@/components/shared/animated-money";
@@ -106,6 +106,7 @@ function TeamToday({
   const names = people.slice(0, 3).map((p) => p.name.split(" ")[0]);
   // Именинники — только те, кто сегодня в стопке (смена этого рабочего дня).
   const birthdayIds = new Set(birthdays.map((b) => b.userId));
+  const newcomers = people.filter((p) => team.some((s) => s.first && s.userId === p.userId));
   const line = birthdayLine(birthdays.filter((b) => people.some((p) => p.userId === b.userId)));
 
   return (
@@ -114,6 +115,12 @@ function TeamToday({
         <p className="flex items-center gap-2 text-sm font-medium">
           <Cake aria-hidden className="size-4 shrink-0 text-brand" />
           <span className="min-w-0">{line}</span>
+        </p>
+      ) : null}
+      {newcomers.length ? (
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Sparkles aria-hidden className="size-4 shrink-0 text-brand" />
+          <span className="min-w-0">Сегодня первая смена: {newcomers.map((p) => p.name).join(", ")}</span>
         </p>
       ) : null}
       <div className="flex items-center gap-3">
@@ -156,7 +163,7 @@ function TeamToday({
         missing.length ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              {missing.length === 1 ? "Не отметился" : `Не отметились · ${missing.length}`}
+              {missing.length === 1 ? "Нет отметки прихода" : `Нет отметки прихода · ${missing.length}`}
             </p>
             <ul className="-mx-2">
               {missing.map((p, i) => (
@@ -170,14 +177,14 @@ function TeamToday({
                     {canOpenStaff && p.userId ? (
                       <Link
                         href={`/people/staff/${p.userId}`}
-                        className="block truncate text-[13px] font-medium transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
+                        className="line-clamp-2 break-words text-[13px] font-medium transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
                       >
                         {p.name}
                       </Link>
                     ) : (
-                      <span className="block truncate text-[13px] font-medium">{p.name}</span>
+                      <span className="line-clamp-2 break-words text-[13px] font-medium">{p.name}</span>
                     )}
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block break-words text-xs text-muted-foreground">
                       {[p.role, `смена с ${time(p.startsAt)}`].filter(Boolean).join(" · ")}
                     </span>
                   </span>

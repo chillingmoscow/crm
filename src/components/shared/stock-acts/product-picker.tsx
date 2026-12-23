@@ -1,62 +1,82 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { Loader2, Package, Search } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Loader2, Search } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import { unwrapAction } from "@/lib/actions/result";
-import type { ActFormProduct } from "@/lib/stock/acts/form";
-import { cn } from "@/lib/utils";
+import type { ActFormProduct, ActKind } from "@/lib/stock/acts/form";
+import { formatSmall } from "@/lib/stock/acts/processing";
+import { filterProducts, PRODUCT_SEARCH_LIMIT } from "@/lib/stock/acts/product-search";
 import { loadActProducts } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
+import { cn } from "@/lib/utils";
+import { ProductKindLine } from "./product-kind";
+import { PhotoButton, type ViewedPhoto } from "./product-photo";
 
 const SEARCH_DELAY_MS = 250;
 
-/** Фото позиции крупно: каталог Quick Resto или загруженное вручную; без фото — значок. */
-export function ProductPhoto({ url, name, className }: { url: string | null; name: string; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
-        className,
-      )}
-    >
-      {url ? (
-        // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media с кэшем браузера
-        <img src={url} alt={name} loading="lazy" className="size-full object-cover" />
-      ) : (
-        <Package className="size-5" aria-hidden />
-      )}
-    </span>
-  );
-}
-
 /**
  * Поиск позиции по каталогу заведения: название без учёта регистра и «ё», в выдаче — фото
- * крупно, категория и единица. Список — под полем, не всплывающим окном: на телефоне так
- * удобнее листать.
+ * крупно, что это (ингредиент, полуфабрикат, блюдо), категория и единица. У приготовления — только
+ * то, что можно приготовить. Список —
+ * под полем, не всплывающим окном: на телефоне так удобнее листать.
+ * У переработки позиции шаблона уже загружены (`catalog`): поиск мгновенный, без запросов, а в
+ * строке — остаток склада вместо категории.
  */
 export function ProductPicker({
   venueId,
+  mode = "writeoff",
+  catalog,
+  placeholder = "Найти позицию",
   onPick,
+  onOpenPhoto,
   disabled,
   autoFocus,
 }: {
   venueId: string;
+  /** Приготовление ищет только полуфабрикаты и блюда. */
+  mode?: ActKind;
+  catalog?: {
+    /** «loading», «ready» или текст ошибки. */
+    state: string;
+    products: Array<ActFormProduct & { stock: number | null }>;
+    /** Уже в акте: второй раз не добавляем, количество правят в строке. */
+    taken: readonly string[];
+    onRetry: () => void;
+  };
+  placeholder?: string;
   onPick: (product: ActFormProduct) => void;
+  /** Нажали на фото в выдаче: показать крупно, не выбирая позицию. */
+  onOpenPhoto: (photo: ViewedPhoto) => void;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
   const id = useId();
   const [query, setQuery] = useState("");
-  const [state, setState] = useState<
+  const [found, setState] = useState<
     | { kind: "idle" }
     | { kind: "loading" }
     | { kind: "ready"; items: ActFormProduct[] }
     | { kind: "error"; message: string }
   >({ kind: "idle" });
   const seq = useRef(0);
+  const local = catalog !== undefined;
+  const products = catalog?.products;
+  const matches = useMemo(
+    () => (products && query.trim().length >= 2 ? filterProducts(products, query).slice(0, PRODUCT_SEARCH_LIMIT) : []),
+    [products, query],
+  );
+  const state: typeof found = !catalog
+    ? found
+    : query.trim().length < 2
+      ? { kind: "idle" }
+      : catalog.state === "loading"
+        ? { kind: "loading" }
+        : { kind: "ready", items: matches };
+  const stockOf = new Map(catalog ? matches.map((p) => [p.id, p.stock]) : []);
 
   useEffect(() => {
+    if (local || mode === "processing") return;
     const text = query.trim();
     const n = ++seq.current;
     if (text.length < 2) {
@@ -65,7 +85,7 @@ export function ProductPicker({
     }
     setState((s) => (s.kind === "ready" ? s : { kind: "loading" }));
     const timer = window.setTimeout(() => {
-      loadActProducts(venueId, text)
+      loadActProducts(venueId, text, mode)
         .then(unwrapAction)
         .then((items) => {
           if (n === seq.current)
@@ -74,9 +94,11 @@ export function ProductPicker({
               items: items.map((p) => ({
                 id: p.id,
                 name: p.name,
+                kind: p.kind,
                 unitName: p.unitName,
                 groupName: p.groupName,
                 photoUrl: p.photoUrl,
+                photoFullUrl: p.photoFullUrl,
               })),
             });
         })
@@ -86,7 +108,7 @@ export function ProductPicker({
         });
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [query, venueId]);
+  }, [query, venueId, mode, local]);
 
   return (
     <div className="space-y-2">
@@ -97,8 +119,8 @@ export function ProductPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Найти позицию"
-          aria-label="Найти позицию"
+          placeholder={placeholder}
+          aria-label={placeholder}
           aria-controls={`${id}-results`}
           autoComplete="off"
           enterKeyHint="search"
@@ -112,30 +134,75 @@ export function ProductPicker({
       </div>
       <div id={`${id}-results`} aria-live="polite">
         {state.kind === "error" && <p className="text-xs text-destructive">{state.message}</p>}
-        {state.kind === "ready" && state.items.length === 0 && (
-          <p className="text-[13px] text-muted-foreground">Ничего не нашлось. Попробуйте часть названия</p>
+        {catalog && catalog.state !== "ready" && catalog.state !== "loading" && (
+          <p role="alert" className="flex flex-wrap items-center gap-x-2 text-xs text-destructive">
+            <span>{catalog.state}</span>
+            <button type="button" className="text-[13px] text-brand hover:underline" onClick={catalog.onRetry}>
+              Повторить
+            </button>
+          </p>
+        )}
+        {state.kind === "ready" && state.items.length === 0 && (!catalog || catalog.state === "ready") && (
+          <p className="text-[13px] text-muted-foreground">
+            {mode === "cooking"
+              ? "Ничего не нашлось. Приготовить можно полуфабрикат или блюдо"
+              : catalog
+                ? "Ничего не нашлось. Здесь только позиции из шаблона переработки"
+                : "Ничего не нашлось. Попробуйте часть названия"}
+          </p>
         )}
         {state.kind === "ready" && state.items.length > 0 && (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border">
-            {state.items.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onPick(p)}
-                  className="flex w-full min-w-0 items-center gap-3 p-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                >
-                  <ProductPhoto url={p.photoUrl} name={p.name} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block break-words text-sm font-medium">{p.name}</span>
-                    <span className="block text-[13px] text-muted-foreground">
-                      {[p.groupName, p.unitName].filter(Boolean).join(" · ") || "Без категории"}
+            {state.items.map((p) => {
+              const taken = catalog?.taken.includes(p.id) ?? false;
+              const stock = stockOf.get(p.id) ?? null;
+              return (
+                <li key={p.id} className="flex min-w-0 items-center transition-colors hover:bg-accent">
+                  {(!catalog || p.photoUrl) && (
+                    <span className="shrink-0 py-2 pl-2">
+                      <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} kind={p.kind} onOpen={onOpenPhoto} />
                     </span>
-                  </span>
-                </button>
-              </li>
-            ))}
+                  )}
+                  <button
+                    type="button"
+                    disabled={disabled || taken}
+                    onClick={() => {
+                      onPick(p);
+                      // Поиск остаётся на месте — для следующей позиции.
+                      setQuery("");
+                      setState({ kind: "idle" });
+                    }}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center p-2 pl-3 text-left disabled:opacity-60 focus-visible:bg-accent focus-visible:outline-none",
+                      catalog ? "min-h-14" : "min-h-[72px]",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block break-words text-sm font-medium">{p.name}</span>
+                      {!catalog ? (
+                        <ProductKindLine kind={p.kind} rest={[p.groupName, p.unitName]} className="text-[13px]" />
+                      ) : (
+                        <span className="mt-0.5 block text-[13px] tabular-nums text-muted-foreground">
+                          {taken
+                            ? "Уже в акте"
+                            : stock === null
+                              ? p.groupName
+                              : stock > 0
+                                ? `На складе ${formatSmall(stock, p.unitName)}`
+                                : "Нет на складе"}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
+        )}
+        {state.kind === "ready" && state.items.length >= PRODUCT_SEARCH_LIMIT && (
+          <p className="pt-2 text-[13px] text-muted-foreground">
+            Показаны первые {PRODUCT_SEARCH_LIMIT}. Если нужной позиции нет, уточните название
+          </p>
         )}
       </div>
     </div>

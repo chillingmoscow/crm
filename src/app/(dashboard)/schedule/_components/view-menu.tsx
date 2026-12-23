@@ -6,7 +6,7 @@ import { ToolbarChoiceMenu } from "./toolbar-choice-menu";
 
 export type { ScheduleView };
 
-const VIEWS: { value: ScheduleView; label: string }[] = [
+export const VIEWS: { value: ScheduleView; label: string }[] = [
   { value: "week", label: "По сотрудникам" },
   { value: "templates", label: "По шаблонам" },
   { value: "list", label: "Список" },

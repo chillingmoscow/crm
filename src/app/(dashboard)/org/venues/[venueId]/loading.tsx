@@ -21,10 +21,12 @@ export default function OrgVenuesVenueidLoading() {
             <Skeleton className="h-5 w-40 max-w-full" />
           </div>
         </div>
-        <div className="flex gap-6 border-b pb-3">
+        <div className="flex gap-6 overflow-hidden border-b pb-3">
           <Skeleton className="h-5 w-20" />
           <Skeleton className="h-5 w-20" />
           <Skeleton className="h-5 w-16" />
+          <Skeleton className="h-5 w-24" />
+          <Skeleton className="h-5 w-20" />
         </div>
         <div className="flex flex-col gap-5">
           <Skeleton className="h-64 rounded-[14px]" />

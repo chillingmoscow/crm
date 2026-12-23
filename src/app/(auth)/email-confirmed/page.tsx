@@ -1,70 +1,74 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { AlertCircle, Check } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
+import { linkFailure } from "@/lib/auth/auth-errors";
 import { Button } from "@/components/ui/button";
 import { useAuthLeave } from "../_components/auth-shell";
-import { AuthHeader, AuthLoading } from "../_components/auth-ui";
+import {
+  AuthHeader,
+  AuthLoading,
+  BackToLogin,
+  LinkCheckFailed,
+  LinkExpired,
+} from "../_components/auth-ui";
+import { ResendConfirmation } from "../_components/resend-confirmation";
 
 export default function EmailConfirmedPage() {
   const leave = useAuthLeave();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [link, setLink] = useState<"checking" | "ready" | "expired" | "retry">("checking");
+  const started = useRef(false);
 
   useEffect(() => {
-    let isMounted = true;
+    // Ссылка одноразовая: вторая проверка назвала бы живую ссылку устаревшей.
+    if (started.current) return;
+    started.current = true;
 
     const verifySignup = async () => {
       const supabase = createClient();
       const params = new URLSearchParams(window.location.search);
       const tokenHash = params.get("token_hash");
-      const type = params.get("type");
 
-      if (!tokenHash || type !== "signup") {
-        if (isMounted) {
-          setError("Ссылка подтверждения недействительна или устарела.");
-          setLoading(false);
-        }
+      if (params.get("error")) {
+        setLink("expired");
         return;
       }
 
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        token_hash: tokenHash,
-        type: "signup",
-      });
-
-      if (isMounted) {
-        if (verifyError) {
-          setError("Не удалось подтвердить почту. Запросите новое письмо.");
+      if (tokenHash && params.get("type") === "signup") {
+        const { error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "signup",
+        });
+        if (error) {
+          setLink(linkFailure(error));
+          return;
         }
-        setLoading(false);
+        window.history.replaceState(null, "", window.location.pathname);
+        setLink("ready");
+        return;
       }
+
+      // Без ссылки сюда приходят из /auth/callback (вход уже открыт) и после
+      // обновления страницы.
+      const { data } = await supabase.auth.getSession();
+      setLink(data.session?.user.email_confirmed_at ? "ready" : "expired");
     };
 
-    void verifySignup();
-    return () => {
-      isMounted = false;
-    };
+    void verifySignup().catch(() => setLink("retry"));
   }, []);
 
-  if (loading) return <AuthLoading label="Подтверждаем почту" />;
-
-  if (error) {
+  if (link === "checking") return <AuthLoading label="Подтверждаем почту" />;
+  if (link === "retry") return <LinkCheckFailed />;
+  if (link === "expired") {
     return (
-      <div className="motion-rise">
-        <AuthHeader
-          icon={<AlertCircle />}
-          tone="danger"
-          title="Почта не подтверждена"
-          description={error}
-        />
-        <Button asChild className="w-full">
-          <Link href="/register">Зарегистрироваться снова</Link>
-        </Button>
-      </div>
+      <>
+        <LinkExpired description="Ссылка для подтверждения почты устарела или уже использована. Если вы уже подтвердили почту, просто войдите.">
+          <ResendConfirmation />
+        </LinkExpired>
+        <BackToLogin />
+      </>
     );
   }
 

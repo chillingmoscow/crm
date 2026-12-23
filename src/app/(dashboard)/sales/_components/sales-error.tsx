@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /** Ошибка загрузки страницы «Продаж»: в рамке раздела, без технических слов, с повтором. */
 export function SalesError({
@@ -22,6 +23,7 @@ export function SalesError({
   page: string;
   title: string;
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -32,7 +34,7 @@ export function SalesError({
         icon={AlertCircle}
         title={title}
         description="Проверьте соединение и повторите попытку"
-        action={<Button onClick={reset}>Повторить</Button>}
+        action={<Button onClick={retry}>Повторить</Button>}
       />
     </PageFrame>
   );

@@ -3,7 +3,6 @@ import {
   Banknote,
   BookOpen,
   Boxes,
-  BriefcaseBusiness,
   Building2,
   CalendarClock,
   CalendarDays,
@@ -14,6 +13,7 @@ import {
   ClipboardCheck,
   ConciergeBell,
   Contact,
+  CookingPot,
   FileBadge2,
   Files,
   FlaskConical,
@@ -25,6 +25,7 @@ import {
   LayoutGrid,
   ListTodo,
   PackageMinus,
+  PackageOpen,
   PackageSearch,
   Plug,
   Receipt,
@@ -189,12 +190,6 @@ export const NAV_SECTIONS: NavSection[] = [
     icon: Building2,
     items: [
       {
-        title: "Аккаунт",
-        href: "/org/account",
-        icon: BriefcaseBusiness,
-        permission: "org.view_account",
-      },
-      {
         title: "Юридические лица",
         href: "/org/legal-entities",
         icon: FileBadge2,
@@ -311,7 +306,7 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    // Учётные документы: акты инвентаризации, приходные накладные, списания.
+    // Учётные документы: акты инвентаризации, приходные накладные, списания и приготовления.
     label: "Документы",
     icon: Files,
     items: [
@@ -334,10 +329,23 @@ export const NAV_SECTIONS: NavSection[] = [
         permission: "finance.view_transactions",
       },
       {
-        title: "Списания",
+        // Журнал — за `inventory.view_results`; свои акты и форма — у каждого, кто их оформляет.
+        title: "Акты списаний",
         href: "/documents/writeoffs",
         icon: PackageMinus,
-        permission: "inventory.view_results",
+        permissions: ["inventory.view_results", "stock.create_acts", "stock.post_acts"],
+      },
+      {
+        title: "Акты приготовлений",
+        href: "/documents/cooking",
+        icon: CookingPot,
+        permissions: ["stock.create_acts", "stock.post_acts"],
+      },
+      {
+        title: "Акты переработки",
+        href: "/documents/processing",
+        icon: PackageOpen,
+        permissions: ["stock.create_processing", "stock.post_acts"],
       },
     ],
   },

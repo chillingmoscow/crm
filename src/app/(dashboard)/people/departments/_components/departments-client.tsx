@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { countRu } from "@/lib/format/plural";
 import { MotionPresence } from "@/components/shared/motion-presence";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
@@ -197,8 +199,7 @@ export function DepartmentsClient({
             <div className="min-w-0">
               <Link
                 href={`/people/departments/${d.id}`}
-                className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-                data-tip={d.name}
+                className="block break-words font-medium transition-colors duration-200 hover:text-brand"
               >
                 {d.name}
               </Link>
@@ -224,9 +225,7 @@ export function DepartmentsClient({
         return name ? (
           <span className="flex min-w-0 items-center gap-1.5">
             <Crown className="size-3.5 shrink-0 text-amber-500" aria-hidden />
-            <span className="truncate" data-tip={name}>
-              {name}
-            </span>
+            <span className="min-w-0 break-words">{name}</span>
           </span>
         ) : (
           <span className="text-muted-foreground">—</span>
@@ -349,7 +348,7 @@ export function DepartmentsClient({
               canCreate ? (
                 <Button size="sm" className="h-9 gap-2" onClick={openCreate}>
                   <Plus className="size-4" />
-                  Добавить подразделение
+                  <span className="max-sm:sr-only">Добавить подразделение</span>
                 </Button>
               ) : null
             }
@@ -427,7 +426,31 @@ export function DepartmentsClient({
               router.push(`/people/departments/${row.original.id}`)
             }
             empty={null}
-            mobile={{ label: "Карточки подразделений", nameColumn: "name" }}
+            mobile={{
+              label: "Карточки подразделений",
+              nameColumn: "name",
+              row: (d) => {
+                const Icon = (d.icon && ICON_REGISTRY[d.icon]) || Boxes;
+                return {
+                  media: (
+                    <span
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted",
+                        paletteText(d.icon_color as PaletteColor | null) || "text-muted-foreground",
+                      )}
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                  ),
+                  title: d.name,
+                  meta: [
+                    d.head_role_name,
+                    countRu(d.roles_count, "должность", "должности", "должностей"),
+                    countRu(staffByDepartment[d.id]?.length ?? 0, "сотрудник", "сотрудника", "сотрудников"),
+                  ],
+                };
+              },
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

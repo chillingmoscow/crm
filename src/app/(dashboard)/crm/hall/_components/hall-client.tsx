@@ -228,7 +228,8 @@ export function HallClient({
   const writeParams = urlQueue.schedule;
 
   const { date } = nav;
-  const live = useHallDay(initial, date, venueId, useWorkstationMode());
+  const workstation = useWorkstationMode();
+  const live = useHallDay(initial, date, venueId, workstation);
   const { today, venueChanged, offline } = live;
   // Заведение сменили в другой вкладке или у станции нет связи: показываем
   // прежний день (без связи — из снимка), команды закрыты.
@@ -699,6 +700,8 @@ export function HallClient({
             </Tabs>
           )}
         </div>
+        {/* Место под строку «Наберите свой ПИН» в углу станции: внизу страницы она не закрывает карточки. */}
+        {workstation && <div aria-hidden className="hidden h-8 shrink-0 lg:block" />}
       </PageFrame>
       {shownBooking && <BookingDrawer key={bookingSeq} open={booking !== null} prefill={shownBooking} onClose={closeBooking} />}
       {shownReservation && (

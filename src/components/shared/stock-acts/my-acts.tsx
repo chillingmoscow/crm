@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, ClipboardList, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowRight, ClipboardList, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { Disclosure } from "@/components/shared/disclosure";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -14,18 +14,19 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actStatusView } from "@/lib/stock/acts/form";
+import { ACT_SECTION, actStatusView, type ActKind } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
+import { docNumber } from "@/lib/format/number";
+import { countRu } from "@/lib/format/plural";
 import {
   deleteStockAct as deleteStockActRaw,
   retrySendStockAct as retrySendStockActRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
-import { ProductPhoto } from "./product-picker";
+import { PhotoButton, PhotoViewer, type ViewedPhoto } from "./product-photo";
 
 const deleteStockAct = deploySafe(deleteStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
-
-const KIND_LABEL: Record<string, string> = { writeoff: "Списание", cooking: "Приготовление", processing: "Переработка" };
 
 /**
  * «Мои акты»: свои акты за 30 дней, новые сверху, со статусом. Пока акт не проведён, его
@@ -33,12 +34,17 @@ const KIND_LABEL: Record<string, string> = { writeoff: "Списание", cooki
  * отправить ещё раз. После любого действия — `onChanged`: экран перечитывает список сам.
  */
 export function MyActs({
+  kind,
+  timezone,
   acts,
   state,
   onRetryLoad,
   onEdit,
   onChanged,
 }: {
+  kind: ActKind;
+  /** Пояс заведения: даты актов — в нём, как и в форме. */
+  timezone: string;
   acts: StockActCard[];
   /** Загрузка списка: `loading` — скелетон, `error` — блок с повтором над прежним списком. */
   state: { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
@@ -49,7 +55,7 @@ export function MyActs({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<StockActCard | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+  const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
   const shown = acts.filter((a) => actStatusView(a.status) !== null);
 
   async function resend(card: StockActCard) {
@@ -57,7 +63,8 @@ export function MyActs({
     setBusyId(card.id);
     try {
       const r = unwrapAction(await retrySendStockAct(card.id));
-      if (r.status === "pending") toast.success("Акт отправлен и ждёт проведения");
+      if (r.status === "posted") toast.success("Акт проведён");
+      else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
       else toast.warning("Quick Resto пока не принял акт", { description: "Отправим ещё раз автоматически" });
       await onChanged();
     } catch (e) {
@@ -106,22 +113,22 @@ export function MyActs({
           icon={ClipboardList}
           illustration="empty"
           title="Актов пока нет"
-          description="Здесь будут ваши списания за последние 30 дней"
+          description={ACT_SECTION[kind].mineEmpty}
         />
       ) : (
         <ul className="space-y-3">
           {shown.map((card) => {
-            const view = actStatusView(card.status)!;
+            const view = actStatusView(card.status, isActInProgress(card))!;
             const busy = busyId === card.id;
             return (
               <li key={card.id} className="space-y-3 rounded-lg border bg-background p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">
-                      {KIND_LABEL[card.kind] ?? "Акт"} · {formatDayMonthTime(card.occurredAt) ?? "—"}
+                      {formatDayMonthTime(card.occurredAt, new Date(), timezone) ?? "—"}
                     </p>
                     {card.qrNumbers.length > 0 && (
-                      <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.join(", ")}</p>
+                      <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.map(docNumber).join(", ")}</p>
                     )}
                   </div>
                   <StatusBadge tone={view.tone} className="shrink-0">
@@ -129,39 +136,47 @@ export function MyActs({
                   </StatusBadge>
                 </div>
 
-                <ul className="space-y-2">
-                  {card.lines.map((line) => {
-                    const photo = line.photoUrl ?? line.catalogPhotoUrl;
-                    return (
+                {card.processing && <ProcessingSummary card={card} />}
+                {!card.processing && (
+                  <ul className="space-y-2">
+                    {card.lines.map((line) => (
                       <li key={line.id} className="flex min-w-0 items-center gap-3">
-                        {photo ? (
-                          <button
-                            type="button"
-                            className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            aria-label={`Фото: ${line.name}`}
-                            onClick={() => setViewer({ url: line.photoUrl ?? photo, name: line.name })}
-                          >
-                            <ProductPhoto url={photo} name={line.name} className="size-9 rounded-md" />
-                          </button>
-                        ) : (
-                          <ProductPhoto url={null} name={line.name} className="size-9 rounded-md" />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="break-words text-sm">{line.name}</p>
-                          <p className="text-[13px] text-muted-foreground">
-                            {[
-                              formatInventoryQuantity(line.quantity, line.unitName),
-                              line.reason,
-                              line.myFault ? "по моей вине" : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        </div>
+                        <PhotoButton
+                          url={line.catalogPhotoUrl}
+                          fullUrl={line.catalogPhotoFullUrl}
+                          name={line.name}
+                          kind={line.productKind}
+                          className="size-9 rounded-md"
+                          onOpen={setViewer}
+                        />
+                        <p className="min-w-0 flex-1 break-words text-sm">{line.name}</p>
+                        <p className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                          {formatInventoryQuantity(line.quantity, line.unitName)}
+                        </p>
                       </li>
-                    );
-                  })}
-                </ul>
+                    ))}
+                  </ul>
+                )}
+
+                {card.reason && (
+                  <p className="text-[13px] text-muted-foreground">
+                    Причина: <span className="text-foreground">{card.reason}</span>
+                  </p>
+                )}
+                {card.photos.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {card.photos.map((p, i) => (
+                      <PhotoButton
+                        key={p.fileId}
+                        url={p.url}
+                        name={`Фото ${i + 1}`}
+                        label={`Открыть фото ${i + 1}`}
+                        className="size-12"
+                        onOpen={setViewer}
+                      />
+                    ))}
+                  </div>
+                )}
 
                 {card.comment && <p className="break-words text-[13px] text-muted-foreground">{card.comment}</p>}
                 {card.status === "rejected" && (
@@ -169,10 +184,18 @@ export function MyActs({
                     Отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}
                   </p>
                 )}
+                {/* Проведение переработки сорвалось: повторим сами, автору делать нечего. */}
+                {card.autoPost && card.status === "posting" && card.lastError && (
+                  <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                    Quick Resto не закончил проведение. Попробуем ещё раз сами, оформлять заново не нужно
+                  </p>
+                )}
                 {view.resend && (
                   <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    Акт сохранён. Отправим в Quick Resto ещё раз автоматически, оформлять заново не нужно
+                    Акт сохранён. {card.autoPost ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, оформлять
+                    заново не нужно
                   </p>
                 )}
 
@@ -228,15 +251,44 @@ export function MyActs({
         onConfirm={() => void remove()}
       />
 
-      <Dialog open={!!viewer} onOpenChange={(open) => !open && setViewer(null)}>
-        <DialogContent className="max-w-[min(92vw,720px)] p-3">
-          <DialogTitle className="sr-only">{viewer?.name ?? "Фото"}</DialogTitle>
-          {viewer && (
-            // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media
-            <img src={viewer.url} alt={viewer.name} className="max-h-[80vh] w-full rounded-lg object-contain" />
-          )}
-        </DialogContent>
-      </Dialog>
+      <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
+    </div>
+  );
+}
+
+/** Переработка в списке автора: откуда и куда, что получилось; сами позиции — под строкой. */
+function ProcessingSummary({ card }: { card: StockActCard }) {
+  const p = card.processing!;
+  return (
+    <div className="space-y-2">
+      {p.fromStore && p.toStore && (
+        <p className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted-foreground">
+          {p.fromStore}
+          <ArrowRight className="size-3.5 shrink-0" role="img" aria-label="на склад" />
+          {p.toStore}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {p.results.map((r) => (
+          <li key={r.id} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+            <span className="min-w-0 break-words">{r.name}</span>
+            <span className="shrink-0 font-medium tabular-nums">{formatSmall(r.quantity, r.unitName)}</span>
+          </li>
+        ))}
+      </ul>
+      <Disclosure
+        title={countRu(card.lines.length, "позиция", "позиции", "позиций")}
+        triggerClassName="min-h-9 text-[13px] text-muted-foreground"
+      >
+        <ul className="space-y-1.5 pt-1">
+          {card.lines.map((l) => (
+            <li key={l.id} className="flex min-w-0 items-start justify-between gap-3 text-[13px]">
+              <span className="min-w-0 break-words">{l.name}</span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">{formatSmall(l.quantity, l.unitName)}</span>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
     </div>
   );
 }

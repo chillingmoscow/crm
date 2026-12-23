@@ -77,7 +77,6 @@ async function saveKpiReviewImpl(input: ReviewInput) {
   if (current.blocked) throw new Error(current.blocked);
   const person = current.people.find((p) => p.employeeId === parsed.employeeId);
   if (!person) throw new Error("Этот сотрудник не подводит KPI за этот месяц");
-  if (person.blocked) throw new Error(person.blocked);
   if (person.termsId !== parsed.termsId) throw new Error("Условия KPI изменились. Обновите страницу");
   const answers = cleanAnswers(person.items, parsed.answers);
   // Ручные значения: с экрана приходят только сумма и решение, кто и когда — ставит сервер.

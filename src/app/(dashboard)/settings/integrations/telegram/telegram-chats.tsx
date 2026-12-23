@@ -44,8 +44,8 @@ export function TelegramChats({ chats, roles }: { chats: TelegramChatRow[]; role
 
   const row = (c: TelegramChatRow) => <li key={c.id} className={cn("flex items-center gap-3 py-3 first:pt-0 last:pb-0", c.archived_at && "opacity-60")}>
     <div className="min-w-0 flex-1">
-      <p className="truncate text-sm font-medium">{c.title}</p>
-      <p className="truncate text-xs text-muted-foreground">{rolesText(c)}</p>
+      <p className="break-words text-sm font-medium">{c.title}</p>
+      <p className="break-words text-xs text-muted-foreground">{rolesText(c)}</p>
       {checks[c.id] ? <p role="status" className={cn("mt-0.5 text-xs", checks[c.id].tone === "success" ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400")}>{checks[c.id].message}</p> : null}
     </div>
     {c.archived_at ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(async () => { unwrapAction(await setTelegramChatArchived(c.id, false)); toast.success("Чат восстановлен"); })}><ArchiveRestore className="size-4" />Восстановить</Button>

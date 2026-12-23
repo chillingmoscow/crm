@@ -7,6 +7,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
+import { isAmountInvalid } from "@/lib/format/amount-expression";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { unwrapAction } from "@/lib/actions/result";
 import {
@@ -29,6 +30,8 @@ const groups: { title: string; keys: MetricKey[] }[] = [
 /** Бар и чаевые со сбором считаются из составляющих, пока их не исправили отдельно (их тоже можно исправить). */
 const derived = new Set<MetricKey>(["bar", "tips_total"]);
 const isCount = (k: MetricKey) => k === "checks";
+/** Сумма есть и прочиталась: из «1200+» бар и чаевые не считаем. */
+const hasAmount = (v: number | null): v is number => v !== null && !isAmountInvalid(v);
 const round = (v: number) => Math.round(v * 100) / 100;
 const without = (m: Partial<Metrics>, k: MetricKey) => {
   const next = { ...m };
@@ -100,10 +103,10 @@ export function AdjustDrawer({
     derived.has(k) && !(k in edits) && (!(k in day.overrides) || resets.includes(k));
   if (follows("bar"))
     values.bar =
-      values.turnover === null || values.hookah === null ? null : round(values.turnover - values.hookah);
+      !hasAmount(values.turnover) || !hasAmount(values.hookah) ? null : round(values.turnover - values.hookah);
   if (follows("tips_total"))
     values.tips_total =
-      values.tips === null || values.service === null ? null : round(values.tips + values.service);
+      !hasAmount(values.tips) || !hasAmount(values.service) ? null : round(values.tips + values.service);
 
   const changes: Partial<Metrics> = {};
   const empty: MetricKey[] = [];
@@ -114,6 +117,8 @@ export function AdjustDrawer({
       else if (edits[k] !== original[k]) changes[k] = edits[k];
     }
   }
+  // Незаконченный расчёт или не число в сумме: причину пишет само поле.
+  const unread = metricKeys.filter((k) => !isCount(k) && isAmountInvalid(edits[k]));
   // Тронутые поля, которые Quick Resto изменил, пока панель была открыта.
   const stale = metricKeys.filter((k) => k in edits && bases[k] !== original[k]);
   const noteStale = noteEdit !== null && noteEdit.base !== day.note;
@@ -147,15 +152,17 @@ export function AdjustDrawer({
     setShowErrors(true);
     const invalid = empty[0]
       ? `metric-${empty[0]}`
-      : checksError
-        ? "metric-checks"
-        : stale[0]
-          ? `metric-${stale[0]}`
-          : noteStale
-            ? "sales-note"
-            : reasonError
-              ? "sales-reason"
-              : null;
+      : unread[0]
+        ? `metric-${unread[0]}`
+        : checksError
+          ? "metric-checks"
+          : stale[0]
+            ? `metric-${stale[0]}`
+            : noteStale
+              ? "sales-note"
+              : reasonError
+                ? "sales-reason"
+                : null;
     if (invalid) {
       requestAnimationFrame(() => document.getElementById(invalid)?.focus());
       return;

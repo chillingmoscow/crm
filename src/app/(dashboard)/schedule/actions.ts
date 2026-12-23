@@ -8,9 +8,10 @@ import { asLooseDb, type LooseQuery, type LooseResult } from "@/lib/supabase/loo
 import { swapCandidates, type ShiftSwap, type SwapPerson } from "@/lib/schedule/shift-swaps";
 import { validateVariants } from "@/lib/schedule/template-times";
 import type { ShiftAttendanceMark, ShiftAttendanceSnapshot } from "@/lib/payroll/types";
-import { addDays, validDate } from "@/lib/sales/time";
+import { addDays, businessDate, validDate } from "@/lib/sales/time";
 import { applyShiftReviews } from "@/lib/payroll/shift-attendance";
 import { dateInZone } from "@/lib/schedule/utils";
+import { loadFirstShiftIds } from "@/lib/schedule/first-shift-server";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { mediaUrl } from "@/lib/storage/media";
@@ -251,6 +252,7 @@ async function loadScheduleImpl(
     teamDepartments,
     teamTemplates,
     swaps,
+    salesSettings,
   ] = await Promise.all([
     loadShifts(),
     db
@@ -272,7 +274,7 @@ async function loadScheduleImpl(
     db.rpc("get_venue_staff", { p_venue_id: venueId }),
     db
       .from("departments")
-      .select("id,name")
+      .select("id,name,icon_color")
       .eq("venue_id", venueId)
       .order("name"),
     db
@@ -280,7 +282,7 @@ async function loadScheduleImpl(
       .select("id,name,department_id")
       .eq("venue_id", venueId)
       .order("name"),
-    db.from("venues").select("timezone").eq("id", venueId).single(),
+    db.from("venues").select("timezone,account_id").eq("id", venueId).single(),
     permissions.includes("schedule.view_all")
       ? asLooseDb(db).rpc("candidate_calendar_trials", {})
       : Promise.resolve({ data: [], error: null }),
@@ -305,6 +307,13 @@ async function loadScheduleImpl(
       .or(`status.eq.pending,updated_at.gte."${new Date(Date.now() - 30 * 86400000).toISOString()}"`)
       .order("created_at", { ascending: false })
       .limit(500),
+    // Час начала дня — не секрет, но настройки продаж закрыты тем, у кого нет
+    // прав на смены. Нужен только отметке первой смены: сбой — с девяти утра.
+    asLooseDb(createAdminClient())
+      .from<{ day_start_hour: number }>("sales_settings")
+      .select("day_start_hour")
+      .eq("venue_id", venueId)
+      .maybeSingle(),
   ]);
   if (options.error) throw new Error(options.error.message);
   const payrollOptions = options.data as unknown as {
@@ -344,15 +353,35 @@ async function loadScheduleImpl(
         role_name: row.casual_role_name ?? "",
         model_id: null,
       });
-  const departmentList = departments.data?.length ? departments.data : teamDepartments.data ?? [];
+  const departmentList: ScheduleData["departments"] = departments.data?.length
+    ? departments.data
+    : teamDepartments.data ?? [];
+  const timezone = venue.data?.timezone || "Europe/Moscow";
+  const allShifts = [...own, ...teamRows.map((row) => teamShift(row, venueId))].sort(
+    (a, b) => a.starts_at.localeCompare(b.starts_at) || a.id.localeCompare(b.id),
+  );
+  // Рабочая дата, как на главной и на станции: ночью первая смена ещё идёт.
+  const dayStartHour = salesSettings.data?.day_start_hour ?? 9;
+  const today = businessDate(new Date(), timezone, dayStartHour);
+  const firstShifts = venue.data
+    ? await loadFirstShiftIds({
+        accountId: venue.data.account_id,
+        venueId,
+        userIds: allShifts.flatMap((s) =>
+          s.published && s.user_id && dateInZone(s.starts_at, timezone) >= today ? [s.user_id] : [],
+        ),
+        today,
+        timezone,
+      })
+    : [];
   return {
     venueId,
-    timezone: venue.data?.timezone || "Europe/Moscow",
+    timezone,
     userId: user.id,
     permissions,
-    shifts: [...own, ...teamRows.map((row) => teamShift(row, venueId))].sort(
-      (a, b) => a.starts_at.localeCompare(b.starts_at) || a.id.localeCompare(b.id),
-    ),
+    shifts: allShifts,
+    firstShiftIds: firstShifts,
+    dayStartHour,
     swaps: swaps.data ?? [],
     candidateTrials: (candidateTrials.data ?? []) as CandidateCalendarTrial[],
     templates: (templates.data?.length ? templates.data : null) ??

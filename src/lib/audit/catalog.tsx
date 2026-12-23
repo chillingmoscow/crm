@@ -15,7 +15,9 @@ import {
 import type { ReactNode } from "react";
 
 import type { AuditEvent } from "@/lib/audit/list";
+import { docNumber } from "@/lib/format/number";
 import { ChangeLines } from "./change-lines";
+import { formatAuditDate } from "./labels";
 import type { AuditEventSpec } from "./format";
 
 // Номенклатура и склады в общем журнале: `catalog.*`, `store.*` и
@@ -94,9 +96,9 @@ function documentLabel(e: AuditEvent): string {
   const number = e.details.number;
   const date = e.details.date;
   return [
-    typeof number === "string" && number ? `№ ${number}` : "без номера",
+    docNumber(typeof number === "string" ? number : null),
     typeof date === "string" && date
-      ? `от ${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`
+      ? `от ${formatAuditDate(date.slice(0, 10))}`
       : null,
   ]
     .filter(Boolean)

@@ -37,14 +37,15 @@ export type CandidatePage = {
   page: number;
   pageSize: number;
 };
-/** Тон статуса: соседние этапы не делят цвет, «Принят» — success. */
+/** Тон статуса: соседние этапы не делят цвет, «Принят» — success. «Не подходит» — серый:
+ *  вопрос закрыт, красный оставлен для того, что требует действия. */
 export const STATUS_TONES: Record<CandidateStatus, StatusTone> = {
   new: "neutral",
   review: "warning",
   interview: "info",
   trial: "accent",
   hired: "success",
-  rejected: "danger",
+  rejected: "neutral",
 };
 export type Candidate = {
   id: string;

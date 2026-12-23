@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /** Ошибка карточки акта: без технических слов, с повтором и ссылкой к списку. */
 export default function InventoryDocumentError({
@@ -18,6 +19,7 @@ export default function InventoryDocumentError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -33,7 +35,7 @@ export default function InventoryDocumentError({
             <Button variant="outline" asChild>
               <Link href="/documents/inventory">К списку актов</Link>
             </Button>
-            <Button onClick={reset}>Повторить</Button>
+            <Button onClick={retry}>Повторить</Button>
           </div>
         }
       />

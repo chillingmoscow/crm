@@ -24,7 +24,13 @@ import { overviewCookieName } from "@/lib/ui/overview-pref";
  * `defaultOpen` — состояние, пока пользователь не выбирал сам (страница, где
  * обзор вторичен, например «Резервы», начинает со свёрнутого).
  */
-export function useOverviewOpen(storageKey: string, initialOpen?: boolean, defaultOpen = true) {
+export function useOverviewOpen(
+  storageKey: string,
+  initialOpen?: boolean,
+  defaultOpen = true,
+  /** Пока человек не выбирал сам, на телефоне панель свёрнута. */
+  closedOnPhone = false,
+) {
   const [open, setOpenState] = useState(initialOpen ?? defaultOpen);
   const [known, setKnown] = useState(initialOpen !== undefined);
   useLayoutEffect(() => {
@@ -37,9 +43,15 @@ export function useOverviewOpen(storageKey: string, initialOpen?: boolean, defau
       // Выбор, сделанный до появления cookie, переносим в неё — со следующего
       // захода сервер нарисует страницу сразу правильно.
       if (initialOpen === undefined) writeCookie(storageKey, stored === "open");
+    } else if (
+      closedOnPhone &&
+      initialOpen === undefined &&
+      window.matchMedia("(max-width: 639px)").matches
+    ) {
+      setOpenState(false);
     }
     setKnown(true);
-  }, [storageKey, initialOpen]);
+  }, [storageKey, initialOpen, closedOnPhone]);
   const setOpen = useCallback(
     (next: boolean | ((value: boolean) => boolean)) =>
       setOpenState((value) => {
@@ -102,12 +114,14 @@ export function OverviewToggle({
         size="sm"
         className={cn(
           "touch-target gap-1.5 px-2 sm:px-3",
+          // Внутри меню «⋯» (телефон) — строка с подписью, как соседние пункты.
+          "[[data-tools-menu]_&]:h-11 [[data-tools-menu]_&]:w-full [[data-tools-menu]_&]:justify-start [[data-tools-menu]_&]:gap-3 [[data-tools-menu]_&]:border-0 [[data-tools-menu]_&]:bg-transparent [[data-tools-menu]_&]:px-3",
           open ? "border-brand text-brand hover:text-brand" : "text-muted-foreground",
           className,
         )}
       >
         <ChartNoAxesColumnIncreasing className="size-4" />
-        <span className="hidden sm:inline">{label}</span>
+        <span className="hidden sm:inline [[data-tools-menu]_&]:inline">{label}</span>
         {chevron}
       </Button>
     );

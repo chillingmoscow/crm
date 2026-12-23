@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
-import { ListChecks } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SettingsRow } from "@/components/shared/settings-list";
 import type { PayrollData } from "@/lib/payroll/types";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
 import { loadPayroll } from "../actions";
@@ -35,31 +35,31 @@ export function PayrollInitialData({ venueId }: { venueId: string }) {
   };
   const [open, setOpen] = useState(false);
   return (
-    <ProfileSection
-      title="Первоначальные данные по зарплате"
-      description="Разовая сверка выплат, сделанных до начала работы в Sheerly. Выберите счёт и статью расхода, затем подтвердите записи. После этого они попадут в ведомость."
-      actions={
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open);
-            // Выплаты читаются при первом раскрытии.
-            if (!open && !data && !loading) void reload();
-          }}
-        >
-          <ListChecks />
-          {open ? "Скрыть выплаты" : "Показать выплаты"}
-        </Button>
-      }
-    >
-      {open && (
-        <div className="space-y-4">
+    <>
+      <SettingsRow
+        title="Выплаты до начала учёта"
+        value="Разовая сверка: подтверждённые выплаты попадут в ведомость и в финансы"
+        action="Открыть"
+        onAction={() => {
+          setOpen(true);
+          // Выплаты читаются при первом открытии.
+          if (!data && !loading) void reload();
+        }}
+      />
+      <EditDrawer
+        open={open}
+        onOpenChange={setOpen}
+        title="Выплаты до начала учёта"
+        description="Выплаты, сделанные до начала работы в Sheerly. Выберите счёт и статью расхода, затем подтвердите записи."
+      >
           {error && <p className="text-sm text-muted-foreground">{error}</p>}
-          {loading && (
-            <p className="text-sm text-muted-foreground">Загружаем выплаты…</p>
+          {loading && !data && (
+            <div role="status" aria-label="Загружаем выплаты" className="space-y-4">
+              <Skeleton className="h-9 w-44 rounded-lg" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+            </div>
           )}
           {data && month && (
             <>
@@ -85,8 +85,7 @@ export function PayrollInitialData({ venueId }: { venueId: string }) {
               )}
             </>
           )}
-        </div>
-      )}
-    </ProfileSection>
+      </EditDrawer>
+    </>
   );
 }

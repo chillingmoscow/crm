@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { formatRub } from "@/components/shared/money";
+import { formatDateCell } from "@/lib/format/date";
 import { cn } from "@/lib/utils";
 import { plural } from "@/lib/guests/card";
 import { lastVisitTitle, portraitVisitItemsText, type GuestPortrait, type GuestPortraitVisit } from "@/lib/guests/portrait";
@@ -30,7 +31,7 @@ export function visitStatus(v: GuestVisit, today: string | null): { label: strin
     case "seated":
       return { label: "В зале", tone: "accent" };
     case "no_show":
-      return v.cashResolved ? { label: "Не пришли (автоматически)", tone: "neutral" } : { label: "Не пришли", tone: "danger" };
+      return v.cashResolved ? { label: "Не пришли (автоматически)", tone: "neutral" } : { label: "Не пришли", tone: "warning" };
     case "cancelled":
       return { label: "Отменён", tone: "neutral" };
     default:
@@ -79,7 +80,9 @@ function VisitRow({
           {date.toLocaleDateString("ru-RU", { weekday: "short", timeZone: "UTC" })}
         </span>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
+      {/* Тесно (телефон) — статус уходит под текст, а не сжимает его. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+      <div className="flex min-w-[min(100%,11rem)] flex-1 flex-col gap-1">
         <p className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
           <span className="tabular-nums">{v.time}</span>
           <span aria-hidden className="text-muted-foreground/50">·</span>
@@ -96,6 +99,7 @@ function VisitRow({
       <StatusBadge tone={status.tone} className="shrink-0">
         {status.label}
       </StatusBadge>
+      </div>
       {href && (
         <ChevronRight
           aria-hidden
@@ -147,7 +151,8 @@ function LastVisitRow({
       <div className="flex w-12 shrink-0 flex-col items-center leading-none">
         <span className="text-[22px] font-semibold tabular-nums">{date.getUTCDate()}</span>
         <span className="mt-1 text-xs text-muted-foreground">
-          {date.toLocaleDateString("ru-RU", { month: "short", timeZone: "UTC" }).replace(".", "")}
+          {/* «ноя» — те же сокращения, что в датах таблиц. */}
+          {formatDateCell(v.date)?.split("\u00a0")[1]}
         </span>
         {year !== currentYear && <span className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">{year}</span>}
       </div>

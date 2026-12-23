@@ -28,6 +28,11 @@ test("сразу открывают главную страницу только
   }
 });
 
+test("пустого раздела «Аккаунт» в меню и палитре нет", () => {
+  const hrefs = NAV_SECTIONS.flatMap((s) => s.items).map((i) => i.href);
+  assert.ok(!hrefs.includes("/org/account"));
+});
+
 const navItem = (title: string) => {
   const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.title === title);
   assert.ok(item, `нет пункта «${title}»`);
@@ -81,4 +86,14 @@ test("isNavItemActive: вложенный пункт забирает подсв
   assert.equal(isNavItemActive(items, parent, "/a/b"), false);
   assert.equal(isNavItemActive(items, parent, "/a/1"), true);
   assert.equal(isNavItemActive(items, child, "/a/1"), false);
+});
+
+test("акты списаний и приготовлений — отдельные пункты, сотрудник без журнала видит оба", () => {
+  const own = new Set(["stock.create_acts"]);
+  assert.equal(navItemVisible(navItem("Акты списаний"), own, "custom_waiter"), true);
+  assert.equal(navItemVisible(navItem("Акты приготовлений"), own, "custom_waiter"), true);
+  // Журнал списаний открыт и без права оформлять; у приготовлений журнала Quick Resto нет.
+  const viewer = new Set(["inventory.view_results"]);
+  assert.equal(navItemVisible(navItem("Акты списаний"), viewer, "custom_manager"), true);
+  assert.equal(navItemVisible(navItem("Акты приготовлений"), viewer, "custom_manager"), false);
 });

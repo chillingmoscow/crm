@@ -364,7 +364,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
           </div>
         )}
       </div>
-      <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Выбрать другого гостя" onClick={onClear}>
+      <Button variant="ghost" size="icon" className="size-8 [@media(pointer:coarse)]:size-10 shrink-0" aria-label="Выбрать другого гостя" onClick={onClear}>
         <X />
       </Button>
     </div>

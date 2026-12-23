@@ -408,6 +408,26 @@ export function TaskList({
               nameColumn: "name",
               roleColumn: "assignee",
               statusColumn: "status",
+              row: (t) => {
+                const template = data.templates.find((x) => x.id === t.template_id);
+                const status = statusOf(t);
+                return {
+                  title: t.name,
+                  meta: [
+                    template ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <ColorDot color={template.color} size="md" />
+                        {template.name}
+                      </span>
+                    ) : (
+                      "не назначена"
+                    ),
+                    recurrence(t),
+                    t.review_mode === "manager" ? "проверяет управляющий" : null,
+                  ],
+                  status: <DrawerStatus label={status} tone={taskStatusTone(status)} />,
+                };
+              },
             }}
           />
           <TablePagination

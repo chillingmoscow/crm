@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDateCell } from "@/lib/format/date";
 import { MotionPresence } from "@/components/shared/motion-presence";
 import { useEffect, useState, type ReactNode } from "react";
 import { isGender } from "@/lib/people/gender";
@@ -36,11 +37,12 @@ import type { CasualStaffRow } from "@/lib/payroll/casual-list";
 import { matchesStaffKind } from "@/lib/people/staff-kind-filter";
 import { flyToStaffCard } from "@/lib/people/avatar-flight";
 
-type Row =
+export type StaffTableRow =
   | { kind: "staff"; id: string; member: StaffMember }
   | { kind: "fired"; id: string; member: FiredStaffMember }
   | { kind: "invitation"; id: string; invitation: PendingInvitation }
   | { kind: "casual"; id: string; casual: CasualStaffRow };
+type Row = StaffTableRow;
 export type StaffColKey =
   | "avatar"
   | "name"
@@ -214,6 +216,7 @@ export function StaffTable({
   fired,
   showFired,
   invitations,
+  timezone,
   roles,
   departments,
   preferenceKey,
@@ -222,6 +225,7 @@ export function StaffTable({
   renderFiredCell,
   renderCasualCell,
   renderCasualActions,
+  renderBadges,
   primaryAction,
   emptyAction,
   secondaryActions,
@@ -240,6 +244,8 @@ export function StaffTable({
   fired: FiredStaffMember[];
   showFired: boolean;
   invitations: PendingInvitation[];
+  /** Пояс заведения для дат. */
+  timezone: string;
   roles: { id: string; name: string }[];
   departments: { id: string; name: string }[];
   preferenceKey: string;
@@ -249,6 +255,8 @@ export function StaffTable({
   renderCasualCell: (key: StaffColKey, c: CasualStaffRow) => ReactNode;
   /** Меню «⋯» строки разового; нет — колонки действий у разовых нет. */
   renderCasualActions?: (c: CasualStaffRow) => ReactNode;
+  /** Метки под именем в строке на телефоне; нет — `null`. */
+  renderBadges: (row: Row) => ReactNode;
   primaryAction: ReactNode;
   /** Кнопка в пустом состоянии списка: «Добавить сотрудника», если есть право. */
   emptyAction?: ReactNode;
@@ -411,7 +419,7 @@ export function StaffTable({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 text-muted-foreground hover:text-destructive"
+            className="touch-target size-7 text-muted-foreground hover:text-destructive"
             aria-label={`Отменить приглашение: ${row.original.invitation.email}`}
             disabled={isPending}
             onClick={() => {
@@ -424,6 +432,14 @@ export function StaffTable({
         ) : null,
     },
   ];
+  const renderAvatar = (row: Row) =>
+    row.kind === "staff"
+      ? renderCell("avatar", row.member)
+      : row.kind === "fired"
+        ? renderFiredCell("avatar", row.member)
+        : row.kind === "casual"
+          ? renderCasualCell("avatar", row.casual)
+          : renderInvCell("avatar", row.invitation);
   // Карточка штатного/уволенного требует права на детали (иначе редирект);
   // разовые открываются в «Зарплате» — только с правом на неё.
   const opensCard = (
@@ -688,6 +704,19 @@ export function StaffTable({
             photoColumn: "avatar",
             roleColumn: "role",
             actionsPlacement: showFired ? "footer" : "header",
+            canOpen: opensCard,
+            row: (row) => ({
+              media: renderAvatar(row),
+              title: value(row, "name") ?? "Без имени",
+              meta: [
+                value(row, "role"),
+                value(row, "department"),
+                row.kind === "fired" && row.member.fired_at
+                  ? `уволен ${formatDateCell(row.member.fired_at, timezone)}`
+                  : null,
+              ],
+              badges: renderBadges(row),
+            }),
           }}
         />
         <TablePagination

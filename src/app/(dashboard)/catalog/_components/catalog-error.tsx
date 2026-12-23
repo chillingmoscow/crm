@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { isDeploymentSkewError } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
+import { useErrorRetry } from "@/hooks/use-error-retry";
 
 /**
  * Ошибка загрузки раздела или карточки номенклатуры: в рамке страницы, без
@@ -25,6 +26,7 @@ export function CatalogError({
   title: string;
   back?: { href: string; label: string };
 }) {
+  const retry = useErrorRetry(reset);
   useEffect(() => {
     if (isDeploymentSkewError(error)) maybeReloadForDeploymentSkew(error);
   }, [error]);
@@ -43,7 +45,7 @@ export function CatalogError({
                 <Link href={back.href}>{back.label}</Link>
               </Button>
             ) : null}
-            <Button onClick={reset}>Повторить</Button>
+            <Button onClick={retry}>Повторить</Button>
           </div>
         }
       />

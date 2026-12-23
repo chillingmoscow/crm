@@ -157,6 +157,7 @@ export function PayrollTransferDrawer({ open = true, data, month, employeeId, on
                     name={row.employee.name}
                     role={row.employee.role_name}
                     avatarUrl={row.employee.avatar_url}
+                    tone={row.employee.department_color}
                   />
                   {failed[row.employee.id] && (
                     <p role="alert" className="mt-1 text-xs text-destructive">{failed[row.employee.id]}</p>

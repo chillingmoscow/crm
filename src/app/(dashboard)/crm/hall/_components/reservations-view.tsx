@@ -1,10 +1,13 @@
 "use client";
 
+import { countRu } from "@/lib/format/plural";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
 import { Footprints, Instagram, MessageCircle, Phone, ReceiptText, Send } from "lucide-react";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
+import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
@@ -125,13 +128,13 @@ function GuestNameCell({ r }: { r: ListRow }) {
   const { canViewGuests, selectReservation } = useHall();
   const g = r.guest;
   const prefetch = useGuestPrefetch(g?.id);
-  const className = cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
+  const className = cn("line-clamp-2 min-w-0 break-words font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
   if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? noGuestText(r)}</span>;
   return (
     <button
       type="button"
       data-tip={g.name}
-      className={cn(className, "min-w-0 rounded-sm text-left outline-none transition-colors duration-200 hover:text-brand focus-visible:ring-2 focus-visible:ring-ring")}
+      className={cn(className, "rounded-sm text-left outline-none transition-colors duration-200 hover:text-brand focus-visible:ring-2 focus-visible:ring-ring")}
       onClick={(e) => {
         // Строка открывает резерв; имя — карточку гостя.
         e.stopPropagation();
@@ -144,16 +147,10 @@ function GuestNameCell({ r }: { r: ListRow }) {
   );
 }
 
-/**
- * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
- * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
- * нескольких столов — с номером стола). Целиком, без обрезки.
- */
-function TablesCell({ r }: { r: ListRow }) {
+/** Столы резерва и открытые по ним чеки кассы одной строкой. */
+function useTablesCaption(r: ListRow): { ts: HallTable[]; caption: string | null } {
   const ts = useListActions().tablesOf(r);
   const { cashier, day, today } = useHall();
-  if (ts.length === 0) return <>—</>;
-  const names = ts.map((t) => t.name).join(", ");
   // Открытые заказы кассы — только у сегодняшнего дня.
   const active = (r.state === "booked" || r.state === "seated") && (r.listDate ?? day.businessDate) === today;
   const orders = active ? ts.flatMap((t) => {
@@ -162,10 +159,21 @@ function TablesCell({ r }: { r: ListRow }) {
     const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
     return [ts.length > 1 ? `${t.code}: ${text}` : text];
   }) : [];
-  const caption = orders.length ? orders.join("; ") : null;
+  return { ts, caption: orders.length ? orders.join("; ") : null };
+}
+
+/**
+ * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
+ * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
+ * нескольких столов — с номером стола). Целиком, без обрезки.
+ */
+function TablesCell({ r }: { r: ListRow }) {
+  const { ts, caption } = useTablesCaption(r);
+  if (ts.length === 0) return <>—</>;
+  const names = ts.map((t) => t.name).join(", ");
   return (
     <span className="block min-w-0">
-      <span className="block truncate font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
+      <span className="block break-words font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
       {caption ? (
         <span className="flex min-w-0 items-start gap-1 text-xs tabular-nums text-foreground/80">
           <ReceiptText className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
@@ -188,14 +196,15 @@ function StatusCell({ r }: { r: ListRow }) {
   const nowMin = shiftDayMinutes(screenNow, day.businessDate, date);
   const badge = reservationBadge(r, sameDay(r), nowMin, isToday, date < today);
   const seatedNow = r.state === "seated" && isToday;
+  // Время вышло — цветом бейджа: красный только если стол уже ждут (`statusTone`).
   const over = seatedNow && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
   return (
-    <span className="flex min-w-0 items-center gap-2">
-      <StatusBadge tone={badge.tone} className="min-w-0 truncate">{badge.label}</StatusBadge>
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+      <StatusBadge tone={badge.tone} className="max-w-full">{badge.label}</StatusBadge>
       {seatedNow && (
         <span
-          className={cn("shrink-0 text-[13px] tabular-nums text-muted-foreground", over && "text-destructive")}
+          className={cn("shrink-0 text-[13px] tabular-nums text-muted-foreground", over && (badge.tone === "danger" ? "text-destructive" : "text-amber-700 dark:text-amber-400"))}
           aria-label={`Сидят ${elapsed}`}
         >
           {elapsed}
@@ -203,6 +212,13 @@ function StatusCell({ r }: { r: ListRow }) {
       )}
     </span>
   );
+}
+
+/** Столы второй линией строки на телефоне; открытый чек — под ними. */
+function MobileTables({ r }: { r: ListRow }) {
+  const { ts, caption } = useTablesCaption(r);
+  if (ts.length === 0) return <>без стола</>;
+  return <>{`${ts.length > 1 ? "столы" : "стол"} ${ts.map((t) => t.code).join(", ")}`}{caption ? `, ${caption}` : ""}</>;
 }
 
 /** «⋯» строки: «Пришли», «Изменить», «Не пришли», «Отменить резерв»… (на телефоне — нет). */
@@ -248,7 +264,8 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
               {/* В узкой колонке пометка ужимается вместе с именем, а не вытесняет его. */}
               {isEvent(r) && <EventMark className="min-w-0 shrink" />}
             </span>
-            <span className="block truncate text-xs tabular-nums text-muted-foreground">
+            {/* Переносится, а не обрезается: в узкой колонке от номера оставалось «+7 (929». */}
+            <span className="block break-words text-xs tabular-nums text-muted-foreground">
               {g?.flags.oftenLate && (
                 <span
                   className="text-amber-700 dark:text-amber-400"
@@ -302,11 +319,11 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
     minSize: MIN_SIZE.wishes,
     cell: ({ row }) => {
       const r = row.original;
-      const deposit = r.deposit && r.deposit.final > 0 ? `Депозит ${r.deposit.final.toLocaleString("ru-RU")} ₽` : null;
+      const deposit = r.deposit && r.deposit.final > 0 ? `Депозит ${formatRub(r.deposit.final)}` : null;
       const text = [deposit, r.wishes].filter(Boolean).join(" · ");
       if (!text) return null;
       return (
-        <span className="block truncate text-muted-foreground" data-tip={text}>
+        <span className="line-clamp-2 break-words text-muted-foreground" data-tip={text}>
           {text}
         </span>
       );
@@ -437,7 +454,7 @@ export function ReservationsView() {
 
   const loadingPeriod = period !== null && !periodState.ready;
   const emptyText = period
-    ? loadingPeriod && !periodState.failed ? "Загружаем резервы за период…" : "За этот период резервов нет"
+    ? loadingPeriod && !periodState.failed ? <PeriodSkeleton /> : "За этот период резервов нет"
     : isToday ? "На сегодня резервов нет" : "На этот день резервов нет";
   // Всё скрыто фильтром — подсказка, как их показать.
   const empty = hiddenCount > 0 ? (
@@ -494,13 +511,49 @@ export function ReservationsView() {
             </span>
           ),
         }}
-        mobile={{ label: period ? "Резервы за период" : "Резервы дня", nameColumn: "guest", statusColumn: "status" }}
+        mobile={{ label: period ? "Резервы за период" : "Резервы дня", nameColumn: "guest", statusColumn: "status",
+          row: (r) => ({
+            media: <span className="w-11 shrink-0 self-start text-[15px] font-semibold tabular-nums">{formatClock(r.startMin)}</span>,
+            title: r.guest?.name ?? noGuestText(r),
+            mark: (
+              <span className="ml-1.5 inline-flex items-center gap-1.5 align-middle empty:hidden">
+                {r.guest ? <GuestMarks guest={r.guest} /> : null}
+                {isEvent(r) ? <EventMark /> : null}
+              </span>
+            ),
+            meta: [
+              r.cash?.guestsUnknown ? null : countRu(r.partySize, "гость", "гостя", "гостей"),
+              <MobileTables key="tables" r={r} />,
+              r.guest?.flags.oftenLate ? (
+                <span className="text-amber-700 dark:text-amber-400">часто опаздывает</span>
+              ) : null,
+              r.deposit && r.deposit.final > 0 ? `депозит ${formatRub(r.deposit.final)}` : null,
+            ],
+            note: r.wishes,
+            status: <StatusCell r={r} />,
+          }),
+        }}
       />
       </div>
       <LateArrivalDialog ask={lateAsk} />
       {cashierDialog}
       {pointer.element}
     </ListActionsContext.Provider>
+  );
+}
+
+/** Период открывают впервые — заглушки строк на месте будущего списка. */
+function PeriodSkeleton() {
+  return (
+    <span role="status" aria-label="Загружаем резервы за период" className="flex w-full flex-col gap-4 text-left">
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className="flex items-center gap-3">
+          <Skeleton className="h-4 w-12 shrink-0" />
+          <Skeleton className="size-9 shrink-0 rounded-full" />
+          <Skeleton className="h-4 w-1/3" />
+        </span>
+      ))}
+    </span>
   );
 }
 

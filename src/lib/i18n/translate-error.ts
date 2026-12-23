@@ -44,8 +44,8 @@ const DICTIONARY: Record<string, string> = {
     "Слишком много писем. Подождите минуту и попробуйте снова.",
   "New password should be different from the old password":
     "Новый пароль должен отличаться от старого.",
-  "Password should be at least 6 characters":
-    "Пароль должен быть не короче 6 символов.",
+  "Password should be at least 8 characters":
+    "Минимум 8 символов, среди них буква и цифра.",
   "Unable to validate email address: invalid format":
     "Некорректный формат email.",
   "Token has expired or is invalid":
@@ -99,5 +99,6 @@ export function translateError(message: string | null | undefined): string {
     .replace(/^ERROR:\s*/i, "")
     .replace(/\s*\(SQLSTATE [^)]+\)\s*$/i, "")
     .trim();
-  return DICTIONARY[stripped] ?? DICTIONARY[trimmed] ?? trimmed;
+  // GoTrue ставит точку в конце одних и тех же фраз через раз.
+  return DICTIONARY[stripped] ?? DICTIONARY[stripped.replace(/\.$/, "")] ?? DICTIONARY[trimmed] ?? trimmed;
 }

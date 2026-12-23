@@ -37,11 +37,20 @@ export function TablePageHeader({
   actions,
   className,
 }: TablePageHeaderProps) {
+  // Очень длинное слово («инвентаризации») при 28px не оставляет на телефоне
+  // места кнопке и уносит счётчик на третью строку.
+  const longTitle =
+    typeof title === "string" && title.split(" ").some((word) => word.length >= 13);
   const heading = (
-    <div className="min-w-0">
+    <div data-head-title className="min-w-0">
       {/* Длинный заголовок переносится, а не обрезается многоточием
           («Акты инвентаризац…» на телефоне). */}
-      <h1 className="break-words text-[28px] font-bold leading-[1.2] tracking-[-0.5px] [text-wrap:balance] sm:text-[36px]">
+      <h1
+        className={cn(
+          "break-words font-bold leading-[1.2] tracking-[-0.5px] [text-wrap:balance] sm:text-[36px]",
+          longTitle ? "text-[24px]" : "text-[28px]",
+        )}
+      >
         {count === undefined ? (
           title
         ) : (
@@ -66,17 +75,17 @@ export function TablePageHeader({
     </div>
   );
   const tools = actions ? (
-    <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">
+    <div data-head-tools className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">
       {actions}
     </div>
   ) : null;
 
   if (period)
     return (
-      <div className={cn("flex flex-col gap-5", className)}>
+      <div data-page-head className={cn("flex flex-col gap-5", className)}>
         {heading}
-        <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div data-head-row className="flex min-h-9 flex-wrap items-center justify-between gap-3">
+          <div data-head-period className="flex min-w-0 flex-wrap items-center gap-2">
             {period}
           </div>
           {tools}
@@ -86,6 +95,7 @@ export function TablePageHeader({
 
   return (
     <div
+      data-page-head
       className={cn(
         "flex flex-col gap-4 md:flex-row md:flex-wrap md:justify-between",
         // С описанием инструменты прижаты к низу, в линию с ним; без описания

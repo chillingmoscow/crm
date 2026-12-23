@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { QuickRestoStepView } from "@/app/(onboarding)/onboarding/_components/quickresto-step";
 import { StepQuickRestoBackOfficeCredentials } from "@/app/(onboarding)/onboarding/_components/step-quickresto-backoffice-credentials";
 import { StepQuickRestoBotEmployee } from "@/app/(onboarding)/onboarding/_components/step-quickresto-bot-employee";
 import { StepQuickRestoBotRole } from "@/app/(onboarding)/onboarding/_components/step-quickresto-bot-role";
@@ -84,7 +85,7 @@ export function QuickRestoIntegrationFlow({
   };
 
   return (
-    <div className="max-w-[520px]">
+    <QuickRestoStepView value="section">
       {step === 1 ? (
         <StepQuickRestoCredentials
           accountId={accountId}
@@ -185,6 +186,6 @@ export function QuickRestoIntegrationFlow({
           onDone={() => router.push("/settings/integrations?quickresto=done")}
         />
       ) : null}
-    </div>
+    </QuickRestoStepView>
   );
 }

@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatRub } from "@/components/shared/money";
+import { formatDayMonth } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { kpiSummary, parseKpiItems, type KpiItem } from "@/lib/payroll/kpi";
 import { loadKpiTerms, saveKpiTerms, type KpiTermsVersion } from "../kpi-actions";
@@ -24,9 +25,8 @@ const TYPES: { value: KpiItem["type"]; label: string }[] = [
   { value: "all", label: "Бонус за все" },
 ];
 
-/** «1 ноября 2026» — для «с …»: в именительном падеже «с ноябрь» звучит криво. */
-const sinceLabel = (month: string) =>
-  new Date(`${month.slice(0, 10)}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).replace(" г.", "");
+/** «1 ноября» — для «с …»: в именительном падеже «с ноябрь» звучит криво. */
+const sinceLabel = (month: string) => formatDayMonth(month.slice(0, 10)) ?? month;
 
 const newId = () => `i_${Math.random().toString(36).slice(2, 10)}`;
 const nextMonth = () => {
@@ -208,7 +208,7 @@ export function RoleKpiTerms({ roleId, roleName }: { roleId: string; roleName: s
                 <li key={v.id}>
                   <p className="font-medium">С {sinceLabel(v.valid_from)} · {summaryText(v.items)}</p>
                   <p className="text-muted-foreground">
-                    {v.change_reason} · {new Date(v.created_at).toLocaleDateString("ru-RU")}{v.created_by ? ` · ${v.created_by}` : " · система"}
+                    {v.change_reason} · {formatDayMonth(v.created_at)}{v.created_by ? ` · ${v.created_by}` : " · система"}
                   </p>
                 </li>
               ))}

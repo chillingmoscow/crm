@@ -31,11 +31,9 @@ export type SeatedSummary = {
   over: boolean;
   /** Прошедшая доля брони для полоски, 0..1. */
   progress: number;
-  /** Полоска: обычная, жёлтая за 15 минут до конца, красная после. */
-  tone: "normal" | "warning" | "danger";
 };
 
-/** «Сидят» в сводке: таймер от прихода, срок брони и время прихода, полоска срока. */
+/** «Сидят» в сводке: таймер от прихода, срок брони и время прихода. */
 export function seatedSummary(r: HallReservation, nowMin: number): SeatedSummary {
   const t = seatedTimer(r, nowMin);
   const arrived = r.arrivedMin ?? r.startMin;
@@ -44,15 +42,7 @@ export function seatedSummary(r: HallReservation, nowMin: number): SeatedSummary
     line: t.over ? t.rest : `из ${formatTimer(r.durationMin)} · пришли в ${formatClock(arrived)}`,
     over: t.over,
     progress: t.progress,
-    tone: t.over ? "danger" : t.ending ? "warning" : "normal",
   };
-}
-
-/** Ближайшая бронь на столах этой брони после её начала — «дальше бронь в 22:00». */
-export function nextOnTables<R extends HallReservation>(r: HallReservation, rs: R[]): R | null {
-  return rs
-    .filter((o) => o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin && o.tableIds.some((id) => r.tableIds.includes(id)))
-    .sort((a, b) => a.startMin - b.startMin)[0] ?? null;
 }
 
 /** Шаг вариантов «Ушли в». */

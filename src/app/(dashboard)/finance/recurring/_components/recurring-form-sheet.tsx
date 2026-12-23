@@ -27,6 +27,7 @@ import {
 } from "@/lib/finance/recurring";
 import { defaultScheduleFromDate, scheduleFromTemplate } from "@/lib/finance/recurring-schedule";
 import type { AmountRoundingScale } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { pluralRu } from "@/lib/format/plural";
 import { calendarDateInZone } from "@/lib/format/zoned-day";
 import type { AccountVenueRow } from "@/lib/org/legal-entities";
@@ -162,18 +163,25 @@ export function RecurringFormSheet({
       : mode.kind === "create"
         ? `create:${mode.from?.id ?? ""}`
         : "closed";
+  // Форма заполняется при открытии, а не при каждом обновлении списков, и сразу
+  // при рендере: эффект на миг показал бы пустые поля вместо данных платежа.
+  const [filledKey, setFilledKey] = useState("closed");
+  if (filledKey !== formKey) {
+    setFilledKey(formKey);
+    if (mode.kind !== "closed") {
+      const day = today(timeZone);
+      if (mode.kind === "edit") setForm(formFromTemplate(mode.template));
+      else if (mode.from)
+        setForm(formFromTransaction(mode.from, { categories, counterparties, timeZone, today: day }));
+      else setForm(emptyForm(bankAccounts, preferredAccountId, day));
+      setErrors({});
+      setServerError(null);
+      setDirty(false);
+      setPendingCount(0);
+      setConfirmSave(false);
+    }
+  }
   useEffect(() => {
-    if (mode.kind === "closed") return;
-    const day = today(timeZone);
-    if (mode.kind === "edit") setForm(formFromTemplate(mode.template));
-    else if (mode.from)
-      setForm(formFromTransaction(mode.from, { categories, counterparties, timeZone, today: day }));
-    else setForm(emptyForm(bankAccounts, preferredAccountId, day));
-    setErrors({});
-    setServerError(null);
-    setDirty(false);
-    setPendingCount(0);
-    setConfirmSave(false);
     if (mode.kind !== "edit") return;
     let stale = false;
     getRecurringTemplateImpact(mode.template.id)
@@ -184,7 +192,7 @@ export function RecurringFormSheet({
     return () => {
       stale = true;
     };
-    // Форма заполняется при открытии, а не при каждом обновлении списков.
+    // Число ждущих платежей читаем при открытии, а не при каждом обновлении списков.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formKey]);
 
@@ -298,7 +306,7 @@ export function RecurringFormSheet({
   const description = template
     ? undefined
     : source
-      ? `Из операции №${source.public_id}`
+      ? `Из операции ${docNumber(source.public_id)}`
       : undefined;
   const titleAccessory = template ? (
     template.paused_at ? (

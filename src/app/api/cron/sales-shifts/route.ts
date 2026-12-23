@@ -46,7 +46,7 @@ import type { OpenOrdersTotal } from "@/lib/hall/open-orders";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-/** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
+/** Бюджет полосы тика: полосы с циклом и бюджетом (3–11) не начинают новую часть после
  * него. Тик ручного чтения гостей полосу не запускает (см. MANUAL_GUEST_BUDGET_MS). */
 const LANE_BUDGET_MS = 25000;
 /**
@@ -471,12 +471,21 @@ export async function POST(request: NextRequest) {
         }
       }
     } else if (lane === 3) {
-      try {
-        const r = await processStockWriteoff();
-        if (!r.idle) stockSlices++;
-        if (r.error) stockErrors++;
-      } catch {
-        stockErrors++;
+      // Списания: акты месяца подряд. По одному акту за ход (раз в 12 тиков) месяц
+      // обновлялся почти сутки, а журнал всё это время показывал прежние суммы.
+      while (Date.now() - started < LANE_BUDGET_MS && stockSlices < 100) {
+        try {
+          const r = await processStockWriteoff();
+          if (r.idle) break;
+          stockSlices++;
+          if (r.error) {
+            stockErrors++;
+            break;
+          }
+        } catch {
+          stockErrors++;
+          break;
+        }
       }
     } else if (lane === 2) {
       try {

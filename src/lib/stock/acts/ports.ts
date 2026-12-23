@@ -6,31 +6,58 @@
  * Без импортов из `@/...` и без рантайм-зависимостей: node:test импортирует файл напрямую.
  */
 import type {
-  QuickRestoDiscardInvoice,
-  QuickRestoDiscardInvoiceWithItems,
+  QuickRestoWarehouseInvoice,
+  QuickRestoWarehouseInvoiceWithItems,
 } from "../../integrations/quickresto/client.ts";
+import type { CookingDocComponent } from "./cooking.ts";
 
-/** Шапка акта списания Quick Resto (back-office `read`/`select`, без строк). */
-export type QrDocHeader = QuickRestoDiscardInvoice;
-/** Акт списания со строками. */
-export type QrDoc = QuickRestoDiscardInvoiceWithItems;
+/** Вид акта, который ходит в Quick Resto: у каждого свой модуль документов и свой порт. */
+export type StockActKind = "writeoff" | "cooking" | "processing";
 
-/** Клиент Quick Resto, уже привязанный к подключению аккаунта и поясу заведения. */
+/** Вид акта из `stock_acts.kind`; незнакомый вид в Quick Resto не ходит. */
+export function stockActKind(kind: string): StockActKind {
+  if (kind === "writeoff" || kind === "cooking" || kind === "processing") return kind;
+  throw new Error("Акт этого вида пока не отправляется в Quick Resto");
+}
+
+/** Шапка акта Quick Resto (back-office `read`/`select`, без строк). */
+export type QrDocHeader = QuickRestoWarehouseInvoice;
+
+/**
+ * Строка расхода акта приготовления (`items.cooking.components/select`, считает Quick
+ * Resto): расход в единицах компонента и его остаток на складе расхода на дату акта.
+ */
+export type QrCookingComponent = CookingDocComponent;
+
+/**
+ * Акт со строками. У приготовления `invoiceItems` — выход, `components` — расход по
+ * техкарте (заполняет порт приготовления; пустой — у позиции нет техкарты; null — Quick
+ * Resto отдал расход, который не удалось разобрать: проверить состав нельзя). У переработки
+ * `invoiceItems` — и ушедшее, и результат: их различает `className` строки (`itemRole`).
+ */
+export type QrDoc = QuickRestoWarehouseInvoiceWithItems & { components?: QrCookingComponent[] | null };
+
+/**
+ * Клиент Quick Resto для одного вида актов, уже привязанный к подключению аккаунта и
+ * поясу заведения. `updateCustomer` и `restoreSpecial` есть только у порта списания, у
+ * остальных — отказ «Только для списания»: корреспондента у них нет.
+ */
 export type QrPort = {
-  /** Следующий номер «АС…» (не резервируется — см. `withAccountCreateLock`). */
+  /** Следующий номер «АС…» / «ПР…» / «АП…» (не резервируется — см. `withAccountCreateLock`). */
   preinitNumber(): Promise<string>;
   create(body: object): Promise<{ id: number; documentNumber: string }>;
-  createItem(
-    documentId: number,
-    body: object,
-  ): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }>;
+  /**
+   * Добавить строку. Ответ — только id: что Quick Resto записал все строки, отправка
+   * проверяет следующим `read` (по числу строк), остатки читаются оттуда же.
+   */
+  createItem(documentId: number, body: object): Promise<{ id: number }>;
   /** Шапка (с достоверным `deleted`) и строки. */
   read(documentId: number): Promise<QrDoc>;
   /**
-   * Все неудалённые акты с меткой `Sheerly:<id>` в комментарии, не старше `since` (мс).
-   * Если поиск не смог пройти окно целиком — бросает, а не отвечает «нет».
+   * Все неудалённые акты с меткой `Sheerly:<id>` в комментарии и датой от `since` до `till`
+   * (мс). Если поиск не смог пройти окно целиком — бросает, а не отвечает «нет».
    */
-  findByMarker(marker: string, since: number): Promise<QrDocHeader[]>;
+  findByMarker(marker: string, since: number, till: number): Promise<QrDocHeader[]>;
   updateCustomer(
     document: QrDocHeader,
     employee: { externalId: number; shortName: string },
@@ -44,8 +71,13 @@ export type QrPort = {
   unprocess(documentId: number): Promise<void>;
   /** `document` — свежий `read`. */
   remove(document: QrDocHeader): Promise<void>;
-  /** Объект товара номенклатуры (когда в каталоге его нет). */
+  /** Карточка товара номенклатуры: объект для строки, когда в каталоге его нет, и «Метод списания». */
   readProduct(className: string, id: number): Promise<unknown>;
+  /**
+   * Строки техкарты полуфабриката, блюда или модификатора как есть (пусто — техкарты нет); для
+   * расчёта расхода их разбирает `parseRouteCardRows`.
+   */
+  routeCard(productClassName: string, productId: number): Promise<unknown[]>;
 };
 
 /**
@@ -65,6 +97,8 @@ export type PostedInfo = {
   venueId: string;
   actId: string;
   qrExternalIds: number[];
+  /** Дата акта (мс): акт прошлого месяца обновляет журнал того месяца. */
+  occurredAt: number;
   payerPool: PayerPool | null;
   /** manager — провёл ответственный в Sheerly; quickresto — провели прямо в Quick Resto. */
   source: "manager" | "quickresto";
@@ -77,16 +111,21 @@ export type ActFollowUp = {
   /**
    * Акт в Quick Resto изменился без проведения (отмена проведения, удаление черновиков —
    * нами или прямо в Quick Resto): журнал «Списаний» и расчёт удержания иначе считали бы
-   * его по старому состоянию до следующей синхронизации.
+   * его по старому состоянию до следующей синхронизации. `dates` — даты акта (мс): прошлые
+   * месяцы сами не обновляются, их ставим в очередь отдельно.
    */
-  refreshJournal(scope: ActScope): Promise<void>;
+  refreshJournal(scope: ActScope, dates: number[]): Promise<void>;
 };
 
 /** Обновление журнала — подсказка, не часть действия: сбой не роняет то, что уже сделано. */
-export async function refreshJournalQuietly(followUp: ActFollowUp | undefined, scope: ActScope): Promise<void> {
+export async function refreshJournalQuietly(
+  followUp: ActFollowUp | undefined,
+  scope: ActScope,
+  dates: number[],
+): Promise<void> {
   if (!followUp) return;
   try {
-    await followUp.refreshJournal(scope);
+    await followUp.refreshJournal(scope, dates);
   } catch (error) {
     console.error("[stock-acts] обновление журнала списаний:", error instanceof Error ? error.message : error);
   }
@@ -120,6 +159,10 @@ export type ActLineRow = {
   quantity: number;
   reasonExternalId: number | null;
   storeExternalId: number | null;
+  /** Переработка: `out` — ушло, `in` — результат. */
+  role?: "out" | "in";
+  /** Переработка: категория шаблона — на неё свой документ Quick Resto. */
+  groupKey?: string | null;
 };
 
 export type ActDocRow = {
@@ -128,6 +171,7 @@ export type ActDocRow = {
   reasonExternalId: number | null;
   qrExternalId: number | null;
   qrNumber: string | null;
+  groupKey?: string | null;
   processed: boolean;
   deleted: boolean;
 };
@@ -149,6 +193,8 @@ export type ActSnapshot = {
   payerKey: string | null;
   /** `last_error`: у «Проводится» и «Проведён» — незавершённое проведение или его отмена. */
   lastError: string | null;
+  /** Переработка: провести, как только акт дойдёт до Quick Resto (`auto_post_by`). */
+  autoPost?: boolean;
   lines: ActLineRow[];
   docs: ActDocRow[];
   /** Причины заведения: внешний id → название и объект причины из справочника. */
@@ -163,6 +209,7 @@ export type SendDocRecord = {
   reasonExternalId: number | null;
   qrExternalId: number | null;
   qrNumber: string | null;
+  groupKey?: string;
   processed?: boolean;
   deleted?: boolean;
 };
@@ -174,6 +221,8 @@ export type ReconcileActBrief = {
   revision: number;
   qrSyncedRevision: number | null;
   updatedAt: number;
+  /** Переработка, которую проводит не человек, а сам акт. */
+  autoPost?: boolean;
 };
 
 /** Чтение и служебная запись актов (admin-клиент). */
@@ -188,6 +237,13 @@ export type ActsStore = {
     revision: number;
   }): Promise<void>;
   markDocProcessed(docId: string): Promise<void>;
+  /**
+   * Перед отменой проведения документа: отметка снимается раньше, чем проведение в Quick Resto.
+   * Прервётся посередине — повтор перечитает документ, а не поверит старой отметке.
+   */
+  markDocUnprocessed(docId: string): Promise<void>;
+  /** Человек отменяет проведение: сам акт больше не проводится, даже если отмена не закончится. */
+  stopAutoPost(actId: string): Promise<void>;
   /**
    * `last_error` акта в этом статусе: частичный сбой проведения («Проводится») или его
    * отмены («Проведён» — такой акт фоновая сверка сверяет с Quick Resto).
@@ -237,7 +293,10 @@ export type MarkPostingResult = {
 /** «Кто платит», выбранный при проведении. */
 export type PayerChoice = { pool: PayerPool; key: string | null };
 
-/** Команды пользователя (RPC 526 под сессией того, кто проводит). Бросают текст базы. */
+/**
+ * Команды проведения. Обычно — RPC 526 под сессией того, кто проводит; у переработки,
+ * которая проводится сама, — серверные `stock_act_autopost_*` (533). Бросают текст базы.
+ */
 export type ActCommands = {
   /**
    * Начать проведение. `payer` записывается той же командой после проверок проведения:
@@ -294,7 +353,7 @@ function keyedQueue(name: string) {
 export const withActLock = keyedQueue("act");
 
 /**
- * Номер «АС…» и создание акта — по одному на аккаунт. `preinit` Quick Resto номер
+ * Номер «АС…» / «ПР…» и создание акта — по одному на аккаунт. `preinit` Quick Resto номер
  * не резервирует: два создания подряд без очереди получили бы один номер.
  */
 export const withAccountCreateLock = keyedQueue("account-create");

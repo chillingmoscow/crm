@@ -128,3 +128,76 @@ a.primary:hover {
     border-bottom: 1px solid hsl(var(--border));
   }
 }
+
+/* Телефон: итоги — не карточка, а сводка прямо на фоне страницы, чтобы не
+   сливаться с карточками списка под ней. Главный показатель — во всю ширину,
+   остальные рядом под ним. */
+@media (max-width: 639px) {
+  .wrap .strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 12px;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid hsl(var(--border));
+    border-radius: 0;
+    overflow: visible;
+  }
+  .wrap .strip > .metric {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    align-content: start;
+    justify-items: start;
+    row-gap: 0;
+    padding: 12px 0;
+    border: 0;
+    background: transparent;
+  }
+  .wrap .strip > .metric:first-child {
+    display: block;
+    grid-row: auto;
+    grid-column: 1 / -1;
+    padding-top: 0;
+    border-bottom: 1px solid hsl(var(--border));
+  }
+  .wrap .strip > .metric > .label {
+    white-space: normal;
+  }
+  .wrap .strip > .metric > .value {
+    margin-top: 4px;
+    font-size: 17px;
+  }
+  .wrap .strip > .metric:first-child > .value {
+    font-size: 28px;
+  }
+  .wrap .strip > .metric > .hint {
+    margin-top: 2px;
+  }
+  /* Три — главный сверху, два под ним. */
+  .wrap .strip:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Один — во всю ширину; два — рядом, одинаковыми. */
+  .wrap .strip:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wrap .strip:has(> :only-child) > .metric {
+    border-bottom: 0;
+  }
+  .wrap .strip:has(> :nth-child(2):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wrap .strip:has(> :nth-child(2):last-child) > .metric:first-child {
+    display: grid;
+    grid-column: auto;
+    grid-row: span 3;
+    border-bottom: 0;
+  }
+  /* Подписи двух соседей — на одной линии: у первого отступа сверху нет. */
+  .wrap .strip:has(> :nth-child(2):last-child) > .metric {
+    padding-top: 0;
+  }
+  .wrap .strip:has(> :nth-child(2):last-child) > .metric:first-child > .value {
+    font-size: 17px;
+  }
+}

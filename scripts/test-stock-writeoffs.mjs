@@ -212,6 +212,14 @@ try {
   assert.equal(date("2026-10-10T22:30:00Z", rules.timezone), "2026-10-11");
   assert.throws(() => date("2026-02-30T10:00:00Z", rules.timezone));
   assert.throws(() => date("2026-10-10T10:00:00", rules.timezone));
+  // Сумма строки — себестоимость, из которой сложен итог акта (АС2419), а не fixedTotalSum.
+  assert.equal(
+    parse(
+      { ...raw, invoiceItems: [{ ...raw.invoiceItems[0], fixedTotalSum: 81.07108, costPriceSum: 64.22435 }] },
+      rules,
+    ).lines[0].amount,
+    64.22435,
+  );
   const cycle = { id: 10, name: "Cycle" };
   cycle.parentItem = cycle;
   assert.throws(() =>
@@ -227,31 +235,24 @@ try {
   );
   const searchable = writeoffRows(
     [{ id: "QA", business_date: d.date, payload: d }],
-    [],
-    "native",
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-10", "all", "Item 2").length,
+    filterWriteoffs(searchable, "2026-10", "Item 2").length,
     1,
     "Product search includes line items, shared with export",
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-10", "all", "Category").length,
+    filterWriteoffs(searchable, "2026-10", "Category").length,
     1,
   );
   assert.equal(
-    filterWriteoffs(searchable, "2026-09", "all", "Item 2").length,
-    0,
-  );
-  assert.equal(
-    filterWriteoffs(searchable, "2026-10", "Вся команда", "Item 2").length,
+    filterWriteoffs(searchable, "2026-09", "Item 2").length,
     0,
   );
   // Битая пометка (подразделение без ключа) видна только как «не разнесён».
   const broken = [
     {
       date: "2026-10-05",
-      kind: "x",
       name: "N",
       poolState: "unassigned",
       assignment: { pool: "department", key: null },
@@ -259,11 +260,11 @@ try {
     },
   ];
   assert.equal(
-    filterWriteoffs(broken, "2026-10", "all", "", "unassigned").length,
+    filterWriteoffs(broken, "2026-10", "", "unassigned").length,
     1,
   );
   assert.equal(
-    filterWriteoffs(broken, "2026-10", "all", "", "department").length,
+    filterWriteoffs(broken, "2026-10", "", "department").length,
     0,
     "A broken mark must not also match the pool filter",
   );
@@ -271,7 +272,9 @@ try {
     { total: 100, native: { payload: { processed: true } } },
     { total: 500, native: { payload: { processed: false } } },
     { total: 200, native: { payload: { processed: true }, missing_at: "x" } },
-    { total: null, archive: { deleted: false } },
+    { total: null, native: { payload: { processed: true } } },
+    // Акт Sheerly, которого в журнале ещё нет: суммы у него нет, в итог не идёт.
+    { total: null, native: null },
   ]);
   assert.deepEqual(
     summary,

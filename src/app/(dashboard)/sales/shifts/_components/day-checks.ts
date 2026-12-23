@@ -215,13 +215,15 @@ export type CheckSummary = {
   label: string;
   tone: StatusTone;
   hint?: string;
+  /** Сверка ещё грузится: на месте итога — заготовка. */
+  loading?: true;
 } | null;
 
 const rub = (value: number) => formatRub(value, { fraction: "auto" });
 
 export function settlementSummary(c: DayChecks): CheckSummary {
   const { loaded, data, error } = c.settlement;
-  if (!loaded) return { label: "Загружаем", tone: "neutral" };
+  if (!loaded) return { label: "Загружаем", tone: "neutral", loading: true };
   if (error) return { label: "Ошибка загрузки", tone: "danger", hint: error };
   if (!data) return null;
   if (!data.configured)
@@ -235,7 +237,7 @@ export function settlementSummary(c: DayChecks): CheckSummary {
     };
   if (!data.checkedAt) return { label: "Не сверено", tone: "neutral" };
   const total = data.rows.reduce((s, r) => s + r.amount, 0);
-  const hint = `${countRu(data.receipts, "чек", "чека", "чеков")} · ${rub(total)}`;
+  const hint = `${countRu(data.receipts, "чек", "чека", "чеков")} на ${rub(total)}`;
   const open = data.rows.filter(
     (r) => r.state !== "matched" && r.state !== "cancelled",
   ).length;
@@ -250,7 +252,7 @@ export function settlementSummary(c: DayChecks): CheckSummary {
 
 export function cashSummary(c: DayChecks): CheckSummary {
   const { loaded, data, error } = c.cash;
-  if (!loaded) return { label: "Загружаем", tone: "neutral" };
+  if (!loaded) return { label: "Загружаем", tone: "neutral", loading: true };
   if (error) return { label: "Ошибка загрузки", tone: "danger", hint: error };
   if (!data) return null;
   const hint = `допустимо ±${rub(data.rules.thresholdCents / 100)}`;
@@ -279,7 +281,7 @@ export function cashSummary(c: DayChecks): CheckSummary {
 
 export function movementsSummary(c: DayChecks): CheckSummary {
   const { loaded, data, error } = c.movements;
-  if (!loaded) return { label: "Загружаем", tone: "neutral" };
+  if (!loaded) return { label: "Загружаем", tone: "neutral", loading: true };
   if (error) return { label: "Ошибка загрузки", tone: "danger", hint: error };
   if (!data) return null;
   if (running(data.job?.state)) return { label: "Сверяем", tone: "info" };
@@ -303,7 +305,7 @@ export function movementsSummary(c: DayChecks): CheckSummary {
 
 export function financeSummary(c: DayChecks): CheckSummary {
   const { loaded, data, error } = c.finance;
-  if (!loaded) return { label: "Загружаем", tone: "neutral" };
+  if (!loaded) return { label: "Загружаем", tone: "neutral", loading: true };
   if (error) return { label: "Ошибка загрузки", tone: "danger", hint: error };
   if (!data) return null;
   const last = data.runs[0];

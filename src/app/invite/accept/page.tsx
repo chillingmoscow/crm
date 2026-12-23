@@ -31,7 +31,7 @@ export default async function InviteAcceptPage({ searchParams }: PageProps) {
     return (
       <Failure
         title="Ссылка некорректна"
-        message="Token не передан или повреждён."
+        message="Откройте её целиком из письма. Если не помогло, попросите прислать новое приглашение."
       />
     );
   }
@@ -71,8 +71,8 @@ export default async function InviteAcceptPage({ searchParams }: PageProps) {
   if (lookupError) {
     return (
       <Failure
-        title="Ошибка"
-        message={`Не удалось проверить ссылку: ${lookupError.message}`}
+        title="Не удалось проверить приглашение"
+        message="Обновите страницу через минуту. Приглашение не пропало."
       />
     );
   }

@@ -7,6 +7,7 @@ import { PanelLeft } from "lucide-react"
 
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
+import { HydrationSlot } from "@/components/shared/hydration-slot"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
@@ -168,7 +169,7 @@ const SidebarProvider = React.forwardRef<
             ref={ref}
             {...props}
           >
-            {children}
+            <HydrationSlot>{children}</HydrationSlot>
           </div>
         </TooltipProvider>
       </SidebarContext.Provider>
@@ -346,7 +347,7 @@ SidebarRail.displayName = "SidebarRail"
 const SidebarInset = React.forwardRef<
   HTMLDivElement,
   React.ComponentProps<"main">
->(({ className, ...props }, ref) => {
+>(({ className, children, ...props }, ref) => {
   return (
     <main
       ref={ref}
@@ -356,7 +357,9 @@ const SidebarInset = React.forwardRef<
         className
       )}
       {...props}
-    />
+    >
+      <HydrationSlot>{children}</HydrationSlot>
+    </main>
   )
 })
 SidebarInset.displayName = "SidebarInset"

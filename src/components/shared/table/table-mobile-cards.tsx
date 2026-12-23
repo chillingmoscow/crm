@@ -5,6 +5,7 @@ import { flexRender, type Table, type Row } from "@tanstack/react-table";
 import { cn } from "@/lib/utils";
 import { groupConsecutiveRows } from "./group-rows";
 import { isRowNavigationClick } from "./row-click";
+import { TableMobileRow, type TableMobileRowContent } from "./table-mobile-row";
 import styles from "./data-table.module.css";
 
 /** Mobile presentation of the same rows, selection, fields and ordering as the desktop table. */
@@ -21,6 +22,8 @@ export function TableMobileCards<T>({
   onOpen,
   actionsPlacement = "header",
   groups,
+  row: compactRow,
+  canOpen,
 }: {
   table: Table<T>;
   label: string;
@@ -35,6 +38,10 @@ export function TableMobileCards<T>({
   actionsPlacement?: "header" | "footer";
   /** Заголовки групп над карточками — те же, что строки-подзаголовки таблицы. */
   groups?: { key: (row: Row<T>) => string; header: (rows: Row<T>[], key: string) => ReactNode };
+  /** Строка в две линии вместо карточки (см. `TableMobileRowContent`). */
+  row?: (row: T) => TableMobileRowContent;
+  /** Открывается ли строка; закрытая раскрывает остальные поля на месте. */
+  canOpen?: (row: T) => boolean;
 }) {
   const rows = table.getRowModel().rows;
   const rowGroups = groups ? groupConsecutiveRows(rows, groups.key) : [{ key: "", rows }];
@@ -44,7 +51,42 @@ export function TableMobileCards<T>({
       {rowGroups.map((group, groupIndex) => (
         <Fragment key={`group:${groupIndex}:${group.key}`}>
           {groups ? <div className={styles.mobileGroupHeader}>{groups.header(group.rows, group.key)}</div> : null}
-          {group.rows.map((row) => {
+          {compactRow ? (
+            <ul className={styles.mobileRows}>
+              {group.rows.map((row) => {
+                const cells = row.getVisibleCells();
+                const control = (id: string) => {
+                  const cell = cells.find((c) => c.column.id === id);
+                  return cell ? flexRender(cell.column.columnDef.cell, cell.getContext()) : null;
+                };
+                const fields = cells.filter((cell) => !["select", "actions", nameColumn].includes(cell.column.id));
+                const content = compactRow(row.original);
+                const opens = !!onOpen && (canOpen?.(row.original) ?? true);
+                return (
+                  <TableMobileRow
+                    key={row.id}
+                    content={content}
+                    select={control("select")}
+                    actions={content.actions !== undefined ? content.actions : control("actions")}
+                    selected={row.getIsSelected()}
+                    onOpen={opens ? () => onOpen(row) : undefined}
+                    details={
+                      opens || fields.length === 0 ? undefined : (
+                        <dl className={styles.cardFields}>
+                          {fields.map((cell) => (
+                            <div key={cell.id}>
+                              <dt>{labels[cell.column.id]}</dt>
+                              <dd>{flexRender(cell.column.columnDef.cell, cell.getContext())}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )
+                    }
+                  />
+                );
+              })}
+            </ul>
+          ) : group.rows.map((row) => {
             const cells = row.getVisibleCells();
             const render = (id: string | undefined) => {
               if (!id) return null;

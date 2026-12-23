@@ -19,6 +19,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import { isEvent, type EventTerms } from "@/lib/hall/event";
@@ -36,7 +37,8 @@ import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { GuestFacts } from "./guest-facts";
-import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
+import { currentVisitNumber, visitOrdinalText } from "@/lib/hall/visit-number";
+import { guestCardActions, loadGuestNotes, loadGuestPortrait, loadReservationHistory } from "./hall-actions";
 import { CashFilled } from "./cash-filled";
 import { CashGuests } from "./cash-guests";
 import { useHall } from "./hall-context";
@@ -204,7 +206,7 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
           ) : (
             <p className="break-words text-base font-semibold">{g.name}</p>
           )}
-          {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
+          {line && <p className="break-words text-[13px] text-muted-foreground">{line}</p>}
           {/* Любимые столы — ниже, в «Что важно знать». */}
           <GuestBriefLine guest={g} favourites={false} className="text-[13px]" />
         </div>
@@ -226,6 +228,38 @@ function termsText(t: EventTerms | null): string | null {
   return parts ? parts.charAt(0).toUpperCase() + parts.slice(1) : null;
 }
 
+/** Номер визита за вечер не меняется: открыли карточку снова — второй раз не спрашиваем. */
+const visitNumbers = new Map<string, number>();
+
+/**
+ * Какой это визит гостя («седьмой визит») — у тех, кто сидит сегодня, с правом на базу гостей.
+ * Не прочитали или номер не определить точно — null: лучше промолчать, чем ошибиться.
+ */
+function useVisitNumber(r: HallDayReservation): number | null {
+  const { day, venueId, isToday, canViewGuests } = useHall();
+  const guestId = isToday && r.state === "seated" && !r.carriedFrom && canViewGuests ? r.guest?.id ?? null : null;
+  const key = `${r.id}:${guestId}`;
+  const [loaded, setLoaded] = useState<{ key: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!guestId || visitNumbers.has(key)) return;
+    let live = true;
+    loadGuestPortrait(venueId, guestId)
+      .then((res) => {
+        const n = res.ok ? currentVisitNumber(res.data, day.businessDate) : null;
+        if (n === null) return;
+        visitNumbers.set(key, n);
+        if (live) setLoaded({ key, n });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // Ревизия: «Пришли» видно на экране раньше, чем записано в базу, — после записи спросить ещё раз.
+  }, [key, guestId, venueId, day.businessDate, r.revision]);
+  if (!guestId) return null;
+  return visitNumbers.get(key) ?? (loaded?.key === key ? loaded.n : null);
+}
+
 /**
  * Сводка резерва: время (у ждущих «22:30–01:30», у сидящих «пришли в 00:24 · до 03:49»),
  * продолжительность, стол и гости с пожеланиями к столу, депозит, откуда, автомобили,
@@ -234,6 +268,7 @@ function termsText(t: EventTerms | null): string | null {
 function ReservationSummary({ r }: { r: HallDayReservation }) {
   const { day, isToday, today, cashier } = useHall();
   const guest = r.guest;
+  const visit = useVisitNumber(r);
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const cars = day.canSeeDetails ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
   // Посадку без резерва записала касса — «Откуда: Касса».
@@ -253,6 +288,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
   const arrived = r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")
     ? [
       `пришли в ${formatClock(r.arrivedMin)}`,
+      visit !== null ? visitOrdinalText(visit) : null,
       r.cash?.kind === "arrival" ? "отмечено по кассе" : null,
       r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null,
       // Стол закрыл не человек, а конец рабочего дня: время ухода — оценка.
@@ -577,8 +613,7 @@ function ReservationHistory({ r }: { r: HallDayReservation }) {
     );
   }
   if (items.length === 0) return <p className="text-[13px] text-muted-foreground">Изменений пока нет.</p>;
-  const at = (iso: string) =>
-    new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: day.timezone });
+  const at = (iso: string) => formatDayMonthTime(iso, new Date(), day.timezone);
   return (
     <>
       <DrawerTimeline>

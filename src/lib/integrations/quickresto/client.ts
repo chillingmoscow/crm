@@ -349,7 +349,9 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
   const inventoryItemCreate = method === "POST" && (
     pathname === "/platform/data/warehouse.inventory.items/create" ||
     // Строки акта списания — та же очередь и та же пауза.
-    pathname === "/platform/data/warehouse.documents.items.discard/create"
+    pathname === "/platform/data/warehouse.documents.items.discard/create" ||
+    pathname === "/platform/data/warehouse.documents.items.cooking/create" ||
+    pathname === "/platform/data/warehouse.documents.items.processing.components/create"
   );
   return queueQuickRestoRequest(url, async () => {
     // The timeout belongs to the HTTP attempt, not time spent in the queue.
@@ -1593,6 +1595,62 @@ export async function readInventoryDocument(input: {
 export function listDiscardDocuments(input:{layerName:string;login:string;password:string;from:string;to:string}) {
   return callQuickResto<unknown>({...input,path:"list",moduleName:"warehouse.documents.discard",className:"ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice",body:{filters:[{field:"invoiceDate",operation:"range",value:{since:input.from,till:input.to}}]}});
 }
+const MARKED_INVOICES = {
+  writeoff: {
+    moduleName: "warehouse.documents.discard",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice",
+  },
+  cooking: {
+    moduleName: "warehouse.documents.cooking",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice",
+  },
+  processing: {
+    moduleName: "warehouse.documents.processing",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice",
+  },
+} as const;
+/**
+ * Свои акты по метке в `comment` среди актов с датой `from`…`to` (мс) — публичный `list`. Нужен
+ * для актов задним числом: поиск back-office (`findDiscardsByMarkerBackOffice`) видит только
+ * последние 30 дней. Комментарий `list` отдаёт, удалённых актов в нём нет (проверено 21.12.2026
+ * на октябрьских актах списания и приготовления; у переработки — те же поля и `fromStore`).
+ */
+export async function listInvoicesByMarker(input: {
+  layerName: string;
+  login: string;
+  password: string;
+  kind: keyof typeof MARKED_INVOICES;
+  marker: string;
+  from: number;
+  to: number;
+}): Promise<QuickRestoWarehouseInvoice[]> {
+  const { layerName, login, password } = input;
+  const response = await callQuickResto<unknown>({
+    layerName,
+    login,
+    password,
+    path: "list",
+    ...MARKED_INVOICES[input.kind],
+    body: {
+      filters: [
+        {
+          field: "invoiceDate",
+          operation: "range",
+          value: { since: new Date(input.from).toISOString(), till: new Date(input.to).toISOString() },
+        },
+      ],
+    },
+  });
+  // Список приходит массивом или в обёртке `data` (как в `discardListIds`). Непонятный или
+  // обрезанный ответ — ошибка, а не «не найдено»: на «не найдено» отправка создала бы второй акт.
+  const rows = Array.isArray(response) ? response : (response as { data?: unknown } | null)?.data;
+  if (!Array.isArray(rows) || rows.length >= 5000)
+    throw new Error("Quick Resto не отдал список актов — проверим ещё раз");
+  const wanted = input.marker.replace(/^Sheerly:/, "");
+  return (rows as QuickRestoWarehouseInvoice[]).filter(
+    (row) => typeof row.comment === "string" && findMarker(row.comment) === wanted,
+  );
+}
 export function readDiscardDocument(input:{layerName:string;login:string;password:string;objectId:number}) {
   return callQuickResto<unknown>({...input,path:"read",moduleName:"warehouse.documents.discard",className:"ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice"});
 }
@@ -1769,7 +1827,8 @@ type BackOfficeAuth = {
   timeZoneOffset: number;
 };
 
-export type QuickRestoDiscardItem = Record<string, unknown> & {
+/** Строка складского документа: позиция списания или выход приготовления. */
+export type QuickRestoWarehouseItem = Record<string, unknown> & {
   id: number;
   product?: { id?: number } | null;
   actualAmount?: number | null;
@@ -1777,8 +1836,11 @@ export type QuickRestoDiscardItem = Record<string, unknown> & {
   costPrice?: number | null;
 };
 
-/** Шапка акта списания. Строк в back-office `read` и `select` нет. */
-export type QuickRestoDiscardInvoice = Record<string, unknown> & {
+/**
+ * Шапка складского документа (акт списания, акт приготовления). Строк в back-office
+ * `read` и `select` нет.
+ */
+export type QuickRestoWarehouseInvoice = Record<string, unknown> & {
   id: number;
   version: number;
   documentNumber?: string | null;
@@ -1786,12 +1848,12 @@ export type QuickRestoDiscardInvoice = Record<string, unknown> & {
   processingState?: string | null;
   deleted?: boolean | null;
   comment?: string | null;
-  invoiceItems?: QuickRestoDiscardItem[];
+  invoiceItems?: QuickRestoWarehouseItem[];
 };
 
-/** Акт со строками (их читает `readDiscardInvoiceBackOffice`). */
-export type QuickRestoDiscardInvoiceWithItems = QuickRestoDiscardInvoice & {
-  invoiceItems: QuickRestoDiscardItem[];
+/** Документ со строками (их читают `readDiscardInvoiceBackOffice`, `readCookingInvoiceBackOffice`). */
+export type QuickRestoWarehouseInvoiceWithItems = QuickRestoWarehouseInvoice & {
+  invoiceItems: QuickRestoWarehouseItem[];
 };
 
 function discardWriteQuery(timeZoneOffset: number) {
@@ -1802,67 +1864,92 @@ function discardWriteQuery(timeZoneOffset: number) {
   };
 }
 
-/** Следующий номер акта («АС2486»). Не резервирует: повтор отдаёт тот же номер. */
-export async function preinitDiscardNumberBackOffice(input: {
-  layerName: string;
-  baseUrl?: string | null;
-  authorization: string;
-}): Promise<string> {
+/** Следующий номер документа («АС2486», «ПР799»). Не резервирует: повтор отдаёт тот же номер. */
+async function preinitNumberBackOffice(
+  input: { layerName: string; baseUrl?: string | null; authorization: string },
+  module: string,
+  className: string,
+): Promise<string> {
   const draft = await callQuickRestoBackOfficeData<{ documentNumber?: unknown }>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
-    path: `${DISCARD_MODULE}/preinit`,
-    query: { className: DISCARD_INVOICE_CLASS },
+    path: `${module}/preinit`,
+    query: { className },
   });
   const value = draft && typeof draft === "object" ? draft.documentNumber : null;
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** Создать акт списания (шапка). `body` — `discardInvoiceBody` из qr-body.ts. */
-export async function createDiscardInvoiceBackOffice(
+/** Следующий номер акта списания («АС2486»). */
+export function preinitDiscardNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  return preinitNumberBackOffice(input, DISCARD_MODULE, DISCARD_INVOICE_CLASS);
+}
+
+async function createInvoiceBackOffice(
   input: BackOfficeAuth & { body: object },
+  module: string,
+  label: string,
 ): Promise<{ id: number; documentNumber: string }> {
-  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+  const created = await callQuickRestoBackOfficeData<QuickRestoWarehouseInvoice>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
-    path: `${DISCARD_MODULE}/create`,
+    path: `${module}/create`,
     query: { mode: "previous30Days", ...discardWriteQuery(input.timeZoneOffset) },
     body: input.body,
   });
   if (!created || typeof created.id !== "number") {
-    throw new Error("Quick Resto не вернул номер созданного акта списания");
+    throw new Error(`Quick Resto не вернул номер созданного ${label}`);
   }
   return { id: created.id, documentNumber: String(created.documentNumber ?? "") };
 }
 
+/** Создать акт списания (шапка). `body` — `discardInvoiceBody` из qr-body.ts. */
+export function createDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  return createInvoiceBackOffice(input, DISCARD_MODULE, "акта списания");
+}
+
 /**
- * Добавить строку в акт списания. `body` — `discardItemBody`. Ответ сразу несёт
- * остаток на дату акта (`storeQuantity`) и себестоимость — по ним показываем
- * «было → станет». Паузу между строками держит очередь клиента; 429 на create
- * не повторяется.
+ * Добавить строку в акт списания. `body` — `discardItemBody`. Ответ несёт и остаток на
+ * дату акта (`storeQuantity`) с себестоимостью, но «было → станет» берётся из `read`
+ * документа. Паузу между строками держит очередь клиента; 429 на create не повторяется.
  */
-export async function createDiscardItemBackOffice(
+export function createDiscardItemBackOffice(
   input: BackOfficeAuth & { documentId: number; body: object },
+): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
+  return createItemBackOffice(input, DISCARD_ITEMS_MODULE, DISCARD_INVOICE_CLASS, "акта списания");
+}
+
+async function createItemBackOffice(
+  input: BackOfficeAuth & { documentId: number; body: object },
+  itemsModule: string,
+  ownerClassName: string,
+  label: string,
 ): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
   if ((input.body as { measureUnit?: unknown }).measureUnit == null) {
     throw new Error("У товара в Quick Resto не указана единица измерения — строку акта не отправить");
   }
-  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardItem>({
+  const created = await callQuickRestoBackOfficeData<QuickRestoWarehouseItem>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
-    path: `${DISCARD_ITEMS_MODULE}/create`,
+    path: `${itemsModule}/create`,
     query: {
       ownerContextId: input.documentId,
-      ownerContextClassName: DISCARD_INVOICE_CLASS,
+      ownerContextClassName: ownerClassName,
       ...discardWriteQuery(input.timeZoneOffset),
     },
     body: input.body,
   });
   if (!created || typeof created.id !== "number") {
-    throw new Error("Quick Resto не вернул созданную строку акта списания");
+    throw new Error(`Quick Resto не вернул созданную строку ${label}`);
   }
   const num = (value: unknown) => (typeof value === "number" ? value : null);
   return {
@@ -1872,25 +1959,27 @@ export async function createDiscardItemBackOffice(
   };
 }
 
-/** Строки акта списания (back-office `read` их не отдаёт). */
-async function listDiscardItemsBackOffice(
+/** Строки документа из `<модуль>/select` с контекстом владельца (back-office `read` их не отдаёт). */
+async function listOwnedRowsBackOffice<T>(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardItem[]> {
+  module: string,
+  ownerClassName: string,
+): Promise<T[]> {
   const pageSize = 150;
-  const { rows } = await scanPages<QuickRestoDiscardItem>(
+  const { rows } = await scanPages<T>(
     async (start) => {
       const response = await callQuickRestoBackOfficeData<
-        QuickRestoBackOfficeSelectResponse<QuickRestoDiscardItem>
+        QuickRestoBackOfficeSelectResponse<T>
       >({
         layerName: input.layerName,
         baseUrl: input.baseUrl,
         authorization: input.authorization,
-        path: `${DISCARD_ITEMS_MODULE}/select`,
+        path: `${module}/select`,
         query: {
           start,
           count: pageSize,
           ownerContextId: input.documentId,
-          ownerContextClassName: DISCARD_INVOICE_CLASS,
+          ownerContextClassName: ownerClassName,
           businessDayOffsetInMs: 32_400_000,
           timeZone: input.timeZoneOffset,
         },
@@ -1902,23 +1991,37 @@ async function listDiscardItemsBackOffice(
   return rows;
 }
 
-/** Шапка акта из back-office `read` — без строк; признак `deleted` достоверен только здесь. */
-async function readDiscardHeaderBackOffice(
+function listDiscardItemsBackOffice(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardInvoice> {
-  return callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+): Promise<QuickRestoWarehouseItem[]> {
+  return listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, DISCARD_ITEMS_MODULE, DISCARD_INVOICE_CLASS);
+}
+
+/** Шапка документа из back-office `read` — без строк; признак `deleted` достоверен только здесь. */
+function readHeaderBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+  module: string,
+  className: string,
+): Promise<QuickRestoWarehouseInvoice> {
+  return callQuickRestoBackOfficeData<QuickRestoWarehouseInvoice>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
-    path: `${DISCARD_MODULE}/read`,
-    query: { id: input.documentId, className: DISCARD_INVOICE_CLASS },
+    path: `${module}/read`,
+    query: { id: input.documentId, className },
   });
+}
+
+function readDiscardHeaderBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoWarehouseInvoice> {
+  return readHeaderBackOffice(input, DISCARD_MODULE, DISCARD_INVOICE_CLASS);
 }
 
 /** Акт списания целиком: шапка из `read` и строки из `items.discard/select`. */
 export async function readDiscardInvoiceBackOffice(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardInvoiceWithItems> {
+): Promise<QuickRestoWarehouseInvoiceWithItems> {
   const [header, items] = await Promise.all([
     readDiscardHeaderBackOffice(input),
     listDiscardItemsBackOffice(input),
@@ -1937,21 +2040,29 @@ export async function readDiscardInvoiceBackOffice(
  * Если окно не удалось пройти до `since` (упёрлись в потолок страниц) — ошибка, а
  * не «не найдено»: на «не найдено» отправка создала бы второй акт.
  */
-export async function findDiscardsByMarkerBackOffice(
+export function findDiscardsByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
-): Promise<QuickRestoDiscardInvoice[]> {
+): Promise<QuickRestoWarehouseInvoice[]> {
+  return findByMarkerBackOffice(input, DISCARD_MODULE, "акты списания");
+}
+
+async function findByMarkerBackOffice(
+  input: BackOfficeAuth & { marker: string; since: number },
+  module: string,
+  label: string,
+): Promise<QuickRestoWarehouseInvoice[]> {
   const wanted = input.marker.replace(/^Sheerly:/, "");
   const pageSize = 150;
-  const found: QuickRestoDiscardInvoice[] = [];
-  const { stopped } = await scanPages<QuickRestoDiscardInvoice>(
+  const found: QuickRestoWarehouseInvoice[] = [];
+  const { stopped } = await scanPages<QuickRestoWarehouseInvoice>(
     async (start) => {
       const response = await callQuickRestoBackOfficeData<
-        QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
+        QuickRestoBackOfficeSelectResponse<QuickRestoWarehouseInvoice>
       >({
         layerName: input.layerName,
         baseUrl: input.baseUrl,
         authorization: input.authorization,
-        path: `${DISCARD_MODULE}/select`,
+        path: `${module}/select`,
         query: {
           start,
           count: pageSize,
@@ -1979,7 +2090,7 @@ export async function findDiscardsByMarkerBackOffice(
     },
   );
   if (stopped === "cap") {
-    throw new Error("Не удалось просмотреть акты списания Quick Resto до конца — проверим ещё раз позже");
+    throw new Error(`Не удалось просмотреть ${label} Quick Resto до конца — проверим ещё раз позже`);
   }
   return found;
 }
@@ -1988,10 +2099,11 @@ const NOMENCLATURE_MODULE_BY_CLASS: Record<string, string> = {
   [SINGLE_PRODUCT_CLASS]: SINGLE_PRODUCT_MODULE,
   [SEMIPRODUCT_CLASS]: SEMIPRODUCT_MODULE,
   [DISH_CLASS]: DISH_MODULE,
+  [MODIFIER_CLASS]: MODIFIER_MODULE,
 };
 
 /**
- * Товар номенклатуры из бэк-офиса (ингредиент, полуфабрикат, блюдо) — объект для
+ * Товар номенклатуры из бэк-офиса (ингредиент, полуфабрикат, блюдо, модификатор) — объект для
  * строки акта, когда в каталоге Sheerly его нет.
  */
 export async function readNomenclatureItemBackOffice(input: {
@@ -2020,7 +2132,7 @@ export async function readNomenclatureItemBackOffice(input: {
  */
 export async function updateDiscardCustomerBackOffice(
   input: BackOfficeAuth & {
-    document: QuickRestoDiscardInvoice;
+    document: QuickRestoWarehouseInvoice;
     employee: { externalId: number; shortName: string };
   },
 ): Promise<void> {
@@ -2054,7 +2166,7 @@ export async function updateDiscardCustomerBackOffice(
  */
 export async function restoreDiscardSpecialBackOffice(
   input: BackOfficeAuth & {
-    document: QuickRestoDiscardInvoice;
+    document: QuickRestoWarehouseInvoice;
     reason: { description: string; raw: unknown };
   },
 ): Promise<void> {
@@ -2092,24 +2204,300 @@ export async function unprocessDiscardInvoiceBackOffice(
   return runDocumentAction(DISCARD_MODULE, input, "unprocess");
 }
 
-/** Удалить акт списания (мягко, вместе со строками). `document` — свежий back-office `read`. */
-export async function removeDiscardInvoiceBackOffice(
-  input: BackOfficeAuth & { document: QuickRestoDiscardInvoice },
+/** Удалить документ (мягко, вместе со строками). `document` — свежий back-office `read`. */
+function removeInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
+  module: string,
+  itemsModule: string,
 ) {
   const body = cloneJson(input.document) as Record<string, unknown>;
   delete body.invoiceItems;
+  delete body.components;
   return callQuickRestoBackOfficeRemove<unknown>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
-    path: `${DISCARD_MODULE}/remove`,
+    path: `${module}/remove`,
     query: {
       mode: "previous30Days",
-      contextModule: DISCARD_ITEMS_MODULE,
+      contextModule: itemsModule,
       ...discardWriteQuery(input.timeZoneOffset),
     },
     body,
   });
+}
+
+/** Удалить акт списания (мягко, вместе со строками). `document` — свежий back-office `read`. */
+export function removeDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
+) {
+  return removeInvoiceBackOffice(input, DISCARD_MODULE, DISCARD_ITEMS_MODULE);
+}
+
+// ---------------------------------------------------------------------------
+// Акты приготовления (warehouse.documents.cooking) и техкарта. Тела и поведение
+// проверены на проде 2026-12-20 (тестовый акт ПР799): docs/quickresto-integration.md.
+// Тела строит src/lib/stock/acts/qr-body.ts.
+// ---------------------------------------------------------------------------
+
+const COOKING_MODULE = "warehouse.documents.cooking";
+const COOKING_ITEMS_MODULE = "warehouse.documents.items.cooking";
+const COOKING_COMPONENTS_MODULE = "warehouse.documents.items.cooking.components";
+const COOKING_INVOICE_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice";
+const ROUTECARD_MODULE = "warehouse.nomenclature.routecard";
+
+/** Строка расхода акта приготовления (`items.cooking.components/select`). */
+export type QuickRestoCookingComponent = Record<string, unknown> & {
+  product?: { id?: number } | null;
+  actualAmount?: number | null;
+};
+
+/** Акт приготовления: шапка, строки выхода и строки расхода по техкарте. */
+export type QuickRestoCookingInvoiceWithItems = QuickRestoWarehouseInvoice & {
+  invoiceItems: QuickRestoWarehouseItem[];
+  components: QuickRestoCookingComponent[];
+};
+
+/** Следующий номер акта приготовления («ПР799»). Не резервирует. */
+export function preinitCookingNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  return preinitNumberBackOffice(input, COOKING_MODULE, COOKING_INVOICE_CLASS);
+}
+
+/** Создать акт приготовления (шапка). `body` — `cookingInvoiceBody` из qr-body.ts. */
+export function createCookingInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  return createInvoiceBackOffice(input, COOKING_MODULE, "акта приготовления");
+}
+
+/** Добавить выход в акт приготовления. `body` — `cookingItemBody`; пауза и запрет повтора — как у списания. */
+export function createCookingItemBackOffice(
+  input: BackOfficeAuth & { documentId: number; body: object },
+): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
+  return createItemBackOffice(input, COOKING_ITEMS_MODULE, COOKING_INVOICE_CLASS, "акта приготовления");
+}
+
+/** Акт приготовления целиком: шапка из `read`, выход и расход по техкарте. */
+export async function readCookingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoCookingInvoiceWithItems> {
+  const [header, items, components] = await Promise.all([
+    readHeaderBackOffice(input, COOKING_MODULE, COOKING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, COOKING_ITEMS_MODULE, COOKING_INVOICE_CLASS),
+    listCookingComponentsBackOffice(input),
+  ]);
+  return { ...header, invoiceItems: items, components };
+}
+
+/**
+ * Расход акта приготовления одним запросом. Листать нельзя: Quick Resto считает эти строки
+ * на лету (у всех `id: 0`), не смотрит на `start` и на любую «страницу» отдаёт весь расход
+ * заново. Постраничное чтение шло до потолка в 100 страниц: 100 запросов на каждое чтение
+ * акта и расход ×100 в карточке и проверке нехватки (проверено на проде 22.12.2026, ПР799).
+ */
+async function listCookingComponentsBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoCookingComponent[]> {
+  const response = await callQuickRestoBackOfficeData<QuickRestoBackOfficeSelectResponse<QuickRestoCookingComponent>>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${COOKING_COMPONENTS_MODULE}/select`,
+    query: {
+      start: 0,
+      count: 1000,
+      ownerContextId: input.documentId,
+      ownerContextClassName: COOKING_INVOICE_CLASS,
+      businessDayOffsetInMs: 32_400_000,
+      timeZone: input.timeZoneOffset,
+    },
+  });
+  return backOfficeSelectRows(response).rows;
+}
+
+/** Найти свои акты приготовления по метке в `comment` (как `findDiscardsByMarkerBackOffice`; на потолке страниц бросает). */
+export function findCookingByMarkerBackOffice(
+  input: BackOfficeAuth & { marker: string; since: number },
+): Promise<QuickRestoWarehouseInvoice[]> {
+  return findByMarkerBackOffice(input, COOKING_MODULE, "акты приготовления");
+}
+
+/** Провести акт приготовления. */
+export function processCookingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+) {
+  return runDocumentAction(COOKING_MODULE, input, "process");
+}
+
+/** Отменить проведение акта приготовления (сразу после — `UNPROCESSED`). */
+export function unprocessCookingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+) {
+  return runDocumentAction(COOKING_MODULE, input, "unprocess");
+}
+
+/** Удалить акт приготовления. `document` — свежий back-office `read`. */
+export function removeCookingInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
+) {
+  return removeInvoiceBackOffice(input, COOKING_MODULE, COOKING_ITEMS_MODULE);
+}
+
+// ---------------------------------------------------------------------------
+// Акты переработки (warehouse.documents.processing). Проверены на проде 2026-12-21
+// (тестовый акт АП1168): docs/quickresto-integration.md.
+// ---------------------------------------------------------------------------
+
+const PROCESSING_MODULE = "warehouse.documents.processing";
+const PROCESSING_ITEMS_MODULE = "warehouse.documents.items.processing";
+const PROCESSING_COMPONENTS_MODULE = "warehouse.documents.items.processing.components";
+const PROCESSING_INVOICE_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice";
+const PROCESSING_COMPONENT_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.processing.components.ProcessingComponent";
+const PROCESSING_RESULT_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.processing.ProcessingInvoiceItem";
+
+/** Следующий номер акта переработки («АП1168»). Не резервирует. */
+export function preinitProcessingNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  return preinitNumberBackOffice(input, PROCESSING_MODULE, PROCESSING_INVOICE_CLASS);
+}
+
+/** Создать акт переработки (шапка). `body` — `processingInvoiceBody` из qr-body.ts. */
+export function createProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  return createInvoiceBackOffice(input, PROCESSING_MODULE, "акта переработки");
+}
+
+/**
+ * Добавить строку: и то, что ушло, и результат пишутся в модуль компонентов, различает их
+ * `className` тела (`processingItemBody`).
+ */
+export function createProcessingItemBackOffice(
+  input: BackOfficeAuth & { documentId: number; body: object },
+): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
+  return createItemBackOffice(input, PROCESSING_COMPONENTS_MODULE, PROCESSING_INVOICE_CLASS, "акта переработки");
+}
+
+/** Акт переработки целиком: шапка из `read`, строки — сначала ушедшее, потом результат. */
+export async function readProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoWarehouseInvoiceWithItems> {
+  const [header, components, results] = await Promise.all([
+    readHeaderBackOffice(input, PROCESSING_MODULE, PROCESSING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_COMPONENTS_MODULE, PROCESSING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_ITEMS_MODULE, PROCESSING_INVOICE_CLASS),
+  ]);
+  // Роль строки — по списку, из которого она пришла: `className` ставим сами, а не верим ответу.
+  const as = (rows: QuickRestoWarehouseItem[], className: string) => rows.map((row) => ({ ...row, className }));
+  return {
+    ...header,
+    invoiceItems: [...as(components, PROCESSING_COMPONENT_CLASS), ...as(results, PROCESSING_RESULT_CLASS)],
+  };
+}
+
+/** Найти свои акты переработки по метке в `comment` (на потолке страниц бросает). */
+export function findProcessingByMarkerBackOffice(
+  input: BackOfficeAuth & { marker: string; since: number },
+): Promise<QuickRestoWarehouseInvoice[]> {
+  return findByMarkerBackOffice(input, PROCESSING_MODULE, "акты переработки");
+}
+
+/** Провести акт переработки: остатки обоих складов двигаются сразу. */
+export function processProcessingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(PROCESSING_MODULE, input, "process");
+}
+
+/** Отменить проведение акта переработки (сразу после — `UNPROCESSED`). */
+export function unprocessProcessingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(PROCESSING_MODULE, input, "unprocess");
+}
+
+/** Удалить акт переработки. `document` — свежий back-office `read`. */
+export function removeProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
+) {
+  return removeInvoiceBackOffice(input, PROCESSING_MODULE, PROCESSING_ITEMS_MODULE);
+}
+
+const STORE_PRODUCTS_MODULE = "warehouse.store.products";
+
+/**
+ * Остатки склада одним запросом: id товара Quick Resto → остаток в единице товара. Позиции,
+ * которых на складе никогда не было, в ответ не попадают. Листать нельзя: раздел не смотрит на
+ * `start` и на любую «страницу» отдаёт весь список (проверено на проде 21.12.2026).
+ */
+export async function listStoreStockBackOffice(
+  input: BackOfficeAuth & { storeExternalId: number },
+): Promise<Map<number, number>> {
+  const response = await callQuickRestoBackOfficeData<QuickRestoBackOfficeSelectResponse<Record<string, unknown>>>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${STORE_PRODUCTS_MODULE}/select`,
+    query: {
+      start: 0,
+      count: 5000,
+      ownerContextId: input.storeExternalId,
+      ownerContextClassName: STORE_CLASS,
+      businessDayOffsetInMs: 32_400_000,
+      timeZone: input.timeZoneOffset,
+    },
+  });
+  const stock = new Map<number, number>();
+  for (const row of backOfficeSelectRows(response).rows)
+    if (typeof row.productId === "number" && typeof row.productQuantityMU === "number")
+      stock.set(row.productId, row.productQuantityMU);
+  return stock;
+}
+
+/**
+ * Строки техкарты полуфабриката или блюда (`routecard/select`, без обёртки `{object}`) как
+ * есть. Без техкарты — пустой список. Разбор для расчёта расхода — `parseRouteCardRows`
+ * (`stock/acts/cooking.ts`; `pack` — из `storeProductVersion`, `ratio` не используется):
+ * проверке «техкарта не пуста» перед проведением разбор не нужен, и строка, которую он не
+ * понял, не должна мешать провести акт — расход посчитает Quick Resto.
+ */
+export async function listRouteCardBackOffice(
+  input: BackOfficeAuth & { productClassName: string; productId: number },
+): Promise<unknown[]> {
+  const pageSize = 150;
+  const { rows, stopped } = await scanPages<Record<string, unknown>>(
+    async (start) => {
+      const response = await callQuickRestoBackOfficeData<
+        QuickRestoBackOfficeSelectResponse<Record<string, unknown>>
+      >({
+        layerName: input.layerName,
+        baseUrl: input.baseUrl,
+        authorization: input.authorization,
+        path: `${ROUTECARD_MODULE}/select`,
+        query: {
+          start,
+          count: pageSize,
+          ownerContextId: input.productId,
+          ownerContextClassName: input.productClassName,
+          businessDayOffsetInMs: 32_400_000,
+          timeZone: input.timeZoneOffset,
+        },
+      });
+      return backOfficeSelectRows(response).rows;
+    },
+    { pageSize, maxPages: 20 },
+  );
+  if (stopped === "cap") {
+    throw new Error("Не удалось прочитать техкарту Quick Resto до конца — попробуйте ещё раз");
+  }
+  return rows;
 }
 
 /**

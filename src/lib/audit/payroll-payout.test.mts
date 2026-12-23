@@ -36,6 +36,6 @@ test("фразы отметки и её снятия", () => {
   const d = { rowId: "r", employeeId: "e", name: "Игорь Савин", amount: 18400 };
   assert.equal(handOutPhrase("payroll.payout_plan.handed_out", d), "отметил(а), что выдал(а) на руки Игорь Савин · 18 400 ₽");
   assert.equal(handOutPhrase("payroll.payout_plan.hand_out_cancelled", d), "снял(а) отметку о выдаче на руки Игорь Савин");
-  assert.equal(handOutPhrase("payroll.payout_plan.handed_out", { amount: 9300.5 }), "отметил(а), что выдал(а) на руки сотруднику · 9 300,5 ₽");
+  assert.equal(handOutPhrase("payroll.payout_plan.handed_out", { amount: 9300.5 }), "отметил(а), что выдал(а) на руки сотруднику · 9 300,50 ₽");
   assert.equal(handOutPhrase("payroll.payout_plan.handed_out", { name: "Аня" }), "отметил(а), что выдал(а) на руки Аня");
 });

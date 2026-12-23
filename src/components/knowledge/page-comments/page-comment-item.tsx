@@ -28,6 +28,8 @@ import {
 import { CommentBodyRenderer, extractPlainText } from "./comment-body-renderer";
 import { PageCommentComposer } from "./page-comment-composer";
 import { buildCommentLink } from "./page-comment-copy-link";
+import { useLocalDateTimeText } from "@/components/shared/local-date-time";
+import { formatDayMonthShort } from "@/lib/format/date";
 import { PersonAvatar } from "@/components/people/person-avatar";
 
 interface PageCommentUser {
@@ -87,6 +89,8 @@ export function PageCommentItem({
   onLocalRestore,
   onLocalReact,
 }: PageCommentItemProps) {
+  const createdText = useLocalDateTimeText(comment.createdAt);
+  const updatedText = useLocalDateTimeText(comment.updatedAt);
   const [editing, setEditing] = useState(false);
 
   const isAuthor = comment.authorId === currentUserId;
@@ -140,19 +144,19 @@ export function PageCommentItem({
       <PersonAvatar src={authorAvatar} name={authorName} size="md" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-0.5">
-          <span className="text-sm font-semibold text-foreground truncate">
+          <span className="min-w-0 break-words text-sm font-semibold text-foreground">
             {authorName}
           </span>
           <span
             className="text-xs text-muted-foreground shrink-0"
-            data-tip={new Date(comment.createdAt).toLocaleString()}
+            data-tip={createdText}
           >
             {formatRelative(comment.createdAt)}
           </span>
           {comment.updatedAt !== comment.createdAt && (
             <span
               className="text-xs text-muted-foreground/70 shrink-0"
-              data-tip={`Изменён ${new Date(comment.updatedAt).toLocaleString()}`}
+              data-tip={`Изменён ${updatedText}`}
             >
               · изменён
             </span>
@@ -354,8 +358,5 @@ function formatRelative(iso: string): string {
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ч назад`;
   if (diffSec < 86400 * 2) return "вчера";
   if (diffSec < 86400 * 7) return `${Math.floor(diffSec / 86400)} дн назад`;
-  return new Date(iso).toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-  });
+  return formatDayMonthShort(iso) ?? "";
 }

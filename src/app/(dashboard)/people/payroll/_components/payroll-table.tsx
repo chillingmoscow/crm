@@ -1,4 +1,5 @@
 "use client";
+import { formatDayMonthShort, formatWeekdayDayMonth } from "@/lib/format/date";
 import { useMemo, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,11 +21,39 @@ import {
   TablePagination,
   TableSortPicker,
   useTableState,
+  type TableMobileRowContent,
 } from "@/components/shared/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { hideEmptyColumns } from "@/lib/payroll/overview-view";
 
 const noHiddenColumns: string[] = [];
+
+/**
+ * Пустые столбцы, которые человек сам включил в настройке столбцов. Хранится отдельно от
+ * общей видимости: там «включён» стоит у всех столбцов сразу и выбора не показывает.
+ */
+function useShownEmptyColumns(tableId: string) {
+  const key = `sheerly.table.${tableId}.shown-empty`;
+  const [shown, setShown] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+      setShown(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+    } catch {
+      setShown([]);
+    }
+  }, [key]);
+  const save = (next: string[]) => {
+    setShown(next);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Хранилище недоступно: выбор действует до перезагрузки.
+    }
+  };
+  return [shown, save] as const;
+}
 
 /** Чипы фильтров для ряда условий; `active` — выбран хотя бы один фильтр. */
 export type PayrollTableFilters = {
@@ -63,6 +92,7 @@ export function PayrollTable<T>({
   defaultSort = "employee",
   defaultSortDesc,
   hiddenColumns = noHiddenColumns,
+  emptyColumns = noHiddenColumns,
   toolbarTargetId,
   externalSearch,
   filters,
@@ -72,6 +102,9 @@ export function PayrollTable<T>({
   totals,
   selection,
   rowMenu,
+  mobileRow,
+  mobileDate,
+  canOpen,
   emptyText = "Нет записей за выбранный период",
 }: {
   id: string;
@@ -86,6 +119,8 @@ export function PayrollTable<T>({
   defaultSort?: string;
   defaultSortDesc?: boolean;
   hiddenColumns?: string[];
+  /** Столбцы без данных за период: скрыты, пока их не включили в настройке столбцов. */
+  emptyColumns?: string[];
   toolbarTargetId?: string;
   externalSearch?: { value: string; onChange: (value: string) => void };
   filters?: PayrollTableFilters;
@@ -101,6 +136,15 @@ export function PayrollTable<T>({
    * `null` — у строки действий нет, остаётся меню браузера.
    */
   rowMenu?: (row: T) => ReactNode;
+  /** Строка на телефоне (`DataTable` → `mobile.row`). */
+  mobileRow?: (row: T) => TableMobileRowContent;
+  /**
+   * Дата строки в поясе заведения, «ГГГГ-ММ-ДД». На телефоне, пока список по
+   * дате, она стоит в заголовке группы, а при другой сортировке — в самой строке.
+   */
+  mobileDate?: (row: T) => string;
+  /** `false` — строке нечего открывать (`onRow` её пропускает): на телефоне она раскрывается на месте. */
+  canOpen?: (row: T) => boolean;
   emptyText?: string;
 }) {
   const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(null);
@@ -113,12 +157,23 @@ export function PayrollTable<T>({
     () =>
       Object.keys(labels).map((id) => ({
         id,
-        defaultSize: id === "employee" ? 220 : 130,
+        defaultSize: id === "employee" ? 240 : 130,
         defaultVisible: !hiddenColumns.includes(id),
       })),
     [labels, hiddenColumns],
   );
   const st = useTableState({ tableId: id, columns: config });
+  const [shownEmpty, setShownEmpty] = useShownEmptyColumns(id);
+  const emptyKey = emptyColumns.join("|");
+  const columnVisibility = useMemo(
+    () => hideEmptyColumns(st.columnVisibility, emptyKey ? emptyKey.split("|") : [], shownEmpty),
+    [st.columnVisibility, emptyKey, shownEmpty],
+  );
+  const toggleColumn = (columnId: string, visible: boolean) => {
+    st.setColumnVisibility((old) => ({ ...old, [columnId]: visible }));
+    if (visible && emptyColumns.includes(columnId)) setShownEmpty([...new Set([...shownEmpty, columnId])]);
+    else if (!visible && shownEmpty.includes(columnId)) setShownEmpty(shownEmpty.filter((id) => id !== columnId));
+  };
   const [filtersOpen, setFiltersOpen] = useState(false);
   const searchValue = externalSearch?.value ?? st.search;
   const setSearch = (v: string) => {
@@ -212,7 +267,7 @@ export function PayrollTable<T>({
           ? [{ id: defaultSort, desc: defaultSortDesc ?? defaultSort === "date" }]
           : [],
       pagination: st.pagination,
-      columnVisibility: st.columnVisibility,
+      columnVisibility,
       columnOrder: selection ? ["select", ...st.columnOrder] : st.columnOrder,
       columnSizing: st.columnSizing,
       ...(selection ? { rowSelection: selection.value } : {}),
@@ -283,15 +338,16 @@ export function PayrollTable<T>({
                 canHide: c.id !== nameColumn,
                 width: c.getSize(),
               }))}
-              onVisibilityChange={(id, v) =>
-                table.getColumn(id)?.toggleVisibility(v)
-              }
+              onVisibilityChange={toggleColumn}
               onMoveColumn={(a, b) =>
                 st.setColumnOrder((old) =>
                   arrayMove(old, old.indexOf(a), old.indexOf(b)),
                 )
               }
-              onReset={st.resetColumns}
+              onReset={() => {
+                st.resetColumns();
+                setShownEmpty([]);
+              }}
             />
           ),
         }}
@@ -334,6 +390,7 @@ export function PayrollTable<T>({
     return ok;
   };
   const menuItems = menuRow && rowMenu ? rowMenu(menuRow) : null;
+  const byDate = (st.sorting[0]?.id ?? defaultSort) === "date";
   const dataTable = (
     <DataTable
       table={table}
@@ -372,6 +429,25 @@ export function PayrollTable<T>({
       empty={emptyText}
       totals={totals?.(visibleRows)}
       mobile={{
+        row:
+          mobileRow && mobileDate && !byDate
+            ? (row) => {
+                const content = mobileRow(row);
+                return { ...content, meta: [formatDayMonthShort(mobileDate(row)), ...(content.meta ?? [])] };
+              }
+            : mobileRow,
+        canOpen,
+        groups:
+          mobileDate && byDate
+            ? {
+                key: (row) => mobileDate(row).slice(0, 10),
+                header: (groupRows) => (
+                  <span className="inline-block text-muted-foreground first-letter:uppercase">
+                    {formatWeekdayDayMonth(mobileDate(groupRows[0]))}
+                  </span>
+                ),
+              }
+            : undefined,
         nameColumn,
         statusColumn: labels.status ? "status" : undefined,
         // С чекбоксом в шапке карточки действия строки уходят в подвал.
@@ -395,7 +471,7 @@ export function PayrollTable<T>({
     />
   );
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 [&>.motion-expand:first-child:not([data-open=true])+*]:!mt-0">
       {toolbarTargetId
         ? toolbarTarget
           ? createPortal(controls, toolbarTarget)

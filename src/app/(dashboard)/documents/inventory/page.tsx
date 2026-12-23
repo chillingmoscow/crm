@@ -230,6 +230,7 @@ export default async function InventoryDocumentsPage({
       canManage={Boolean(canManage)}
       canSync={Boolean(canSync)}
       canViewResults={Boolean(canViewResults)}
+      ownResultsFor={canFill ? user.id : null}
       canViewStaff={Boolean(canViewStaff)}
       amountRoundingScale={amountRoundingScale}
     />

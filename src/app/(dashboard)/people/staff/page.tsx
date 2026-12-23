@@ -81,7 +81,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
       .order("name"),
     supabase
       .from("departments")
-      .select("id, name")
+      .select("id, name, icon_color")
       .eq("venue_id", venueId)
       .order("name"),
     getStaff(venueId),
@@ -129,7 +129,8 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     // должности ещё могут числиться сотрудники.
     supabase.from("roles").select("id").eq("venue_id", venueId).eq("requires_medical_book", true),
   ]);
-  const today = dateInZone(new Date(), venueRow?.timezone || "Europe/Moscow");
+  const timezone = venueRow?.timezone || "Europe/Moscow";
+  const today = dateInZone(new Date(), timezone);
   // В браузер — только сотрудники из списка этой страницы.
   const medicalStatuses = Object.fromEntries(
     staff
@@ -192,6 +193,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
       initialOverviewOpen={overviewOpen}
       initialOverviewData={overviewData}
       today={today}
+      timezone={timezone}
       medicalStatuses={medicalStatuses}
       medicalRoleIds={(medicalRoles ?? []).map((r) => r.id)}
       officialUserIds={officialUserIds}

@@ -6,6 +6,12 @@
 // переносом, что и вручную. Сумма — как в ручной панели переноса
 // (transferableBalance): переплату, возникшую только из-за ещё не
 // проведённой официальной части, не переносим.
+//
+// Месяц после этого не закрывается: списание разнесли позже, поправили смену,
+// премию или KPI, внесли либо отменили выплату — остаток M снова не ноль.
+// Такую поправку довозит поздний перенос: тот же `carryItems`, но в месяц
+// `lateCarryTarget`. Отменённые вручную переносы пропускает база
+// (`private.payroll_transfer_kept`, 530) — одно правило для обоих переносов.
 
 import { round, statementRows, transferableBalance } from "./calculate.ts";
 import { transferReason } from "./transfer-reason.ts";
@@ -46,9 +52,9 @@ export function carryItems(
   data: Pick<PayrollData, "employees" | "accruals" | "adjustments" | "payments" | "allocations" | "transfers" | "settings" | "officialExpected">,
   month: string,
   employeeIds: string[],
+  target = nextMonth(month),
 ): { items: CarryItem[]; held: CarryHold[] } {
   const ids = new Set(employeeIds);
-  const target = nextMonth(month);
   const items: CarryItem[] = [];
   const held: CarryHold[] = [];
   for (const row of statementRows(
@@ -69,4 +75,13 @@ export function carryItems(
     });
   }
   return { items, held };
+}
+
+/**
+ * Куда уходят поздние поправки: в месяц после последнего перенесённого. Поправка
+ * октября в декабре едет сразу туда, а не цепочкой через рассчитанный ноябрь.
+ */
+export function lateCarryTarget(carriedMonths: string[]): string | null {
+  const last = [...carriedMonths].sort().at(-1);
+  return last ? nextMonth(last) : null;
 }

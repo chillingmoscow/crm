@@ -6,6 +6,8 @@
 // уехать — и тогда утверждают одно, а в QR проводится другое. Реальный случай:
 // акт СВ340, проверяющий видел итог +89,25 ₽, провелось +16 301,75 ₽.
 
+import { formatSignedMoney } from "../format/amount.ts";
+
 export type InventoryRecheckLine = {
   externalItemId: string;
   differenceAmount: number | null;
@@ -75,9 +77,8 @@ export function hasResultDrift(diff: InventoryRecheckDiff): boolean {
   return diff.changedLines > 0 || diff.addedLines > 0 || diff.removedLines > 0;
 }
 
-function formatRub(value: number) {
-  return `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} ₽`;
-}
+// Копейки — всегда, когда они есть: сверка ловит расхождения меньше рубля, а «Округление сумм» их бы спрятало.
+const formatTotal = (value: number) => formatSignedMoney(value, "RUB", 2);
 
 // Локальное склонение: модуль намеренно без импортов из `@/...`, чтобы
 // node:test мог подключить его напрямую (как act-status.ts).
@@ -102,7 +103,7 @@ export function describeResultDrift(diff: InventoryRecheckDiff): string {
 
   return (
     `Данные в Quick Resto изменились с момента, когда вы смотрели итоги: ${parts.join(", ")}. ` +
-    `Итог был ${formatRub(diff.beforeTotal)}, стал ${formatRub(diff.afterTotal)}. ` +
+    `Итог был ${formatTotal(diff.beforeTotal)}, стал ${formatTotal(diff.afterTotal)}. ` +
     `Таблица уже обновлена — проверьте цифры и подведите итоги ещё раз, чтобы утвердить именно то, что проведётся.`
   );
 }

@@ -12,6 +12,7 @@ export type AttendanceReviewRow = {
   id: string;
   employee: string;
   avatar: string | null;
+  tone?: string | null;
   role: string;
   date: string;
   plan: string;
@@ -87,6 +88,7 @@ export function attendanceReviewRows(
         id: a.id,
         employee: e?.name ?? `${ATTENDANCE_SOURCE_LABEL[source]} · ${a.external_id}`,
         avatar: e?.avatar_url ?? null,
+        tone: e?.department_color,
         role: a.role_name,
         date: a.business_date,
         plan: shift ? `${time(shift.starts_at)}–${time(shift.ends_at)}` : "—",
@@ -134,6 +136,7 @@ export function attendanceReviewRows(
         id: s.id,
         employee: e?.name ?? s.title,
         avatar: e?.avatar_url ?? null,
+        tone: e?.department_color,
         role: e?.role_name ?? "",
         date: day,
         plan: `${time(s.starts_at)}–${time(s.ends_at)}`,
@@ -186,7 +189,7 @@ export type AttendanceDecision = "confirm" | "ignore";
 
 /**
  * Можно ли принять решение по строке прямо сейчас. `null` — можно; иначе
- * причина, которую показываем на неактивной кнопке. Права и закрытый месяц
+ * причина, которую показываем на неактивной кнопке. Права
  * проверяет вызывающий: здесь только то, что зависит от самой строки.
  */
 export function attendanceDecisionBlock(

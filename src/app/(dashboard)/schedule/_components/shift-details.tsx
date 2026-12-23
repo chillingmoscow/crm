@@ -10,6 +10,7 @@ import {
   DrawerTimeline,
   DrawerTimelineItem,
 } from "@/components/ui/drawer-blocks";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { dateInZone, dayLabel, timeInZone } from "@/lib/schedule/utils";
 import {
   collapseHistory,
@@ -87,13 +88,6 @@ export function ShiftDetails({
       : "Система";
     return { label: id === data.userId ? `${label} (вы)` : label, avatar: person?.avatar_url };
   };
-  const when = new Intl.DateTimeFormat("ru", {
-    timeZone: tz,
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 
   // Записи с конкретным заголовком; быстрые правки склеены, пустые скрыты.
   const entries = collapseHistory(history ?? []).flatMap((event) => {
@@ -176,7 +170,7 @@ export function ShiftDetails({
                     last={index === shown.length - 1}
                     avatar={<DrawerAvatar name={who.label} src={who.avatar} />}
                     title={title}
-                    meta={`${who.label} · ${when.format(new Date(event.created_at))}`}
+                    meta={`${who.label} · ${formatDayMonthTime(event.created_at, new Date(), tz)}`}
                   >
                     {lines.length > 0 && lines.map((line) => <p key={line}>{line}</p>)}
                   </DrawerTimelineItem>

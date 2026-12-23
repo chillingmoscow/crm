@@ -5,6 +5,7 @@ import {
   buildIngredientHistory,
   frozenDocumentIds,
   previousActs,
+  primeCostHistory,
   summarizeIngredientHistory,
   type IngredientHistoryItem,
 } from "./ingredient-history-shared.ts";
@@ -269,4 +270,37 @@ test("previousActs: выбрасывает текущий акт и режет �
   );
   // Позиция впервые встречается именно в этом акте.
   assert.deepEqual(previousActs([entries[0]], entries[0].documentId), []);
+});
+
+test("primeCostHistory: свежие сверху, один день — одна точка, пустые и нулевые пропущены", () => {
+  const points = primeCostHistory([
+    { invoiceDate: "2026-12-10T09:00:00Z", primeCost: 418 },
+    { invoiceDate: "2026-12-10T20:00:00Z", primeCost: 420 },
+    { invoiceDate: "2026-11-10T09:00:00Z", primeCost: 400 },
+    { invoiceDate: "2026-10-10T09:00:00Z", primeCost: 0 },
+    { invoiceDate: "2026-09-10T09:00:00Z", primeCost: null },
+    { invoiceDate: null, primeCost: 300 },
+  ]);
+  assert.deepEqual(points, [
+    { date: "2026-12-10T20:00:00Z", cost: 420, previous: 400 },
+    { date: "2026-11-10T09:00:00Z", cost: 400, previous: null },
+  ]);
+});
+
+test("primeCostHistory: у последней показанной точки сравнение с той, что не поместилась", () => {
+  const points = primeCostHistory(
+    [
+      { invoiceDate: "2026-12-10T09:00:00Z", primeCost: 3 },
+      { invoiceDate: "2026-11-10T09:00:00Z", primeCost: 2 },
+      { invoiceDate: "2026-10-10T09:00:00Z", primeCost: 1 },
+    ],
+    2,
+  );
+  assert.equal(points.length, 2);
+  assert.equal(points[1].previous, 1);
+});
+
+test("buildIngredientHistory: себестоимость — только у сданного акта и только с правом на итоги", () => {
+  assert.equal(buildIngredientHistory([item()], NO_RESORTS, new Set())[0].primeCost, 890);
+  assert.equal(buildIngredientHistory([item()], NO_RESORTS, new Set(), false)[0].primeCost, null);
 });

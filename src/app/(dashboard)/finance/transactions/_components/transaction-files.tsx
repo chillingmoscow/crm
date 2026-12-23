@@ -332,13 +332,12 @@ function FileRow({
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="block truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
-            data-tip={name}
+            className="block break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
           >
             {name}
           </a>
         ) : (
-          <span className="block truncate text-sm font-medium" data-tip={name}>
+          <span className="block break-words text-sm font-medium">
             {name}
           </span>
         )}

@@ -11,7 +11,7 @@ import { isoWeekday } from "./editors";
 import { TemplateName } from "./template-name";
 import { TodayClock } from "./shift-live";
 import { gridScrollClass, useGridFits } from "./use-grid-fits";
-import { DROP_OK_CELL_CLASS, DROP_REFUSED_CELL_CLASS, TODAY_CELL_CLASS } from "./grid-row-person";
+import { DROP_OK_CELL_CLASS, DROP_REFUSED_CELL_CLASS, NAME_COLUMN_CLASS, TODAY_CELL_CLASS } from "./grid-row-person";
 
 /** Перетаскивание в слот «шаблон × день» (только таблица, на md+). */
 export type SlotDrop = {
@@ -132,7 +132,7 @@ export function TemplateWeek({
       />
     </Button>
   );
-  /** Телефон: таблица 900 px не читается на 390 px, поэтому неделя идёт
+  /** Телефон: таблица 918 px не читается на 390 px, поэтому неделя идёт
    *  списком по дням (как в виде «По сотрудникам»): в дне — слоты шаблонов,
    *  которые в этот день работают, затем смены и задачи вне слотов. */
   const mobileSlots = (day: string) => rows.flatMap((template) => {
@@ -207,10 +207,10 @@ export function TemplateWeek({
         gridScrollClass(grid.fits),
       )}
     >
-      <table aria-label="Расписание по шаблонам" className="w-full min-w-[900px] table-fixed border-separate border-spacing-0">
+      <table aria-label="Расписание по шаблонам" className="w-full min-w-[918px] table-fixed border-separate border-spacing-0">
         <thead className="sticky top-0 z-20">
           <tr className="bg-muted text-muted-foreground">
-            <th scope="col" className="sticky left-0 z-10 w-36 border-b bg-muted px-3 py-3 text-left text-xs font-medium sm:w-[214px] sm:px-4">
+            <th scope="col" className={cn("sticky left-0 z-10 border-b bg-muted py-3 text-left text-xs font-medium", NAME_COLUMN_CLASS)}>
               Шаблоны смен · {rows.length}
             </th>
             {days.map((day) => (
@@ -224,7 +224,7 @@ export function TemplateWeek({
         <tbody>
           {rows.map((template) => (
             <tr key={template.id} className="group hover:bg-muted/30">
-              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top font-normal group-hover:bg-muted sm:px-4">
+              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top font-normal group-hover:bg-muted">
                 <span className="flex items-center gap-2.5 text-[13px]">
                   <ColorDot color={template.color} />
                   <TemplateName {...template} />
@@ -263,7 +263,7 @@ export function TemplateWeek({
           ))}
           {otherShifts.size > 0 && (
             <tr>
-              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top text-[13px] font-medium sm:px-4">
+              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top text-[13px] font-medium">
                 Другие смены
               </th>
               {days.map((day) => (
@@ -275,7 +275,7 @@ export function TemplateWeek({
           )}
           {otherTasks.size > 0 && (
             <tr>
-              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top text-[13px] font-medium sm:px-4">
+              <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left align-top text-[13px] font-medium">
                 Другие задачи
               </th>
               {days.map((day) => (

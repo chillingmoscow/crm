@@ -32,7 +32,8 @@ $f$;
 -- Набор станции (455 + 463 + 497) и коды, которые проверяем.
 create function pg_temp.set_codes() returns text[] language sql as $f$
  select array['crm.cancel_reservation','crm.delete_reservations','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
-  'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review']
+  'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review',
+  'stock.create_acts','stock.create_processing']
 $f$;
 -- Коды crm.* из набора станции (455).
 create function pg_temp.crm_codes() returns text[] language sql as $f$
@@ -43,7 +44,7 @@ create function pg_temp.granted() returns text[] language sql as $f$
  select coalesce(array_agg(code order by code),'{}') from public.permissions where public.has_permission(code)
 $f$;
 
--- Реестр: набор станции ровно из 12 кодов, право доступа выдано системной роли владельца.
+-- Реестр: набор станции ровно из 14 кодов, право доступа выдано системной роли владельца.
 do $$begin
  perform pg_temp.ok((select array_agg(code order by code) from public.permissions where station_only)=pg_temp.set_codes(),
   'station set: '||(select array_agg(code order by code) from public.permissions where station_only)::text);
@@ -195,7 +196,7 @@ declare c text;begin
  perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Нет доступа к залу');
  perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.view_guests'),'Нет доступа к гостям');
  perform pg_temp.fails(format('select private.crm_guest_people_access(%L,false)',pg_temp.id('va')),'Нет доступа к гостям');
- perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять брони');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять резервы');
  raise notice 'PASS: director_everywhere';
 end $$;
 

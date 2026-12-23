@@ -2,7 +2,7 @@ import "server-only";
 
 import { loadAttendanceAttention } from "@/app/(dashboard)/people/payroll/actions";
 import { formatRub } from "@/components/shared/money";
-import { countInbox } from "@/lib/finance/recurring";
+import { countInboxParts } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
@@ -20,6 +20,7 @@ import {
   attendanceTitle,
   candidatesTitle,
   capitalize,
+  financeInboxDetail,
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
@@ -27,17 +28,23 @@ import {
   medicalBooksTitle,
   type MedicalBooksSummary,
   namesPreview,
-  nextDaysText,
   payoutName,
   peopleDative,
   stationPinsTitle,
   stockActsOldestDetail,
   stockActsTitle,
+  unassignedShiftsDetail,
   unassignedShiftsTitle,
+  unassignedWriteoffsDetail,
+  unassignedWriteoffsTitle,
+  urgentFirst,
   type AttentionItem,
   type AttentionKind,
 } from "./attention-text";
 import { getHomeContext, type HomeContext } from "./context";
+import { unassignedByMonth, type UnassignedDocRow, type UnassignedMarkRow } from "./unassigned-writeoffs";
+import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
+import { readPendingActs } from "@/lib/stock/acts/pending";
 import { addDaysIso, relativeDayLabel } from "./today";
 
 export type { AttentionItem, AttentionKind } from "./attention-text";
@@ -46,6 +53,8 @@ export type { AttentionItem, AttentionKind } from "./attention-text";
 const UNASSIGNED_DAYS = 3;
 /** Номенклатура синхронизируется раз в три часа; дольше семи — что-то сломалось. */
 const SYNC_STALE_MS = 7 * 60 * 60 * 1000;
+/** Неразнесённые списания ищем за столько месяцев, включая текущий. */
+const UNASSIGNED_MONTHS = 3;
 
 type Source = (ctx: HomeContext) => Promise<AttentionItem | null>;
 
@@ -63,8 +72,12 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
-  // Акты из Sheerly ждут того, кто их проводит; очередь — на «Списаниях» (они за `inventory.view_results`).
-  stock_acts: (can) => can("stock.post_acts") && can("inventory.view_results"),
+  // Акты из Sheerly ждут того, кто их проводит.
+  stock_writeoffs: (can) => can("stock.post_acts"),
+  stock_cooking: (can) => can("stock.post_acts"),
+  stock_processing: (can) => can("stock.post_acts"),
+  // Разносит тот, у кого есть право; журнал со списком — за `inventory.view_results`.
+  writeoff_payers: (can) => can("inventory.assign_writeoff_pool") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
   // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
@@ -81,6 +94,26 @@ type MedicalRow = {
     | null;
 };
 
+const PENDING_KIND = {
+  writeoff: "stock_writeoffs",
+  cooking: "stock_cooking",
+  processing: "stock_processing",
+} as const satisfies Record<ActKind, AttentionKind>;
+
+async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<AttentionItem | null> {
+  const { count, oldestAt } = await readPendingActs(asLooseDb(await createClient()), ctx.venueId, kind);
+  if (!count) return null;
+  return {
+    kind: PENDING_KIND[kind],
+    count,
+    urgent: false,
+    title: stockActsTitle(count, kind),
+    detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone),
+    href: `${ACT_SECTION[kind].href}?view=pending`,
+    action: "Провести",
+  };
+}
+
 const SOURCES: Record<AttentionKind, Source> = {
   quickresto_sync: async (ctx) => {
     const state = await getNomenclatureSyncState(ctx.accountId);
@@ -89,7 +122,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "quickresto_sync",
         count: 1,
-        tone: "danger",
+        urgent: true,
         title: "Синхронизация с Quick Resto не прошла",
         detail: `Последняя попытка: ${formatDayMonthTime(state.result.finishedAt, now, ctx.timezone)}`,
         href: "/catalog/ingredients",
@@ -99,7 +132,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "quickresto_sync",
         count: 1,
-        tone: "warning",
+        urgent: false,
         title: "Номенклатура Quick Resto давно не обновлялась",
         detail: `Последнее обновление: ${formatDayMonthTime(state.syncedAt, now, ctx.timezone)}`,
         href: "/catalog/ingredients",
@@ -109,14 +142,15 @@ const SOURCES: Record<AttentionKind, Source> = {
   },
 
   finance_inbox: async () => {
-    const count = await countInbox();
+    const parts = await countInboxParts();
+    const count = parts.payments + parts.official + parts.payouts;
     if (count <= 0) return null;
     return {
       kind: "finance_inbox",
       count,
-      tone: "danger",
-      title: financeInboxTitle(count),
-      detail: "Ожидаемые платежи, по которым нужно решение",
+      urgent: parts.overdue + parts.official + parts.urgentPayouts > 0,
+      title: financeInboxTitle(parts),
+      detail: financeInboxDetail(parts),
       href: "/finance/inbox",
       action: "Разобрать",
     };
@@ -125,22 +159,25 @@ const SOURCES: Record<AttentionKind, Source> = {
   unassigned_shifts: async (ctx) => {
     const db = asLooseDb(await createClient());
     const until = dayWindow(addDaysIso(ctx.businessDay, UNASSIGNED_DAYS - 1), ctx.timezone, ctx.dayStartHour).end;
-    const { count, error } = await db
-      .from("schedule_shifts")
-      .select("id", { count: "exact", head: true })
+    const { data, error } = await db
+      .from<{ starts_at: string }[]>("schedule_shifts")
+      .select("starts_at")
       .eq("venue_id", ctx.venueId)
       .is("user_id", null)
       .is("payroll_employee_id", null)
       .gte("starts_at", new Date().toISOString())
       .lt("starts_at", new Date(until).toISOString());
     if (error) throw new Error(error.message);
+    const count = data?.length ?? 0;
     if (!count) return null;
+    const todayEnd = dayWindow(ctx.businessDay, ctx.timezone, ctx.dayStartHour).end;
+    const today = (data ?? []).filter((s) => Date.parse(s.starts_at) < todayEnd).length;
     return {
       kind: "unassigned_shifts",
       count,
-      tone: "warning",
+      urgent: today > 0,
       title: unassignedShiftsTitle(count),
-      detail: nextDaysText(UNASSIGNED_DAYS),
+      detail: unassignedShiftsDetail(today, count, UNASSIGNED_DAYS),
       href: "/schedule",
       action: "Назначить",
     };
@@ -148,7 +185,7 @@ const SOURCES: Record<AttentionKind, Source> = {
 
   attendance: async (ctx) => {
     const month = ctx.businessDay.slice(0, 7);
-    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его.
+    // В начале месяца мог остаться хвост прошлого — смотрим и его.
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
     // Отметки станции без смены — отдельный пункт «Отметка без смены», здесь их не считаем.
     const result = await loadAttendanceAttention([previous, month], { home: true });
@@ -159,7 +196,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "attendance",
       count,
-      tone: "warning",
+      urgent: false,
       title: attendanceTitle(count),
       detail: "Нет отметки прихода или она расходится с графиком",
       href: `/schedule/attendance?month=${due[0].month}`,
@@ -173,28 +210,20 @@ const SOURCES: Record<AttentionKind, Source> = {
   shiftless_marks: async (ctx) => {
     const db = asLooseDb(await createClient());
     const month = ctx.businessDay.slice(0, 7);
-    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его (как «Сверка отметок»).
+    // В начале месяца могли остаться отметки прошлого — смотрим и его (как «Сверка отметок»).
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
-    const [rows, periods] = await Promise.all([
-      fetchAllRows<ShiftlessMarkRow>(() =>
-        db
-          .from<ShiftlessMarkRow[]>("payroll_attendance")
-          .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
-          .eq("venue_id", ctx.venueId)
-          .eq("source", "workstation")
-          .eq("status", "unplanned")
-          .is("shift_id", null)
-          .is("reviewed_by", null)
-          .gte("business_date", `${previous}-01`)
-          .lte("business_date", ctx.businessDay),
-      ),
+    const rows = await fetchAllRows<ShiftlessMarkRow>(() =>
       db
-        .from<{ month: string; status: string }[]>("payroll_periods")
-        .select("month,status")
+        .from<ShiftlessMarkRow[]>("payroll_attendance")
+        .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
         .eq("venue_id", ctx.venueId)
-        .in("month", [`${previous}-01`, `${month}-01`]),
-    ]);
-    if (periods.error) throw new Error(periods.error.message);
+        .eq("source", "workstation")
+        .eq("status", "unplanned")
+        .is("shift_id", null)
+        .is("reviewed_by", null)
+        .gte("business_date", `${previous}-01`)
+        .lte("business_date", ctx.businessDay),
+    );
     if (!rows.length) return null;
     const ids = [...new Set(rows.flatMap((r) => (r.employee_id ? [r.employee_id] : [])))];
     const people = ids.length
@@ -202,7 +231,6 @@ const SOURCES: Record<AttentionKind, Source> = {
       : { data: [], error: null };
     if (people.error) throw new Error(people.error.message);
     const marks = pickShiftlessMarks(rows, new Map((people.data ?? []).map((p) => [p.id, p.name])), {
-      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
       businessDay: ctx.businessDay,
     });
     const text = shiftlessMarksText(marks, ctx.businessDay, ctx.timezone);
@@ -211,7 +239,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "shiftless_marks",
       count: marks.length,
-      tone: "warning",
+      urgent: false,
       title: text.title,
       detail: text.detail,
       href: days.length === 1 ? `/schedule/attendance?date=${days[0]}` : `/schedule/attendance?month=${marks[0].date.slice(0, 7)}`,
@@ -228,7 +256,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "candidates",
       count,
-      tone: "info",
+      urgent: false,
       title: candidatesTitle(count),
       detail: "Ждут первого просмотра",
       href: "/people/candidates",
@@ -258,7 +286,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "inventory_acts",
       count,
-      tone: ready > 0 ? "warning" : "neutral",
+      urgent: false,
       title: inventoryActsTitle(count),
       detail: inventoryReviewDetail(ready, count),
       href: "/documents/inventory",
@@ -266,23 +294,53 @@ const SOURCES: Record<AttentionKind, Source> = {
     };
   },
 
-  // Списания и приготовления, оформленные сотрудниками в Sheerly и ждущие проведения
-  // (и застрявшие в отправке в Quick Resto). Число и самый старый считает база.
-  stock_acts: async (ctx) => {
+  // Оформленные сотрудниками в Sheerly и ждущие проведения (и застрявшие в отправке в Quick
+  // Resto): списания и приготовления — разные документы, у каждого свой пункт.
+  stock_writeoffs: (ctx) => pendingActsItem(ctx, "writeoff"),
+  stock_cooking: (ctx) => pendingActsItem(ctx, "cooking"),
+  // Переработка проводится сама; сюда попадает отменённая или та, что не прошла.
+  stock_processing: (ctx) => pendingActsItem(ctx, "processing"),
+
+  // Проведённые списания Quick Resto, у которых не выбрано, кто платит: пока такие есть,
+  // удержание за месяц не посчитать. Правило — то же, что у журнала (`writeoffPoolState`).
+  writeoff_payers: async (ctx) => {
     const db = asLooseDb(await createClient());
-    const { data, error } = await db.rpc("stock_acts_pending", { p_venue: ctx.venueId });
-    if (error) throw new Error(error.message);
-    const r = (data ?? {}) as { count?: number; oldestAt?: string | null };
-    const count = Number(r.count ?? 0);
-    if (!count) return null;
+    const month = ctx.businessDay.slice(0, 7);
+    let from = `${month}-01`;
+    for (let i = 1; i < UNASSIGNED_MONTHS; i++) from = `${addDaysIso(from, -1).slice(0, 7)}-01`;
+    const [docs, marks, targets] = await Promise.all([
+      fetchAllRows<UnassignedDocRow>(() =>
+        db
+          .from<UnassignedDocRow[]>("stock_writeoff_documents")
+          .select("venue_id,external_id,missing_at,business_date,processed:payload->processed,kind:payload->kind,lines:payload->lines")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId)
+          .gte("business_date", from),
+      ),
+      fetchAllRows<UnassignedMarkRow>(() =>
+        db
+          .from<UnassignedMarkRow[]>("writeoff_pool_assignments")
+          .select("venue_id,external_id,pool,department_id,employee_id")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId),
+      ),
+      db.rpc("writeoff_pool_targets"),
+    ]);
+    if (targets.error) throw new Error(targets.error.message);
+    const departments = (targets.data as { departments?: { id: string; archived: boolean }[] } | null)?.departments ?? [];
+    const months = unassignedByMonth(docs, marks, {
+      activeDepartments: new Set(departments.filter((d) => !d.archived).map((d) => d.id)),
+    });
+    if (!months.length) return null;
+    const count = months.reduce((sum, m) => sum + m.count, 0);
     return {
-      kind: "stock_acts",
+      kind: "writeoff_payers",
       count,
-      tone: "warning",
-      title: stockActsTitle(count),
-      detail: stockActsOldestDetail(r.oldestAt ?? null, new Date(), ctx.timezone),
-      href: "/documents/writeoffs?tab=pending",
-      action: "Провести",
+      urgent: false,
+      title: unassignedWriteoffsTitle(count),
+      detail: unassignedWriteoffsDetail(months),
+      href: `/documents/writeoffs?month=${months[0].month}&pool=unassigned`,
+      action: "Выбрать",
     };
   },
 
@@ -315,7 +373,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "medical_books",
       count,
-      tone: summary.missing.length || summary.expired.length ? "danger" : "warning",
+      urgent: summary.missing.length > 0 || summary.expired.length > 0,
       title: medicalBooksTitle(summary),
       detail: medicalBooksDetail(summary),
       href: "/people/staff",
@@ -404,7 +462,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "station_pins",
       count: names.length,
-      tone: "warning",
+      urgent: false,
       title: stationPinsTitle(names.length),
       detail: namesPreview(names),
       href: "/people/staff",
@@ -442,9 +500,9 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "payout_plan",
         count: 1,
-        tone: "info",
+        urgent: false,
         title: "План выплат ждёт утверждения",
-        detail: `${capitalize(name)} · ${formatRub(total)} · ${peopleDative(due.length)}`,
+        detail: `${capitalize(name)}: ${formatRub(total)}, ${peopleDative(due.length)}`,
         href: "/people/payroll?tab=plan",
         action: "Проверить",
       };
@@ -456,17 +514,18 @@ const SOURCES: Record<AttentionKind, Source> = {
       .sort()[0];
     const day = next ? due.filter((r) => r.date === next) : due;
     const total = day.reduce((sum, r) => sum + r.left, 0);
-    const when = next
-      ? next < ctx.businessDay
-        ? `просрочена с ${formatDayMonth(next)}`
-        : (relativeDayLabel(next, ctx.businessDay)?.toLowerCase() ?? formatDayMonth(next))
-      : null;
+    const overdue = !!next && next < ctx.businessDay;
+    const when = next ? (relativeDayLabel(next, ctx.businessDay)?.toLowerCase() ?? formatDayMonth(next)) : null;
     return {
       kind: "payout_plan",
       count: 1,
-      tone: next && next < ctx.businessDay ? "warning" : "neutral",
-      title: when ? `Ближайшая выплата: ${when}` : "Ближайшая выплата",
-      detail: `${capitalize(name)} · ${formatRub(total)} · ${peopleDative(day.length)}`,
+      urgent: overdue,
+      title: overdue
+        ? `Выплата просрочена с ${formatDayMonth(next)}`
+        : when
+          ? `Ближайшая выплата: ${when}`
+          : "Ближайшая выплата",
+      detail: `${capitalize(name)}: ${formatRub(total)}, ${peopleDative(day.length)}`,
       href: "/people/payroll?tab=plan",
       action: "Открыть план",
     };
@@ -498,7 +557,7 @@ export async function getAttentionItems(): Promise<{
       failed.push(kinds[i]);
     }
   });
-  return { items, failed };
+  return { items: urgentFirst(items), failed };
 }
 
 /** Есть ли у человека хоть один источник очереди — показывать ли блок вообще. */

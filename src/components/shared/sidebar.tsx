@@ -561,7 +561,7 @@ function SidebarBody({
   );
 }
 
-// ── Меню рабочей станции: группы «Зал» и «Смена» из STATION_NAV ─
+// ── Меню рабочей станции: группы «Зал», «Смена» и «Документы» из STATION_NAV ─
 
 type StationNavigationProps = {
   permissions: Set<string>;

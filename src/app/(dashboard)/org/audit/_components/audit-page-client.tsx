@@ -59,6 +59,8 @@ interface Props {
   staffOptions: AuditStaffOption[];
   /** `kb.delete_pages` — для restore-кнопки у удалённых KB-страниц. */
   canRestoreKb?: boolean;
+  /** `settings.manage_integrations` — для ссылки на «Общие настройки». */
+  canOpenSettings?: boolean;
   /** Часовой пояс заведения: дни ленты и время в строках. */
   timeZone: string;
 }
@@ -69,6 +71,7 @@ export function AuditPageClient({
   error,
   staffOptions,
   canRestoreKb = false,
+  canOpenSettings = false,
   timeZone,
 }: Props) {
   const router = useRouter();
@@ -374,6 +377,7 @@ export function AuditPageClient({
                     key={event.id}
                     event={event}
                     canRestoreKb={canRestoreKb}
+                    canOpenSettings={canOpenSettings}
                     timeOnly
                     timeZone={timeZone}
                   />

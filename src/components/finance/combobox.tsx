@@ -183,7 +183,7 @@ export function Combobox({
                     )}
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="truncate">{option.label}</div>
+                    <div className="break-words">{option.label}</div>
                     {option.hint && (
                       <div className="text-xs text-muted-foreground truncate">
                         {option.hint}

@@ -9,6 +9,7 @@ import {
   autoReportText,
   cashAvailable,
   distributeCash,
+  distributeWithEarly,
   payoutMessage,
   registerCash,
   type DueRow,
@@ -183,4 +184,35 @@ test("autoIssuedReportText: silent when all is fine, lists every problem otherwi
       "Нет следующей смены в окне, выберите день в плане: Филипп Смирнов (остаток).\n" +
       "На другом графике выплат, по плану не выдано: Татьяна Явных.",
   );
+});
+
+test("distributeWithEarly: today first, early rows share the rest, never closed and never short", () => {
+  const today = [due("t1", "Анна", 40000)];
+  const early = [due("e1", "Борис", 30000, "2026-12-26"), due("e2", "Вера", 30000, "2026-12-27")];
+  const { lines, short } = distributeWithEarly(today, early, 80000, 1000);
+  assert.deepEqual(lines.map((l) => [l.row_id, l.amount]), [["t1", 40000], ["e1", 30000], ["e2", 10000]]);
+  // Остаток по раннему не закрываем и не переносим: он ждёт своего дня.
+  assert.equal(lines.find((l) => l.row_id === "e2")!.close, false);
+  assert.equal(lines.find((l) => l.row_id === "e2")!.next_pay_date, "2026-12-27");
+  assert.equal(lines.find((l) => l.row_id === "e1")!.next_pay_date, null);
+  assert.deepEqual(short, []);
+});
+
+test("distributeWithEarly: today's rows eat the cash first, early gets nothing if none is left", () => {
+  const today = [due("t1", "Анна", 50000)];
+  const early = [due("e1", "Борис", 20000, "2026-12-26")];
+  const { lines, short } = distributeWithEarly(today, early, 50000, 1000);
+  assert.deepEqual(lines.map((l) => l.row_id), ["t1"]);
+  assert.deepEqual(short, []);
+});
+
+test("distributeWithEarly: a capped early row is not closed", () => {
+  const early: DueRow[] = [{ ...due("e1", "Борис", 20000, "2026-12-26"), capped: true }];
+  const { lines } = distributeWithEarly([], early, 100000, 1000);
+  assert.equal(lines[0].close, false);
+});
+
+test("distributeWithEarly: without early rows it is plain distributeCash", () => {
+  const today = [due("t1", "Анна", 40000, "2026-12-26"), due("t2", "Борис", 30000)];
+  assert.deepEqual(distributeWithEarly(today, [], 50000, 1000), distributeCash(today, 50000, 1000));
 });

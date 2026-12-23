@@ -46,7 +46,8 @@ test("seated card shows next booking in footer and alerts when over", () => {
   assert.equal(c.kind, "seated");
   assert.equal(c.status, "over");
   assert.equal(c.label, "Время вышло");
-  assert.equal(c.alert, "danger");
+  assert.equal(c.alert, "danger"); // следующих ждут уже 15 минут — стол нужен сейчас
+  assert.equal(tableCard(table(), [seated], 1395, true).alert, "warning"); // дальше никого
   assert.equal(c.main?.id, "a");
   assert.equal(c.following?.id, "b");
 });
@@ -141,7 +142,7 @@ test("today: a table still held by yesterday's open seating reads «Сидят �
   const c = tableCard(table(), [next, carried], 1215, true);
   assert.equal(c.kind, "unclosed");
   assert.equal(c.label, "Сидят — стол не закрыт");
-  assert.equal(c.waitText, "с 28.11, 22:05");
+  assert.equal(c.waitText, "с 28\u00a0ноя, 22:05");
   assert.equal(c.main?.id, "c");
   assert.equal(c.following?.id, "n");
   assert.equal(c.timer, null);
@@ -232,4 +233,16 @@ test("left open from yesterday plus today's party: both are on the card", () => 
   const card = tableCard(table(), [today, old], 1230, true);
   assert.equal(card.main?.id, "old");
   assert.deepEqual(card.others.map((r) => r.id), ["new"]);
+});
+
+test("several parties: the frame follows the most urgent one, not only the first", () => {
+  // Первая сидит до 23:00, вторая засиделась с 21:10, а в 21:40 стол нужен следующим.
+  const a = res({ id: "a", state: "seated", startMin: 1200, arrivedMin: 1200, durationMin: 180 });
+  const b = res({ id: "b", state: "seated", startMin: 1210, arrivedMin: 1210, durationMin: 60 });
+  const next = res({ id: "c", startMin: 1300 });
+  const card = tableCard(table(), [a, b, next], 1290, true);
+  assert.equal(card.main?.id, "a");
+  assert.equal(card.alert, "danger");
+  // Следующих гостей нет — засидевшаяся компания просто жёлтая у себя в строке.
+  assert.equal(tableCard(table(), [a, b], 1290, true).alert, null);
 });

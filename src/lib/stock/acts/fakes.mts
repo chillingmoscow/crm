@@ -35,14 +35,14 @@ export function makeAct(over = {}) {
   };
 }
 
-export function line({ id, product, quantity, reason = 7, store = 1, name = `Товар ${product}`, payload }) {
+export function line({ id, product, quantity, reason = 7, store = 1, name = `Товар ${product}`, payload, kind = "ingredient" }) {
   return {
     id,
     position: 1,
     productId: `p-${product}`,
     productName: name,
     productExternalId: product,
-    productKind: "ingredient",
+    productKind: kind,
     productPayload:
       payload === undefined
         ? { id: product, className: PRODUCT_CLASS, name, measureUnit: { id: 2 } }
@@ -51,6 +51,48 @@ export function line({ id, product, quantity, reason = 7, store = 1, name = `Т�
     quantity,
     reasonExternalId: reason,
     storeExternalId: store,
+  };
+}
+
+/** Акт приготовления: полуфабрикат на складе 1, без причины. */
+export function makeCookingAct(over = {}) {
+  return makeAct({
+    kind: "cooking",
+    lines: [line({ id: "l1", product: 1231, quantity: 0.01, reason: null, kind: "semi_finished", name: "Сахарный сироп" })],
+    ...over,
+  });
+}
+
+/** Акт переработки: два табака «Стандарта» и один «Премиума» со склада 16 на склад 2. */
+export function makeProcessingAct(over = {}) {
+  const row = (id, product, quantity, groupKey, role = "out") => ({
+    ...line({ id, product, quantity, reason: null, store: role === "in" ? 2 : 16, name: `${groupKey} ${product}` }),
+    groupKey,
+    role,
+  });
+  return makeAct({
+    kind: "processing",
+    autoPost: true,
+    lines: [
+      row("o1", 2376, 0.2, "Стандарт"),
+      row("o2", 2841, 0.08, "Премиум"),
+      row("o3", 2248, 0.4, "Стандарт"),
+      row("i1", 417, 0.6, "Стандарт", "in"),
+      row("i2", 420, 0.08, "Премиум", "in"),
+    ],
+    stores: new Map([[16, "Кальяны / Сейф"], [2, "Кальяны / Зал"]]),
+    ...over,
+  });
+}
+
+/**
+ * `SendDeps.portFor`, который отдаёт `port` только для ожидаемого вида акта: тест
+ * заодно проверяет, что акт идёт в Quick Resto через порт своего вида.
+ */
+export function portFor(port, kind = "writeoff") {
+  return (asked) => {
+    if (asked !== kind) throw new Error(`Порт «${asked}» не ожидался (ждали «${kind}»)`);
+    return port;
   };
 }
 
@@ -78,6 +120,7 @@ export function fakeStore(act, employees = new Map()) {
           row = act.docs.find(
             (r) =>
               !r.deleted &&
+              (r.groupKey ?? null) === (d.groupKey ?? null) &&
               r.storeExternalId === d.storeExternalId &&
               r.reasonExternalId === d.reasonExternalId &&
               (d.qrExternalId == null || r.qrExternalId == null),
@@ -90,6 +133,7 @@ export function fakeStore(act, employees = new Map()) {
             reasonExternalId: d.reasonExternalId,
             qrExternalId: d.qrExternalId ?? null,
             qrNumber: d.qrNumber ?? null,
+            ...(d.groupKey ? { groupKey: d.groupKey } : {}),
             processed: d.processed ?? false,
             deleted: d.deleted ?? false,
           });
@@ -110,6 +154,14 @@ export function fakeStore(act, employees = new Map()) {
     async markDocProcessed(docId) {
       calls.push({ op: "markDocProcessed", docId });
       act.docs.find((d) => d.id === docId).processed = true;
+    },
+    async markDocUnprocessed(docId) {
+      calls.push({ op: "markDocUnprocessed", docId });
+      act.docs.find((d) => d.id === docId).processed = false;
+    },
+    async stopAutoPost() {
+      calls.push({ op: "stopAutoPost" });
+      act.autoPost = false;
     },
     async setLastError(actId, status, error) {
       calls.push({ op: "setLastError", status, error });
@@ -184,10 +236,19 @@ export function fakeCommands(store) {
   };
 }
 
-/** Quick Resto в памяти. `opts` управляет сбоями. */
+/**
+ * Quick Resto в памяти. `opts` управляет сбоями. `opts.cooking` — порт актов
+ * приготовления: `read` отдаёт `components` (`opts.components` — массив, null или функция
+ * от документа), смена корреспондента — отказ, как у настоящего порта. `opts.processing` —
+ * порт переработки: шапка с `fromStore`, корреспондента тоже нет.
+ */
 export function fakePort(opts = {}) {
   const docs = new Map();
+  /** Окна поиска по метке: [с, по], мс. */
+  const searches = [];
   const calls = [];
+  /** Тела запросов записи: `{ op: "create" | "item", body }`. */
+  const bodies = [];
   let nextId = 11069;
   let nextItem = 70799;
   const get = (id) => {
@@ -198,16 +259,20 @@ export function fakePort(opts = {}) {
   const tick = () => new Promise((resolve) => setTimeout(resolve, opts.delayMs ?? 0));
   return {
     calls,
+    searches,
     docs,
+    bodies,
     opts,
     async preinitNumber() {
       calls.push("preinit");
       await tick();
       if (opts.failPreinit) throw opts.failPreinit;
-      return `АС${2486 + [...docs.values()].filter((d) => !d.deleted).length}`;
+      const live = [...docs.values()].filter((d) => !d.deleted).length;
+      return opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
     },
     async create(body) {
       calls.push("create");
+      bodies.push({ op: "create", body: structuredClone(body) });
       await tick();
       if (opts.failCreate) throw opts.failCreate;
       const id = nextId++;
@@ -216,9 +281,9 @@ export function fakePort(opts = {}) {
         version: 0,
         documentNumber: body.documentNumber,
         comment: body.comment,
+        className: body.className,
         store: body.store,
-        discardReason: body.discardReason,
-        customerType: body.customerType,
+        ...(opts.cooking || opts.processing ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
         invoiceDate: body.invoiceDate,
         processed: false,
         processingState: "UNPROCESSED",
@@ -233,27 +298,34 @@ export function fakePort(opts = {}) {
     },
     async createItem(documentId, body) {
       calls.push(`item:${documentId}`);
+      bodies.push({ op: "item", documentId, body: structuredClone(body) });
       if (body.measureUnit == null) throw new Error("measureUnit пуст");
       const doc = get(documentId);
       const item = {
         id: nextItem++,
         product: body.product,
         productName: body.product.name,
+        className: body.className,
         actualAmount: body.actualAmount,
         storeQuantity: opts.stock?.[body.product.id] ?? 10,
         costPrice: 12.99,
       };
       doc.invoiceItems.push(item);
-      return { id: item.id, storeQuantity: item.storeQuantity, costPrice: item.costPrice };
+      return { id: item.id };
     },
     async read(id) {
       calls.push(`read:${id}`);
       const doc = structuredClone(get(id));
       if (opts.readWithoutReason) delete doc.discardReason;
+      if (opts.cooking) {
+        const c = typeof opts.components === "function" ? opts.components(doc) : opts.components;
+        doc.components = c === null ? null : structuredClone(c ?? []);
+      }
       return doc;
     },
-    async findByMarker(marker) {
+    async findByMarker(marker, since, till) {
       calls.push("find");
+      searches.push([since, till]);
       return [...docs.values()]
         .filter((d) => !d.deleted && typeof d.comment === "string" && d.comment.includes(marker))
         .map((d) => {
@@ -265,6 +337,7 @@ export function fakePort(opts = {}) {
     },
     async updateCustomer(document, employee) {
       calls.push(`customer:${document.id}:${employee.externalId}:${employee.shortName}`);
+      if (opts.cooking) throw new Error("Только для списания");
       const d = get(document.id);
       d.customerType = "EMPLOYEE";
       d.operator = { id: employee.externalId };
@@ -272,6 +345,7 @@ export function fakePort(opts = {}) {
     },
     async restoreSpecial(document, reason) {
       calls.push(`special:${document.id}:${reason.id}`);
+      if (opts.cooking) throw new Error("Только для списания");
       const d = get(document.id);
       d.customerType = "SPECIAL";
       d.operator = null;
@@ -291,7 +365,8 @@ export function fakePort(opts = {}) {
       if (opts.failUnprocess?.has(id)) throw new Error("Quick Resto вернул ошибку 400: нельзя");
       const d = get(id);
       d.processed = false;
-      d.processingState = "CANCELLING";
+      // Приготовление после отмены сразу UNPROCESSED (проверено на проде), списание — через CANCELLING.
+      d.processingState = opts.cooking || opts.processing ? "UNPROCESSED" : "CANCELLING";
       d.cancelReads = opts.cancelReads ?? 1;
     },
     async remove(document) {
@@ -301,6 +376,22 @@ export function fakePort(opts = {}) {
     async readProduct(className, id) {
       calls.push(`readProduct:${id}`);
       return opts.products?.[id] ?? null;
+    },
+    // Техкарта — строки `routecard/select` как есть: `opts.routeCards[id]` (по умолчанию —
+    // одна строка), `opts.failRouteCard` — сбой.
+    async routeCard(className, id) {
+      calls.push(`routeCard:${id}`);
+      if (opts.failRouteCard) throw opts.failRouteCard;
+      return structuredClone(
+        opts.routeCards?.[id] ?? [
+          {
+            cardProduct: { id: 2638, title: "Вода из фильтра", measureUnit: { name: "л" } },
+            cardProductQty: 0.6,
+            storeProductVersion: { pack: 0.9 },
+            storeQuantity: 5,
+          },
+        ],
+      );
     },
   };
 }
@@ -328,7 +419,7 @@ export function fakeReconcileStore(store) {
       const closedOpen = ["rejected", "deleted"].includes(act.status) && act.docs.some((d) => !d.deleted);
       const postedWithError = act.status === "posted" && act.lastError !== null;
       return live || closedOpen || postedWithError
-        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt }]
+        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt, autoPost: act.autoPost }]
         : [];
     },
     async markPostedFromQr(snapshot) {

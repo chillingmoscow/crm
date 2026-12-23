@@ -23,6 +23,7 @@ import type {
   CandidatePhotos,
   CandidateStatus,
 } from "./types";
+import { listStatuses } from "./list-statuses";
 import { uuid, normalizePhone } from "./schema";
 import { mediaUrl, type MediaTransform } from "@/lib/storage/media";
 export const candidateScope = cache(async () => {
@@ -232,7 +233,11 @@ export async function candidateList(
   filters: ListFilters = {},
 ): Promise<CandidatePage> {
   const s = await candidateScope();
-  return candidatePage(s, filters);
+  // Доска задаёт этап сама и сюда не ходит — отказы у неё своей колонкой.
+  return candidatePage(s, {
+    ...filters,
+    status: listStatuses(filters.status, filters.search) ?? [],
+  });
 }
 export async function candidateDetail(id: string): Promise<CandidateDetail | null> {
   const s = await candidateScope();

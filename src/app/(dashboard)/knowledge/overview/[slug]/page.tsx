@@ -90,7 +90,7 @@ export default async function KbPageStatsPage({
         className="flex min-w-0 items-center gap-3 rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20"
       >
         <KbPageIcon icon={page.icon} color={page.icon_color} size={20} />
-        <span className="truncate text-base font-semibold">{title}</span>
+        <span className="min-w-0 break-words text-base font-semibold">{title}</span>
       </Link>
 
       <MetricStrip label={`Чтение за период: ${kbOverviewPeriodLabel(period)}`}>

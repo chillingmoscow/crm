@@ -11,6 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 import { personInitials } from "@/lib/format/initials";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
+import { paletteChip } from "@/lib/palette";
 import { personAvatarSize, type PersonAvatarSize } from "./person-avatar-size";
 
 /**
@@ -24,6 +25,9 @@ import { personAvatarSize, type PersonAvatarSize } from "./person-avatar-size";
  * справа внизу «Сейчас на смене», `noAccount` — значок замка слева внизу
  * «Без аккаунта». У каждой своя подсказка. `flightId` — id сотрудника для
  * перелёта аватара в шапку карточки (`src/lib/people/avatar-flight.ts`).
+ *
+ * `tone` — цвет подразделения под инициалами: в списках команды помогает узнавать
+ * людей без фото. Нет цвета у подразделения — серый круг, как везде.
  *
  * `size` — 36 (по умолчанию), 28, 20 или 14px. `interactive={false}` — тихий
  * аватар без карточки при наведении: внутри ссылки, кнопки, редактора или
@@ -39,6 +43,7 @@ export function PersonAvatar({
   noAccount = false,
   flightId,
   size,
+  tone,
   interactive = true,
 }: {
   src?: string | null;
@@ -53,6 +58,8 @@ export function PersonAvatar({
   /** id сотрудника: отсюда аватар перелетает в шапку его карточки. */
   flightId?: string;
   size?: PersonAvatarSize;
+  /** Цвет подразделения (`departments.icon_color`). */
+  tone?: string | null;
   /** false — без карточки с крупным фото (статичный `<span>`). */
   interactive?: boolean;
 }) {
@@ -74,10 +81,12 @@ export function PersonAvatar({
   const markFailed = (url: string) => setFailed((prev) => new Set(prev).add(url));
   const hasPhoto = !!src;
   const initial = personInitials(name);
+  const surface = paletteChip(tone);
   const fallback = (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground",
+        "flex shrink-0 items-center justify-center rounded-full font-medium",
+        surface,
         dims.box,
         dims.text,
       )}
@@ -121,7 +130,8 @@ export function PersonAvatar({
         className={cn(
           // inline-flex, как у ветки без фото: аватар прямо в строке текста
           // не переносит её ни с фото, ни без.
-          "relative inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground",
+          "relative inline-flex shrink-0 items-center justify-center rounded-full font-medium",
+          surface,
           dims.box,
           dims.text,
           faded && "opacity-50",
@@ -150,9 +160,10 @@ export function PersonAvatar({
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           className={cn(
-            // Пока фото грузится, под ним видны те же инициалы на сером круге,
+            // Пока фото грузится, под ним видны те же инициалы на том же круге,
             // что и у людей без фото, — ячейка не выглядит пустой.
-            "relative flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand",
+            "relative flex shrink-0 items-center justify-center rounded-full font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand",
+            surface,
             dims.box,
             dims.text,
             faded && "opacity-50",

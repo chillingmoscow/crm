@@ -6,14 +6,15 @@ import { formatDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { loadWeekCelebrations } from "@/lib/home/celebrations";
 import { relativeDayLabel, type Celebration } from "@/lib/home/today";
-import { cn } from "@/lib/utils";
 
+import { GreetingButton } from "./greeting-button";
 import { BlockError, HomeSection } from "./section";
 
 /**
  * Дни рождения и годовщины работы на этой неделе. Только с правом видеть
  * личные данные сотрудников (см. `canSeeCelebrations`). Пустая неделя —
- * блока нет: праздников не бывает «по расписанию».
+ * блока нет: праздников не бывает «по расписанию». У сегодняшнего праздника вместо
+ * даты — «Поздравить».
  */
 export async function CelebrationsBlock() {
   let data: Awaited<ReturnType<typeof loadWeekCelebrations>>;
@@ -42,20 +43,20 @@ export async function CelebrationsBlock() {
             <span className="min-w-0 flex-1">
               <Link
                 href={`/people/staff/${c.userId}`}
-                className="block truncate text-[13px] font-medium transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
+                className="line-clamp-2 break-words text-[13px] font-medium transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
               >
                 {c.name}
               </Link>
-              <span className="block truncate text-xs text-muted-foreground">{what(c)}</span>
+              <span className="block text-xs text-muted-foreground">
+                {c.date === today ? <span className="font-medium text-brand">Сегодня · </span> : null}
+                {what(c)}
+              </span>
             </span>
-            <span
-              className={cn(
-                "shrink-0 text-right text-xs",
-                c.date === today ? "font-medium text-brand" : "text-muted-foreground",
-              )}
-            >
-              {when(c.date, today)}
-            </span>
+            {c.date === today ? (
+              <GreetingButton kind={c.kind} userId={c.userId} name={c.name} years={c.years} />
+            ) : (
+              <span className="shrink-0 text-right text-xs text-muted-foreground">{when(c.date, today)}</span>
+            )}
           </li>
         ))}
       </ul>
@@ -81,7 +82,7 @@ function what(c: Celebration) {
 
 const WEEKDAY_SHORT = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
 
-/** «Сегодня», «Завтра» или «Вс, 29 ноября» — коротко, чтобы не обрезать имя. */
+/** «Завтра» или «Вс, 29 ноября» — коротко, чтобы не обрезать имя. */
 function when(date: string, today: string) {
   const near = relativeDayLabel(date, today);
   if (near) return near;

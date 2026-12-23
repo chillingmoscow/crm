@@ -18,11 +18,21 @@ export function normalizeAmountRoundingScale(value: unknown): AmountRoundingScal
   return DEFAULT_AMOUNT_ROUNDING_SCALE;
 }
 
+/**
+ * Сколько знаков показать у суммы: `scale` — верхняя граница («Округление сумм» аккаунта),
+ * но у суммы, которая после округления целая, дробной части нет: «480 000», а не «480 000,0».
+ */
+export function amountDigits(value: number, scale: AmountRoundingScale): AmountRoundingScale {
+  const factor = 10 ** scale;
+  return Math.round(Math.abs(value) * factor) % factor === 0 ? 0 : scale;
+}
+
 export function formatAmount(value: number | null | undefined, scale: AmountRoundingScale): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const digits = amountDigits(value, scale);
   return new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: scale,
-    maximumFractionDigits: scale,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(value);
 }
 

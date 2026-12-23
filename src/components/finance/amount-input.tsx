@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { Input } from "@/components/ui/input";
+import { parseAmountExpression } from "@/lib/format/amount-expression";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -42,7 +43,8 @@ const CURRENCY_SUFFIX: Record<string, string> = {
  * Russia-friendly money input. Accepts comma or dot as decimal separator,
  * formats the displayed value with NBSPs as thousand separators while
  * the user isn't actively typing in the field. Always emits a JS number
- * (or null) to onChange.
+ * (or null) to onChange. Accepts simple sums too («1200+350»): the result is
+ * shown in the field while typing and replaces the expression on blur.
  */
 export function AmountInput({
   value,
@@ -70,9 +72,10 @@ export function AmountInput({
     const raw = e.target.value;
     setText(raw);
 
-    const parsed = parseAmount(raw, allowNegative);
-    onChange(parsed);
+    onChange(parseAmountExpression(raw, allowNegative).value);
   };
+  const typed = focused ? parseAmountExpression(text, allowNegative) : null;
+  const total = typed?.expression ? typed.value : null;
 
   return (
     <div className={cn("relative", className)}>
@@ -96,11 +99,17 @@ export function AmountInput({
         }}
         placeholder={placeholder}
         disabled={disabled}
-        className={cn("pr-8 text-right tabular-nums", inputClassName)}
+        className={cn("pr-8 text-right tabular-nums", total !== null && "pl-24", inputClassName)}
         aria-label={rest["aria-label"]}
         aria-describedby={rest["aria-describedby"]}
         aria-invalid={rest["aria-invalid"]}
       />
+      <span
+        aria-live="polite"
+        className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm tabular-nums text-muted-foreground"
+      >
+        {total === null ? null : `= ${formatForDisplay(total)}`}
+      </span>
       <span className="absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground pointer-events-none">
         {CURRENCY_SUFFIX[currency] ?? currency}
       </span>
@@ -109,17 +118,6 @@ export function AmountInput({
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function parseAmount(raw: string, allowNegative: boolean): number | null {
-  const trimmed = raw.replace(/ |\s/g, "").replace(",", ".").trim();
-  if (!trimmed || trimmed === "-" || trimmed === "." || trimmed === "-.") {
-    return null;
-  }
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return null;
-  if (!allowNegative && n < 0) return Math.abs(n);
-  return n;
-}
 
 function formatForDisplay(value: number | null): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "";

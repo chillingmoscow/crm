@@ -61,7 +61,7 @@ import { businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
 import { formatCount, weekdayLabel } from "@/lib/sales/format";
-import { formatDateCell, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
+import { formatDateCell, formatDateFull, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
 import { capitalize } from "@/lib/home/attention-text";
 import { countRu } from "@/lib/format/plural";
 import {
@@ -579,7 +579,7 @@ export function ShiftsClient({
           if (!d) throw new Error("Данные изменились. Обновите таблицу");
           return visible.map((c) =>
             c.id === "business_date"
-              ? formatDateCell(d.business_date)
+              ? formatDateFull(d.business_date)
               : c.id === "status"
                 ? salesStatuses[salesDayStatus(d)].label
                 : c.id === "avg_check"

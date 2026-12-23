@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatDateCell } from "../../../../../lib/format/date.ts";
+import { formatDateFull } from "../../../../../lib/format/date.ts";
 import {
   actTimeZones,
   combineSort,
@@ -134,8 +134,8 @@ test("actTimeZones: день акта — в поясе заведения, бе
   ]);
   // 01:30 МСК 24.11 — на сервере в UTC это ещё 23.11.
   const night = "2026-11-23T22:30:00Z";
-  assert.equal(formatDateCell(night, zoneOf("msk")), "24.11.2026");
-  assert.equal(formatDateCell(night, zoneOf("nsk")), "24.11.2026");
+  assert.equal(formatDateFull(night, zoneOf("msk")), "24.11.2026");
+  assert.equal(formatDateFull(night, zoneOf("nsk")), "24.11.2026");
   assert.equal(zoneOf("none"), "Europe/Moscow");
   assert.equal(zoneOf(null), "Europe/Moscow");
   assert.equal(zoneOf("broken"), "Europe/Moscow");

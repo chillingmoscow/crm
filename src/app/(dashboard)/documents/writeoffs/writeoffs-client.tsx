@@ -53,7 +53,7 @@ import {
   type JournalRow,
 } from "@/lib/stock/writeoff-acts";
 import { csvCell } from "@/lib/sales/csv";
-import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
+import { formatDateCell, formatDateFull, formatDayMonthShort } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import {
@@ -203,7 +203,7 @@ function deductionStatusOf(
 
 /** Значение для CSV: даты как в таблице, дроби через запятую (русский Excel). */
 function csvValue(id: string, r: JournalRow): unknown {
-  if (id === "date") return formatDateCell(r.date) ?? r.date;
+  if (id === "date") return formatDateFull(r.date) ?? r.date;
   const v = r[id as keyof JournalRow];
   if (typeof v === "number") return String(v).replace(".", ",");
   if (id === "quantity" && typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim()))

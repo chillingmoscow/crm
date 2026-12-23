@@ -68,7 +68,7 @@ import { dayLabel, formatQuantity, weekdayLabel } from "@/lib/sales/format";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
-import { formatDateCell, formatDayMonth, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
+import { formatDateCell, formatDateFull, formatDayMonth, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { DayTeamPanel } from "../_components/day-team";
 import { DayDiscussionPanel } from "../_components/day-discussion";
@@ -792,7 +792,7 @@ export function AdditionalClient({
         const state = rowState(r);
         lines.push([
           ...visible.map((c) =>
-            c.id === "date" ? formatDateCell(r.date) : additionalValue(r, c.id),
+            c.id === "date" ? formatDateFull(r.date) : additionalValue(r, c.id),
           ),
           r.native?.request.imported_from === "glide"
             ? "Прежний учёт (Glide)"

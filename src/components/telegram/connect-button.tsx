@@ -31,7 +31,7 @@ const loadLibrary = createLibraryLoader({
 
 const FAILED = "Не удалось подключить Telegram. Попробуйте ещё раз";
 const OFFLINE = "Нет связи с сервером. Проверьте интернет и нажмите ещё раз";
-/** Чуть меньше срока cookie на сервере (`TELEGRAM_NONCE_MAX_AGE`, 12 часов). */
+/** Чуть меньше срока cookie на сервере (12 часов). */
 const NONCE_FRESH_MS = 11 * 60 * 60 * 1000;
 
 async function post<T>(url: string, body: unknown, timeoutMs?: number): Promise<T> {
@@ -66,30 +66,44 @@ export function ConnectTelegramButton({ clientId, connected, onConnected }: {
   const [error, setError] = useState("");
   const [attempts] = useState(createAttempts);
   const nonce = useRef<{ value: string; at: number } | null>(null);
+  /** Идёт вход или запись: число сейчас не обновляем. */
+  const busy = useRef(false);
   const isConnected = connected || done;
+
+  const loadNonce = useCallback(async () => {
+    const issued = await post<{ nonce?: string }>("/api/telegram-login/nonce", {}, 15_000);
+    if (!issued.nonce) throw new Error(FAILED);
+    nonce.current = { value: issued.nonce, at: Date.now() };
+  }, []);
 
   const prepare = useCallback(async () => {
     setPreparing(true);
     try {
-      const [, issued] = await Promise.all([
-        loadLibrary(),
-        post<{ nonce?: string }>("/api/telegram-login/nonce", {}, 15_000),
-      ]);
-      if (!issued.nonce) throw new Error(FAILED);
-      nonce.current = { value: issued.nonce, at: Date.now() };
+      await Promise.all([loadLibrary(), loadNonce()]);
     } finally {
       setPreparing(false);
     }
-  }, []);
+  }, [loadNonce]);
 
   useEffect(() => {
     prepare().catch(() => { /* скажем при нажатии: до него вход никому не нужен */ });
     return () => attempts.cancel();
   }, [prepare, attempts]);
 
+  // Пока вкладка была скрыта, число могли использовать в другой: берём действующее.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || busy.current) return;
+      loadNonce().catch(() => { /* останется прежнее, сервер попросит войти ещё раз */ });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [loadNonce]);
+
   const finish = async (result: LoginResult) => {
     setNote("");
     if (!result.id_token) {
+      busy.current = false;
       setError(result.error === "popup_closed" ? "Окно Telegram закрыто, вход не завершён" : FAILED);
       return;
     }
@@ -109,6 +123,7 @@ export function ConnectTelegramButton({ clientId, connected, onConnected }: {
       setError(actionErrorMessage(e, FAILED));
     } finally {
       setSaving(false);
+      busy.current = false;
       // Число одноразовое: для следующей попытки берём новое.
       nonce.current = null;
       prepare().catch(() => { /* повторим при нажатии */ });
@@ -129,10 +144,12 @@ export function ConnectTelegramButton({ clientId, connected, onConnected }: {
     }
     setNote("Подтвердите вход в окне Telegram. Если оно не открылось, разрешите всплывающие окна и нажмите ещё раз");
     try {
+      busy.current = true;
       api.init({ client_id: Number(clientId), scope: ["profile", "write"], lang: "ru", nonce: issued.value });
       api.open(attempts.start((result: LoginResult) => void finish(result)));
     } catch (e) {
       console.error("[telegram-login]", e);
+      busy.current = false;
       setNote("");
       setError(FAILED);
     }

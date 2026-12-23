@@ -1,14 +1,18 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { readActiveImpersonation } from "@/lib/impersonation/session";
-import { removeFromChatsJournaled, type ChatRemovalJob } from "@/lib/people/termination-io";
+import { readImpersonationStatus } from "@/lib/impersonation/session";
+import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
+import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
+import { removeFromChatsJournaled } from "@/lib/people/termination-io";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { getCachedActiveAccountId, getCachedUser, getCachedWorkstationState } from "@/lib/supabase/server";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 import { readTelegramToken } from "./keys";
 import { planTelegramLink, relinkWarning, TELEGRAM_TAKEN } from "./link";
+import { TELEGRAM_SECRET_COOKIE, telegramSecretCookieOptions } from "./nonce";
+import { cleanUpOldAccount } from "./relink";
 import { findTelegramLogin } from "./settings";
 import { telegramHolders } from "./taken";
 
@@ -21,7 +25,7 @@ export type TelegramConnection = {
 
 /**
  * «Подключить Telegram»: записывает вошедшему Telegram ID из токена, который
- * подписал Telegram; `nonce` — из cookie этого браузера. Прежний аккаунт бот
+ * подписал Telegram; `nonce` — хэш секрета из cookie этого браузера. Прежний аккаунт бот
  * сразу убирает из чатов и отзывает его ссылки; не вышло — подключение
  * остаётся, причина возвращается в `warning`.
  *
@@ -31,24 +35,29 @@ export type TelegramConnection = {
  * несохранёнными полями.
  */
 export async function connectTelegram(token: string, nonce: string): Promise<TelegramConnection> {
-  const [user, accountId, station, impersonation, jar] = await Promise.all([
-    getCachedUser(),
+  // Сначала вход: он обновляет истёкшую сессию, и дальше все читают одну и ту же.
+  const user = await getCachedUser();
+  if (!user) throw new Error("Войдите в систему");
+  const [accountId, station, impersonation, jar] = await Promise.all([
     getCachedActiveAccountId(),
     getCachedWorkstationState(),
-    readActiveImpersonation(),
+    readImpersonationStatus(user.id),
     cookies(),
   ]);
-  if (!user) throw new Error("Войдите в систему");
   // Компьютер станции общий, вход по ПИНу слабее обычного: свой Telegram здесь не меняют.
   if (station.kind === "station" || jar.has(WS_KEY_COOKIE)) throw new Error("Подключите Telegram со своего телефона");
   if (station.kind === "error") throw new Error("Не удалось проверить вход. Попробуйте ещё раз");
-  if (impersonation) throw new Error("В режиме просмотра за другого пользователя Telegram не подключают");
+  if (impersonation === "unknown") throw new Error("Не удалось проверить вход. Попробуйте ещё раз");
+  if (impersonation === "active") throw new Error("В режиме просмотра за другого пользователя Telegram не подключают");
 
   const db = asLooseDb(createAdminClient());
   const login = await findTelegramLogin(db, user.id, accountId);
   if (!login) throw new Error("Вход через Telegram не настроен. Обратитесь к владельцу организации");
   const next = await readTelegramToken(token, { clientId: login.clientId, nonce });
   if (!next) throw new Error("Telegram не подтвердил вход. Нажмите кнопку и войдите ещё раз");
+  // Число сработало — второй раз не примем. При несовпадении cookie не трогаем:
+  // она могла быть выдана другой вкладке, где вход ещё идёт.
+  jar.set(TELEGRAM_SECRET_COOKIE, "", telegramSecretCookieOptions(0));
 
   const profile = await db
     .from<{ telegram_id: string | null }>("profiles")
@@ -97,31 +106,32 @@ export async function connectTelegram(token: string, nonce: string): Promise<Tel
     details: { before: current, after: next, client_id: login.clientId },
   });
 
-  const removal = plan.removeOld
-    ? await removeOldAccount(db, login.accountIds, user.id, plan.removeOld)
+  const eventKey = `relink:${user.id}:${Date.now()}`;
+  const switched = plan.write && current !== null;
+  const cleanup = switched
+    ? await cleanUpOldAccount({
+        accountIds: login.accountIds,
+        removeOld: plan.removeOld,
+        revokeLinks: (id) => revokeLinks(db, id, user.id),
+        removeFromChats: (id, telegramId) =>
+          removeFromChatsJournaled(
+            db,
+            // Ссылки уже отозваны шагом выше.
+            { accountId: id, userId: user.id, eventKey, telegramId, steps: { invite_links: true } },
+            async () => undefined,
+          ),
+        onError: (error) => console.error("[telegram-login] old account:", error),
+      })
     : { chatsFailed: false, linksFailed: false };
   return {
     telegramId: next,
-    switched: plan.write && current !== null,
-    warning: relinkWarning({ old: current, oldStays: plan.oldStays, ...removal }),
+    switched,
+    warning: relinkWarning({ old: current, oldStays: plan.oldStays, ...cleanup }),
   };
 }
 
-async function removeOldAccount(db: LooseDb, accountIds: string[], userId: string, telegramId: string) {
-  const eventKey = `relink:${userId}:${Date.now()}`;
-  let chatsFailed = false;
-  let linksFailed = false;
-  for (const accountId of accountIds) {
-    const job: ChatRemovalJob = { accountId, userId, eventKey, telegramId, steps: {} };
-    try {
-      await removeFromChatsJournaled(db, job, async () => undefined);
-    } catch (error) {
-      console.error("[telegram-login] old account removal:", error);
-      chatsFailed = true;
-      // До отзыва ссылок не дошли или он сорвался — они тоже остались.
-      if (!job.steps.invite_links) linksFailed = true;
-    }
-    if (job.linksNotRevoked) linksFailed = true;
-  }
-  return { chatsFailed, linksFailed };
+async function revokeLinks(db: LooseDb, accountId: string, userId: string) {
+  // Бота отключили — отозвать нечем: выданные ссылки посчитаются неотозванными.
+  const bot = (await loadTelegramBot(db, accountId)) ?? { revokeChatInviteLink: async () => ({ ok: false as const }) };
+  return revokeStaffChatInvites(db, bot, accountId, userId);
 }

@@ -52,12 +52,14 @@ export function myTodos(
   medical: MyMedical,
   today: string,
   soonUntil: string,
+  /** Вход через Telegram настроен: ID не вписывают, а подключают кнопкой в профиле. */
+  telegramLogin = false,
 ): MyTodo[] {
   const book = medicalTodo(medical, today, soonUntil);
   const fields = PROFILE.filter((p) => !profile[p.field]?.trim()).map<MyTodo>((p) => ({
     key: p.key,
     title: p.title,
-    detail: p.detail,
+    detail: p.key === "telegram_id" && telegramLogin ? "Подключите Telegram — вас пригласят в чаты" : p.detail,
     href: "/profile",
     tone: "warning",
   }));

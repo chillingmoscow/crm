@@ -17,14 +17,14 @@
 - «Не проверить» никогда не считается «не состоит».
 - Без настроенного входа и с выключенным переключателем всё работает как сейчас.
 - Подтверждения — только `ConfirmDialog`; UI по `docs/design-system.md`; поля на телефоне не меньше 16px.
-- Миграции: перед созданием проверить номер в `origin/main` и открытых PR (на 20.12.2026 свободен 528: 525–526 заняты PR #916). `set search_path` в каждой функции, проверка GRANT/REVOKE.
+- Миграции: перед созданием проверить номер в `origin/main` и открытых PR (на 23.12.2026 свободен 536: 535 занят PR #732). `set search_path` в каждой функции, проверка GRANT/REVOKE.
 - Миграция катится на прод **до** выкатки кода, который читает новые колонки.
 - Каждый PR с видимыми изменениями обновляет `docs/handbook/`; изменения на станции — `src/content/station-news/`.
 - PR — от `main`, мерж и выкатка только по команде владельца.
 
 ## Review Focus
 
-1. Ни разу не вступавший: Telegram может ответить не `left`, а ошибкой `member not found`. Если бот администратор чата, это «не состоит», иначе вся проверка покажет «не проверить» (тест в задаче 5; настоящий ответ снять в задаче 1).
+1. Ни разу не вступавший: Telegram может ответить не `left`, а ошибкой `member not found`. Если бот администратор чата, это «не состоит», иначе вся проверка покажет «не проверить» (тест в задаче 5; настоящий ответ снять в задаче 5).
 2. Прежний ID был вписан с ошибкой и принадлежит коллеге: при подключении своего аккаунта коллегу убирать из чатов нельзя (тест в задаче 3).
 3. Telegram не отвечает или бота удалили из чата: прежний статус «состоит» не должен превратиться в «не вступил» (задача 5).
 4. Уволенный и принятый заново, бывший подменный: его же старый ID не считается «занят другим» (задача 2).
@@ -48,7 +48,7 @@ PR 0 — задача 1 (проба). Дальше только после её 
 - [ ] **Step 2:** PR; после команды владельца — мерж и выкатка.
 - [ ] **Step 3 (владелец):** @BotFather → @ChillingHelperBot → Login Widget → добавить `https://sheerly.app`, сообщить Client ID.
 - [ ] **Step 4:** пройти вход: Safari на iPhone, Chrome на Android, приложение, установленное на экран. Ожидается: `id` равен Telegram ID владельца из карточки, `iss` = `https://oauth.telegram.org`.
-- [ ] **Step 5:** после следующего списания убедиться, что сценарий n8n «приём Telegram» отработал (история запусков, только чтение).
+- [x] **Step 5:** отменён: приём сообщений в n8n владелец отключил.
 - [ ] **Step 6:** с прод-сервера `curl -sS -o /dev/null -w '%{http_code}' https://oauth.telegram.org/.well-known/openid-configuration` → `200`.
 - [ ] **Step 7:** снять ответ `getChatMember` для человека, которого в чате никогда не было, и дописать факты сюда. Не прошли пункты 4–5 — остановиться и вернуться к владельцу с вариантом отдельного бота.
 
@@ -58,14 +58,14 @@ PR 0 — задача 1 (проба). Дальше только после её 
 
 **Files:**
 - Create: `src/lib/telegram-login/verify.ts`, `src/lib/telegram-login/verify.test.mts`
-- Create: `supabase/migrations/528_telegram_login.sql`, `supabase/tests/telegram-login.sql`
+- Create: `supabase/migrations/536_telegram_login.sql`, `supabase/tests/telegram-login.sql`
 - Delete: `public/telegram-login-test.html`
 
 **Interfaces:**
-- Produces: `verifyTelegramToken(token: string, opts: { clientId: string; keys: JsonWebKey[]; now: number }): { id: string } | null`
+- Produces: `verifyTelegramToken(token: string, opts: { clientId: string; keys: JsonWebKey[]; nowSeconds: number }): { id: string } | null`
 - Produces: колонки `organization_telegram_settings.login_client_id text`, `require_telegram boolean not null default false`
 
-- [ ] **Step 1:** тест. Ключи — `generateKeyPairSync("rsa")`, токен подписывается в тесте. Случаи: верный → `{ id: "987654321" }` (числовое `id` приводится к строке); чужая подпись, `aud` ≠ `clientId`, `iss` ≠ `https://oauth.telegram.org`, `exp` ≤ `now`, `alg: "none"`, нет `id`, `id` длиннее 15 цифр → `null`.
+- [ ] **Step 1:** тест. Ключи — `generateKeyPairSync("rsa")`, токен подписывается в тесте. Случаи: верный → `{ id: "987654321" }` (числовое `id` приводится к строке); чужая подпись, `aud` ≠ `clientId`, `iss` ≠ `https://oauth.telegram.org`, `exp` ≤ `nowSeconds`, `alg: "none"`, нет `id`, `id` длиннее 15 цифр → `null`.
 - [ ] **Step 2:** `node --test --experimental-strip-types src/lib/telegram-login/verify.test.mts` → FAIL.
 - [ ] **Step 3:** реализовать: только `RS256`, ключ по `kid`, `createPublicKey({ key, format: "jwk" })`.
 - [ ] **Step 4:** тест → PASS.
@@ -89,6 +89,7 @@ PR 0 — задача 1 (проба). Дальше только после её 
 - [ ] **Step 1:** тест `planTelegramLink`: новый ID → `write: true, removeOld: null`; тот же → `write: false`; другой → `removeOld: current`; `next` занят другим → `error: "Этот Telegram уже подключён у другого сотрудника"`; `current` записан ещё и у коллеги → `removeOld: null`.
 - [ ] **Step 2:** FAIL → реализовать → PASS.
 - [ ] **Step 3:** `connectTelegram`: ключи Telegram с кэшем на час; «занят» считается по действующим сотрудникам организации и подменным (действующим и с незавершённым увольнением), не считая своей подменной карточки; запись admin-клиентом; `removeOld` → `removeFromChatsJournaled` с `eventKey: relink:<userId>:<ms>`, его ошибка превращается в `warning` и не отменяет подключение; `writeAuditEvent` со старым ID в `details`.
+- [ ] **Step 3а (по ревью задачи 2):** импорт из Quick Resto (`onboarding/actions.ts`) не пишет `telegram_id` существующим профилям там, где вход настроен, и нигде не затирает значение пустым. Мастер и профиль при настроенном входе не передают `telegram_id` вовсе, иначе триггер отклонит всё сохранение (свой профиль, мастер сотрудника, своя карточка управляющего). `verifyTelegramToken` ждёт `nowSeconds` в секундах. Токен старше 10 минут по `iat` не принимать.
 - [ ] **Step 4:** настройки (только владелец): поле Client ID и переключатель «Требовать подключение Telegram». Включить можно, только если у самого владельца `telegram_id` получен кнопкой (есть запись `staff.telegram.connected`). Смена токена бота очищает оба поля.
 - [ ] **Step 5:** где вход настроен, поле ввода в профиле и мастере сотрудника заменить кнопкой; пункт «Укажите Telegram ID» оставить, `href: "/profile"`, подпись «Подключите Telegram — вас пригласят в чаты».
 - [ ] **Step 6:** справка: `docs/handbook/settings/`, `docs/handbook/people/index.md`. `pnpm exec tsc --noEmit && pnpm lint`; commit.

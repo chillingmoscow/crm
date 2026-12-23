@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { EmployeeOnboarding } from "./_components/employee-onboarding";
 import type { ProfileInitialData } from "../_components/step-profile";
 
@@ -54,5 +55,6 @@ export default async function EmployeeOnboardingPage() {
     address:    profile?.address     ?? null,
   };
 
-  return <EmployeeOnboarding initialProfile={initialProfile} />;
+  const telegramLogin = await loadTelegramLogin(user.id);
+  return <EmployeeOnboarding initialProfile={initialProfile} telegramClientId={telegramLogin?.clientId ?? null} />;
 }

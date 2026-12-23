@@ -4,6 +4,7 @@ import { loadAttendanceAttention } from "@/app/(dashboard)/people/payroll/action
 import { formatRub } from "@/components/shared/money";
 import { countInboxParts } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
+import { readBanksIfOwner } from "@/lib/integrations/banks/data";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
@@ -18,6 +19,7 @@ import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from ".
 import {
   ATTENTION_KINDS,
   attendanceTitle,
+  bankStatementsText,
   candidatesTitle,
   capitalize,
   financeInboxDetail,
@@ -64,6 +66,8 @@ type Source = (ctx: HomeContext) => Promise<AttentionItem | null>;
  */
 const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean> = {
   quickresto_sync: (can) => can("inventory.sync_quickresto"),
+  // Сверх этих прав экран открыт только владельцу: проверяет сам источник.
+  bank_statements: (can) => can("settings.manage_integrations") && can("finance.view_bank_accounts"),
   finance_inbox: (can) => can("finance.view_transactions") && can("finance.create_transaction"),
   unassigned_shifts: (can) => can("schedule.view_all"),
   attendance: (can) => can("payroll.view"),
@@ -139,6 +143,19 @@ const SOURCES: Record<AttentionKind, Source> = {
         action: "Открыть",
       };
     return null;
+  },
+
+  bank_statements: async () => {
+    const alerts = ((await readBanksIfOwner()) ?? []).flatMap((c) => (c.health.alert ? [c.health.alert] : []));
+    if (alerts.length === 0) return null;
+    return {
+      kind: "bank_statements",
+      count: alerts.length,
+      urgent: alerts.some((a) => a.urgent),
+      ...bankStatementsText(alerts.map((a) => a.text)),
+      href: "/settings/integrations/banks",
+      action: "Открыть",
+    };
   },
 
   finance_inbox: async () => {

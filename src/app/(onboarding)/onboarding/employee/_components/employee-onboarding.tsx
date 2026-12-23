@@ -6,9 +6,10 @@ import { StepProfile, type ProfileInitialData } from "../../_components/step-pro
 
 interface Props {
   initialProfile: ProfileInitialData;
+  telegramClientId: string | null;
 }
 
-export function EmployeeOnboarding({ initialProfile }: Props) {
+export function EmployeeOnboarding({ initialProfile, telegramClientId }: Props) {
   const router = useRouter();
 
   return (
@@ -32,6 +33,7 @@ export function EmployeeOnboarding({ initialProfile }: Props) {
         <div className="w-full max-w-[520px]">
           <StepProfile
             initial={initialProfile}
+            telegramClientId={telegramClientId}
             stepLabel="Шаг 1 из 1"
             onNext={() => router.push("/dashboard")}
           />

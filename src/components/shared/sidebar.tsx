@@ -51,6 +51,7 @@ import { clearDeployDrafts } from "@/lib/deploy/client";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
 import {
   StationSidebarFooter,
+  StationTelegramReminder,
   StationSidebarHeader,
   StationSidebarNews,
 } from "@/components/shared/workstation/station-person";
@@ -494,6 +495,7 @@ function SidebarBody({
       </SidebarContent>
 
       {workstation && <StationSidebarNews collapsed={collapsed} />}
+      {workstation && <StationTelegramReminder collapsed={collapsed} />}
 
       {/* h-16 (64px) лочим явно — без этого высота footer'а зависит от
           контента (button + paddings ≈ 64px expanded, ≈ 48px collapsed

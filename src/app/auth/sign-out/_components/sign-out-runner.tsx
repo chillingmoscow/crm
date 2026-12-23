@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
+import { SheerlyLogo } from "@/app/(auth)/_components/sheerly-logo";
 import { createClient } from "@/lib/supabase/client";
 import { unsubscribePushForSignOut } from "@/lib/push/client";
 import { clearDeployDrafts } from "@/lib/deploy/client";
@@ -56,10 +57,9 @@ function SignOutInner() {
 
 function SignOutShell() {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
-      <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background px-6">
+      <SheerlyLogo className="mb-12 h-8 w-auto" />
+      <Loader2 className="size-8 animate-spin text-brand" />
     </div>
   );
 }

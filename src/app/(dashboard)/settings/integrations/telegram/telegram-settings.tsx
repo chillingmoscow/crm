@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { candidateError } from "@/lib/candidates/errors";
+import { LoginSettings } from "./login-settings";
 import { CHAT_ID_HINT } from "./chat-id-hint";
 import { TelegramChats } from "./telegram-chats";
 import { Undelivered } from "./undelivered";
@@ -26,9 +27,9 @@ type Panel = null | "bot" | "candidates" | "hired" | "fines";
 const enabledAt = (iso: string) => new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 const chatName = (title: string | null | undefined, id: string | null | undefined) => title || (id ? `Чат ${id}` : null);
 
-export function TelegramSettings({ initial, editable, chats, roles, fines: initialFines, undelivered, schedule }: {
+export function TelegramSettings({ initial, editable, chats, roles, fines: initialFines, undelivered, schedule, siteUrl }: {
   initial: TelegramView; editable: boolean; chats: TelegramChatRow[]; roles: ChatRoleOption[]; fines: FinesChatSettings | null;
-  undelivered: UndeliveredItem[]; schedule: ScheduleMessageSettings[];
+  undelivered: UndeliveredItem[]; schedule: ScheduleMessageSettings[]; siteUrl: string;
 }) {
   const [saved, setSaved] = useState(initial), [fines, setFines] = useState(initialFines), [panel, setPanel] = useState<Panel>(null);
   useEffect(() => {
@@ -64,6 +65,7 @@ export function TelegramSettings({ initial, editable, chats, roles, fines: initi
       </IntegrationSection>
       <ScheduleMessages settings={schedule} chats={chats} />
       <TelegramChats chats={chats} roles={roles} />
+      <LoginSettings saved={saved.login} editable={editable} siteUrl={siteUrl} onSaved={login => setSaved(current => current && { ...current, login })} />
     </>}
     <SettingsPanel panel={panel} saved={saved} fines={fines} onClose={() => setPanel(null)} onSaved={setSaved} onFinesSaved={setFines} />
   </IntegrationLayout>;
@@ -109,7 +111,7 @@ function SettingsPanel({ panel, saved, fines, onClose, onSaved, onFinesSaved }: 
   const needsChat = panel === "bot" ? !saved : panel === "candidates" ? !same : panel === "fines" ? enabled : true;
   const disabled = busy || (needsChat && !chat.trim()) || (panel === "bot" && !token.trim());
   return <EditDrawer open={!!panel} onOpenChange={o => { if (!o && !busy) onClose(); }} title={panel ? PANEL_TITLE[panel] : ""}
-    description={panel === "bot" ? "Токен выдаёт @BotFather. После смены бота добавьте нового в те же чаты" : panel === "fines" ? "Штрафы, премии и предупреждения из журнала зарплаты" : undefined}
+    description={panel === "bot" ? "Токен выдаёт @BotFather. После смены бота добавьте нового в те же чаты и заново настройте вход через Telegram" : panel === "fines" ? "Штрафы, премии и предупреждения из журнала зарплаты" : undefined}
     footer={<><Button variant="outline" disabled={busy} onClick={onClose}>Отмена</Button><Button disabled={disabled} onClick={submit}>{busy ? "Проверяем…" : "Сохранить"}</Button></>}>
     <form className="flex flex-col gap-5" onSubmit={e => { e.preventDefault(); if (!disabled) submit(); }}>
       {panel === "bot" ? <>

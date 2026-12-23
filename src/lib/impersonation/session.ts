@@ -3,6 +3,7 @@ import "server-only";
 import { cookies } from "next/headers";
 
 import { sessionIdFromAccessToken } from "@/lib/auth/jwt";
+import { impersonationStatus } from "@/lib/impersonation/status";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -161,4 +162,20 @@ export async function readActiveImpersonation(): Promise<ImpersonationState | nu
     return null;
   }
   return state;
+}
+
+/**
+ * То же для действий, которые в чужой шкуре запрещены: `userId` — уже проверенный
+ * вход. Билет есть, а сессию прочитать не удалось — `unknown`, действие отказывает.
+ */
+export async function readImpersonationStatus(userId: string) {
+  const state = await readImpersonation();
+  if (!state) return "none" as const;
+  const supabase = await createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+  return impersonationStatus(
+    state,
+    userId,
+    session?.user ? { userId: session.user.id, sessionId: sessionIdFromAccessToken(session.access_token) } : null,
+  );
 }

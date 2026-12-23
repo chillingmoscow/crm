@@ -1,4 +1,5 @@
 "use client";
+import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { useMemo, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -20,6 +21,7 @@ import {
   TablePagination,
   TableSortPicker,
   useTableState,
+  type TableMobileRowContent,
 } from "@/components/shared/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -72,6 +74,8 @@ export function PayrollTable<T>({
   totals,
   selection,
   rowMenu,
+  mobileRow,
+  mobileDate,
   emptyText = "Нет записей за выбранный период",
 }: {
   id: string;
@@ -101,6 +105,10 @@ export function PayrollTable<T>({
    * `null` — у строки действий нет, остаётся меню браузера.
    */
   rowMenu?: (row: T) => ReactNode;
+  /** Строка на телефоне (`DataTable` → `mobile.row`). */
+  mobileRow?: (row: T) => TableMobileRowContent;
+  /** Дата строки: на телефоне, пока список по дате, она уходит в заголовок группы. */
+  mobileDate?: (row: T) => string;
   emptyText?: string;
 }) {
   const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(null);
@@ -372,6 +380,18 @@ export function PayrollTable<T>({
       empty={emptyText}
       totals={totals?.(visibleRows)}
       mobile={{
+        row: mobileRow,
+        groups:
+          mobileDate && (st.sorting[0]?.id ?? defaultSort) === "date"
+            ? {
+                key: (row) => mobileDate(row).slice(0, 10),
+                header: (groupRows) => (
+                  <span className="inline-block text-muted-foreground first-letter:uppercase">
+                    {formatWeekdayDayMonth(mobileDate(groupRows[0]))}
+                  </span>
+                ),
+              }
+            : undefined,
         nameColumn,
         statusColumn: labels.status ? "status" : undefined,
         // С чекбоксом в шапке карточки действия строки уходят в подвал.

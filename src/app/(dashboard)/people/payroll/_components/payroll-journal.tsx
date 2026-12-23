@@ -1,5 +1,6 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { Combobox } from "@/components/finance/combobox";
 import { PayrollEmployeePicker } from "@/app/(dashboard)/people/payroll/_components/payroll-employee-picker";
 
@@ -443,6 +444,26 @@ export function PayrollJournal({
           `${data.employees.find((e) => e.id === r.employee_id)?.name} ${r.reason} ${kindLabels[r.kind]}`
         }
         onRow={(r) => setSelectedId(r.id)}
+        mobileDate={(r) => r.business_date}
+        mobileRow={(r) => {
+          const e = data.employees.find((x) => x.id === r.employee_id);
+          const status = entryStatus(r);
+          return {
+            media: employeeId ? undefined : <PersonAvatar src={e?.avatar_url} name={e?.name ?? "Сотрудник"} />,
+            title: employeeId ? (kindLabels[r.kind] ?? r.kind) : (e?.name ?? "Сотрудник"),
+            value: r.deleted_at ? (
+              <span className="font-normal text-muted-foreground line-through">{entryAmountText(r)}</span>
+            ) : (
+              entryAmount(r)
+            ),
+            meta: [
+              employeeId ? null : (kindLabels[r.kind] ?? r.kind),
+              r.reason ? <span className="line-clamp-2">{r.reason}</span> : null,
+              paidBonuses.has(r.id) ? "выплачена" : null,
+            ],
+            status: status.tone === "success" ? null : <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
+          };
+        }}
         actions={
           <>
             {actions}

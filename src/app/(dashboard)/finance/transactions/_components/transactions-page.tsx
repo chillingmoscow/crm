@@ -69,7 +69,7 @@ import {
   type TransactionQuery,
   type TransactionSortField,
 } from "@/lib/finance/transaction-query";
-import { formatDateCell } from "@/lib/format/date";
+import { formatDateCell, formatWeekdayDayMonth } from "@/lib/format/date";
 import { formatAmount, type AmountRoundingScale } from "@/lib/format/amount";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
@@ -1285,6 +1285,41 @@ export function TransactionsPage({
               nameColumn: "amount",
               roleColumn: "category",
               actionsPlacement: "footer",
+              // Дата — в заголовке группы, пока сортировка не разрывает дни.
+              groups:
+                sorting.length === 0 || sorting[0].id === "date"
+                  ? {
+                      key: (tx) => formatDateCell(tx.date, timeZone) ?? "",
+                      header: (txs) => (
+                        <span className="text-muted-foreground first-letter:uppercase inline-block">
+                          {formatWeekdayDayMonth(txs[0].date, new Date(), timeZone) ?? "Без даты"}
+                        </span>
+                      ),
+                    }
+                  : undefined,
+              row: (tx) => {
+                const category = tx.category_id ? (categoryById.get(tx.category_id) ?? null) : null;
+                const counterparty = tx.counterparty_id ? counterpartyById.get(tx.counterparty_id)?.name : null;
+                const from = accountName(tx.bank_account_id) ?? "Счёт недоступен";
+                const isTransfer = tx.type === "transfer";
+                return {
+                  title: isTransfer ? "Перевод" : (category?.name ?? <span className="text-muted-foreground">Без статьи</span>),
+                  value: (
+                    <TxAmount
+                      value={signedTxAmount(tx)}
+                      currency={tx.currency}
+                      signed={!isTransfer}
+                      scale={amountRoundingScale}
+                    />
+                  ),
+                  meta: [
+                    sorting.length > 0 && sorting[0].id !== "date" ? formatDateCell(tx.date, timeZone) : null,
+                    isTransfer ? `${from} → ${accountName(tx.to_bank_account_id) ?? "Счёт недоступен"}` : from,
+                    counterparty,
+                    tx.description?.trim() ? <span className="line-clamp-2">{tx.description.trim()}</span> : null,
+                  ],
+                };
+              },
             }}
           />
           <TablePagination

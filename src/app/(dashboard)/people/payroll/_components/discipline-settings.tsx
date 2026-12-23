@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Trash2, Clock3 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { unwrapAction } from "@/lib/actions/result";
 import { Button } from "@/components/ui/button";
@@ -10,13 +10,22 @@ import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
 import { previewLateness } from "@/lib/payroll/discipline";
 import { ProfileSection } from "@/components/shared/profile-section";
-import { useSaveSection } from "@/components/shared/save-bar";
-import { SettingsDisclosure } from "./settings-disclosure";
+import { SettingsEditDrawer, SettingsList, SettingsRow, SettingsRowsSkeleton } from "@/components/shared/settings-list";
+import { latenessSummary, warningsSummary } from "@/lib/payroll/settings-summary";
 import {
   loadDisciplineSettings,
   saveDisciplineSettings,
   type DisciplineSettings as Settings,
 } from "../journal-actions";
+/** Что правит открытая панель; запись правил в базе одна на все строки. */
+type Part = "all" | "late" | "warnings" | "missing" | "unclosed";
+const PART_TITLE: Record<Part, string> = {
+  all: "Автоматические правила",
+  late: "Опоздания",
+  warnings: "Предупреждения",
+  missing: "Нет отметки о смене",
+  unclosed: "Не закрыта персональная смена",
+};
 const money = (amount: number) => amount.toLocaleString("ru-RU");
 type NumericKey =
   | "late_grace"
@@ -66,6 +75,13 @@ export function DisciplineSettings() {
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [example, setExample] = useState(22);
+  // Содержимое панели держим и после закрытия: она уезжает заполненной.
+  const [part, setPart] = useState<Part>("all");
+  const [open, setOpen] = useState(false);
+  const edit = (next: Part) => {
+    setPart(next);
+    setOpen(true);
+  };
   useEffect(() => {
     let alive = true;
     loadDisciplineSettings()
@@ -107,14 +123,6 @@ export function DisciplineSettings() {
       setBusy(false);
     }
   };
-  // Сохранение — общей полосой `SaveBar` экрана настроек оплаты.
-  const saveBar = useSaveSection({
-    dirty,
-    saving: busy,
-    blocked: invalid ? "Проверьте суммы и порядок порогов в автоматических правилах" : null,
-    save,
-    reset: () => setData(saved),
-  });
   if (missing)
     return (
       <ProfileSection title="Автоматические правила">
@@ -131,13 +139,13 @@ export function DisciplineSettings() {
         </p>
       </ProfileSection>
     );
-  if (!data)
+  if (!data || !saved)
     return (
-      <div
-        aria-label="Загрузка правил"
-        aria-busy="true"
-        className="h-64 animate-pulse rounded-[14px] border bg-muted/30"
-      />
+      <ProfileSection title="Автоматические правила">
+        <SettingsList>
+          <SettingsRowsSkeleton rows={5} label="Загружаем автоматические правила" />
+        </SettingsList>
+      </ProfileSection>
     );
   const change = (patch: Partial<Settings>) =>
     setData((current) => current && { ...current, ...patch });
@@ -178,43 +186,94 @@ export function DisciplineSettings() {
       </div>
     </div>
   );
+  // Строки списка показывают сохранённое, а не правки в открытой панели.
+  const active = saved.enabled;
   return (
     <div id="automatic-payroll-rules" className="scroll-mt-6">
-    <ProfileSection
-      title="Автоматические правила"
-      description={`Действуют с ${data.valid_from.split("-").reverse().join(".")} · прежние записи сохраняются`}
-      actions={
-        <Switch
-          aria-label="Автоматические правила"
-          disabled={busy}
-          checked={data.enabled}
-          onCheckedChange={(enabled) => change({ enabled })}
-        />
-      }
-    >
-      <form
-        className="flex min-w-0 flex-col gap-5"
-        onSubmit={(event) => {
-          // Enter в поле сохраняет, как кнопка в полосе.
-          event.preventDefault();
-          if (dirty && !invalid && !busy) void save();
-        }}
+      <ProfileSection
+        title="Автоматические правила"
+        description={`Действуют с ${saved.valid_from.split("-").reverse().join(".")}, прежние записи сохраняются`}
       >
-      <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
-        <section>
-          <div className="mb-5 flex items-center justify-between gap-4">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Clock3 className="size-4 text-muted-foreground" />
-              Опоздания
-            </h3>
-            <Switch
-              aria-label="Учёт опозданий"
-              checked={data.late_enabled}
-              onCheckedChange={(late_enabled) => change({ late_enabled })}
-            />
-          </div>
-          <div className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
+        <SettingsList>
+          <SettingsRow
+            title="Правила заведения"
+            on={active}
+            value={active ? undefined : "Штрафы и предупреждения сами не создаются"}
+            onAction={() => edit("all")}
+          />
+          <SettingsRow
+            title={PART_TITLE.late}
+            on={active && saved.late_enabled}
+            value={latenessSummary(saved)}
+            onAction={() => edit("late")}
+          />
+          <SettingsRow
+            title={PART_TITLE.warnings}
+            on={active}
+            value={warningsSummary(saved.warning_steps)}
+            onAction={() => edit("warnings")}
+          />
+          <SettingsRow
+            title={PART_TITLE.missing}
+            on={active && saved.missing_enabled}
+            value={`Первый случай за месяц — предупреждение, следующие по ${money(saved.missing_amount)} ₽`}
+            onAction={() => edit("missing")}
+          />
+          <SettingsRow
+            title={PART_TITLE.unclosed}
+            on={active && saved.unclosed_enabled}
+            value={`Штраф ${money(saved.unclosed_amount)} ₽ спустя 24 часа`}
+            onAction={() => edit("unclosed")}
+          />
+        </SettingsList>
+      </ProfileSection>
+      <SettingsEditDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title={PART_TITLE[part]}
+        dirty={dirty}
+        saving={busy}
+        blocked={
+          invalid
+            ? "Проверьте суммы и порядок порогов. Период — от 1 до 120 минут, минуты ступеней возрастают и больше времени предупреждения"
+            : null
+        }
+        onSave={save}
+        onReset={() => setData(saved)}
+      >
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+          {part !== "all" && !data.enabled && (
+            <p className="text-sm text-muted-foreground">
+              Автоматические правила заведения выключены, поэтому это правило не действует. Включите их в строке
+              «Правила заведения».
+            </p>
+          )}
+          {part === "all" && (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="discipline-enabled">Автоматические правила</Label>
+                <Switch
+                  id="discipline-enabled"
+                  checked={data.enabled}
+                  onCheckedChange={(enabled) => change({ enabled })}
+                />
+              </div>
+              <p className="text-[13px] text-muted-foreground">
+                Выключатель действует на все правила сразу: опоздания, предупреждения, отметки и незакрытые смены.
+                Уже созданные записи остаются.
+              </p>
+            </>
+          )}
+          {part === "late" && (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="discipline-late">Учитывать опоздания</Label>
+                <Switch
+                  id="discipline-late"
+                  checked={data.late_enabled}
+                  onCheckedChange={(late_enabled) => change({ late_enabled })}
+                />
+              </div>
             <fieldset
               disabled={!data.enabled || !data.late_enabled}
               className="min-w-0 space-y-5 disabled:opacity-50"
@@ -391,22 +450,20 @@ export function DisciplineSettings() {
                 минут. Секунды округляются до ближайшей минуты.
               </p>
             </div>
-          </div>
-          <p className="mt-4 text-xs text-muted-foreground">
-            Сравниваем начало в графике и отметку Quick Resto. Длительность
-            смены не учитывается. Для подменных сотрудников штраф по QR-отметкам
-            не начисляется.
-          </p>
-        </section>
-        <section className="border-t pt-5">
-          <h3 className="text-sm font-semibold">Предупреждения</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Считаются за месяц. Каждый достигнутый порог добавляет отдельный
-            штраф.
-          </p>
+              <p className="text-xs text-muted-foreground">
+                Сравниваем начало в графике и отметку прихода. Длительность смены не учитывается. Для подменных
+                сотрудников штраф по QR-отметкам не начисляется.
+              </p>
+            </>
+          )}
+          {part === "warnings" && (
+            <>
+              <p className="text-[13px] text-muted-foreground">
+                Считаются за месяц. Каждый достигнутый порог добавляет отдельный штраф.
+              </p>
           <fieldset
             disabled={!data.enabled}
-            className="mt-4 max-w-xl space-y-3 disabled:opacity-50"
+            className="min-w-0 space-y-3 disabled:opacity-50"
           >
             <div className="overflow-hidden rounded-lg border">
               <div className="grid grid-cols-[1fr_1fr_36px] gap-3 bg-muted/40 px-3 py-2.5 text-xs font-medium text-muted-foreground">
@@ -496,72 +553,43 @@ export function DisciplineSettings() {
               Добавить порог
             </Button>
           </fieldset>
-        </section>
-        <div className="border-t pt-5">
-        <SettingsDisclosure title="Другие случаи">
-          <div className="grid gap-6 sm:grid-cols-2">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="missing-clockin-enabled">
-                  Нет отметки о смене
-                </Label>
+            </>
+          )}
+          {part === "missing" && (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="missing-clockin-enabled">Следить за отметками</Label>
                 <Switch
                   id="missing-clockin-enabled"
                   checked={data.missing_enabled}
-                  onCheckedChange={(missing_enabled) =>
-                    change({ missing_enabled })
-                  }
+                  onCheckedChange={(missing_enabled) => change({ missing_enabled })}
                 />
               </div>
-              <fieldset
-                disabled={!data.enabled || !data.missing_enabled}
-                className="space-y-2 disabled:opacity-50"
-              >
+              <fieldset disabled={!data.enabled || !data.missing_enabled} className="space-y-2 disabled:opacity-50">
                 {numeric("missing_amount", "Повторно за месяц", "₽")}
-                <p className="text-xs text-muted-foreground">
-                  Первый случай — предупреждение. При сбое загрузки данных штраф
-                  не создаётся.
+                <p className="text-[13px] text-muted-foreground">
+                  Первый случай — предупреждение. При сбое загрузки данных штраф не создаётся.
                 </p>
               </fieldset>
-            </div>
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="unclosed-shift-enabled">
-                  Не закрыта персональная смена
-                </Label>
+            </>
+          )}
+          {part === "unclosed" && (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="unclosed-shift-enabled">Следить за закрытием смены</Label>
                 <Switch
                   id="unclosed-shift-enabled"
                   checked={data.unclosed_enabled}
-                  onCheckedChange={(unclosed_enabled) =>
-                    change({ unclosed_enabled })
-                  }
+                  onCheckedChange={(unclosed_enabled) => change({ unclosed_enabled })}
                 />
               </div>
-              <fieldset
-                disabled={!data.enabled || !data.unclosed_enabled}
-                className="space-y-2 disabled:opacity-50"
-              >
+              <fieldset disabled={!data.enabled || !data.unclosed_enabled} className="space-y-2 disabled:opacity-50">
                 {numeric("unclosed_amount", "Штраф спустя 24 часа", "₽")}
               </fieldset>
-            </div>
-          </div>
-        </SettingsDisclosure>
-        </div>
-      </fieldset>
-      <div className="max-w-xl text-xs text-muted-foreground">
-        <p>
-          Фактическое списание и изменения состояния бонусной операции отражаются в истории записи.
-        </p>
-        {invalid && (
-          <p role="alert" className="mt-1 text-destructive">
-            Проверьте суммы и порядок порогов. Период: от 1 до 120 минут. Минуты
-            ступеней возрастают и больше времени предупреждения.
-          </p>
-        )}
-      </div>
-      {saveBar}
-      </form>
-    </ProfileSection>
+            </>
+          )}
+        </fieldset>
+      </SettingsEditDrawer>
     </div>
   );
 }

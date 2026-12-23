@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cache } from "react";
+
 import { getKbRequiredUnreadForUser } from "@/lib/knowledge/landing";
 import { payrollMonthRange } from "@/lib/payroll/month-range";
 import type { TaskOccurrence } from "@/lib/schedule/tasks";
@@ -7,6 +9,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
 import { getHomeContext } from "./context";
+import { shiftMatesText, type ShiftMate } from "./shift-mates";
 import { addDaysIso } from "./today";
 
 export type MyShift = { id: string; title: string | null; startsAt: string; endsAt: string };
@@ -22,8 +25,8 @@ export type MyReading = { id: string; slug: string; title: string; icon: string 
 /** Задачи, которые ждут действий самого сотрудника. */
 const OPEN_TASK = ["assigned", "in_progress", "returned"] as const;
 
-/** Ближайшие опубликованные смены сотрудника, начиная с идущей. */
-export async function loadMyShifts(limit = 5): Promise<MyShift[]> {
+/** Ближайшие опубликованные смены сотрудника, начиная с идущей. Один запрос на страницу. */
+export const loadMyShifts = cache(async (limit = 5): Promise<MyShift[]> => {
   const ctx = await getHomeContext();
   if (!ctx) return [];
   const db = asLooseDb(await createClient());
@@ -38,6 +41,53 @@ export async function loadMyShifts(limit = 5): Promise<MyShift[]> {
     .limit(limit);
   if (error) throw new Error(error.message);
   return (data ?? []).map((s) => ({ id: s.id, title: s.title, startsAt: s.starts_at, endsAt: s.ends_at }));
+});
+
+type TeamShiftRow = {
+  id: string;
+  user_id: string | null;
+  casual_id: string | null;
+  casual_name: string | null;
+  role_id: string | null;
+};
+type StaffNameRow = { user_id: string; first_name: string | null; last_name: string | null; role_name: string | null };
+
+/**
+ * Кто работает в ту же смену и должность самого сотрудника. График команды виден
+ * каждому сотруднику заведения (`schedule_team_shifts`, 358): только опубликованное.
+ */
+export async function loadShiftCompany(shift: MyShift): Promise<{ mates: string | null; role: string | null }> {
+  const ctx = await getHomeContext();
+  if (!ctx) return { mates: null, role: null };
+  const db = asLooseDb(await createClient());
+  const [team, staff] = await Promise.all([
+    db.rpc("schedule_team_shifts", { p_from: shift.startsAt, p_to: shift.endsAt }) as unknown as Promise<{
+      data: TeamShiftRow[] | null;
+      error: { message: string } | null;
+    }>,
+    db.rpc("get_venue_staff", { p_venue_id: ctx.venueId }) as unknown as Promise<{
+      data: StaffNameRow[] | null;
+      error: { message: string } | null;
+    }>,
+  ]);
+  if (team.error) throw new Error(team.error.message);
+  if (staff.error) throw new Error(staff.error.message);
+  const people = new Map((staff.data ?? []).map((p) => [p.user_id, p]));
+  const rows = team.data ?? [];
+  const own = rows.find((r) => r.id === shift.id);
+  const mates = rows.flatMap((r): ShiftMate[] => {
+    if (r.user_id === ctx.userId) return [];
+    const sameRole = !!own?.role_id && r.role_id === own.role_id;
+    if (r.user_id) {
+      const person = people.get(r.user_id);
+      const firstName = person?.first_name?.trim();
+      return firstName ? [{ id: r.user_id, firstName, lastName: person?.last_name?.trim() || null, sameRole }] : [];
+    }
+    // Подменный: в ведомости одно поле «Имя Фамилия».
+    const [firstName, lastName] = (r.casual_name ?? "").trim().split(/\s+/);
+    return r.casual_id && firstName ? [{ id: r.casual_id, firstName, lastName: lastName ?? null, sameRole }] : [];
+  });
+  return { mates: shiftMatesText(mates), role: people.get(ctx.userId)?.role_name ?? null };
 }
 
 /**

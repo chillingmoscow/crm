@@ -200,6 +200,27 @@ const nextConfig: NextConfig = {
       { source: "/inventory",                   destination: "/documents/inventory",        permanent: true },
       // «Поставки» переехали из «Финансов» в «Документы» как «Приходные накладные».
       { source: "/finance/supplies",            destination: "/documents/supplies",         permanent: true },
+      // Создание, архив и карточка операции открываются на странице списка.
+      // Перенаправлять из page.tsx нельзя: каркас уже отрисован, React падает с #310,
+      // экран пустеет, и страница грузится второй раз. Здесь переход идёт до отрисовки.
+      ...["accounts", "counterparties"].flatMap((list) => [
+        { source: `/finance/${list}/new`,     destination: `/finance/${list}?create=1`,  permanent: false },
+        { source: `/finance/${list}/archive`, destination: `/finance/${list}?archive=1`, permanent: false },
+      ]),
+      { source: "/finance/recurring/archive",     destination: "/finance/recurring?archive=1",     permanent: false },
+      { source: "/finance/categories/archive",    destination: "/finance/categories?archive=1",    permanent: false },
+      { source: "/finance/transactions/new",      destination: "/finance/transactions",            permanent: false },
+      { source: "/finance/transactions/:id",      destination: "/finance/transactions?id=:id",     permanent: false },
+      { source: "/finance/transactions/:id/edit", destination: "/finance/transactions?id=:id",     permanent: false },
+      { source: "/org/legal-entities/new",        destination: "/org/legal-entities?create=1",     permanent: false },
+      { source: "/people/candidates/archive",     destination: "/people/candidates",               permanent: false },
+      // С вкладкой (`?tab=lost`) адрес разбирает сама страница.
+      {
+        source: "/crm/guests/return",
+        missing: [{ type: "query" as const, key: "tab" }],
+        destination: "/crm/guests?tab=cooling",
+        permanent: false,
+      },
     ];
   },
 };

@@ -50,6 +50,8 @@ export type IngredientHistoryEntry = {
   measureUnitName: string | null;
   differenceAmount: number | null;
   differenceSum: number | null;
+  /** Себестоимость единицы на дату акта; `null` — акт не сдан или нет права на итоги. */
+  primeCost: number | null;
   /** Строка исключена из управленческих итогов (вручную или правилом). */
   excluded: boolean;
   /**
@@ -122,6 +124,7 @@ export function buildIngredientHistory(
       measureUnitName: item.measure_unit_name,
       differenceAmount: counted ? resolved.difference_amount : null,
       differenceSum: counted ? resolved.difference_sum : null,
+      primeCost: counted ? (resolved.prime_cost ?? null) : null,
       excluded: counted ? resolved.excluded_from_totals === true : false,
       excludeReason: counted ? item.exclude_reason : null,
       resort: counted ? (resortByItemId.get(item.id) ?? null) : null,
@@ -163,6 +166,33 @@ export function previousActs(
         // что есть, кроме него самого.
         entries.filter((entry) => entry.documentId !== currentDocumentId);
   return older.slice(0, limit);
+}
+
+export type PrimeCostPoint = {
+  /** Дата акта (ISO). */
+  date: string;
+  cost: number;
+  /** Себестоимость в предыдущем акте; `null` — раньше актов нет. */
+  previous: number | null;
+};
+
+/**
+ * Себестоимость по сданным актам, свежие сверху. Несколько актов одного дня — одна точка,
+ * нулевую себестоимость (Quick Resto её не посчитал) пропускаем.
+ */
+export function primeCostHistory(
+  entries: readonly Pick<IngredientHistoryEntry, "invoiceDate" | "primeCost">[],
+  limit = 6,
+): PrimeCostPoint[] {
+  const byDay = new Map<string, { date: string; cost: number }>();
+  for (const { invoiceDate, primeCost } of entries) {
+    if (!invoiceDate || typeof primeCost !== "number" || !Number.isFinite(primeCost) || primeCost <= 0) continue;
+    const day = invoiceDate.slice(0, 10);
+    const known = byDay.get(day);
+    if (!known || known.date < invoiceDate) byDay.set(day, { date: invoiceDate, cost: primeCost });
+  }
+  const points = [...byDay.values()].sort((a, b) => (a.date < b.date ? 1 : -1));
+  return points.slice(0, limit).map((p, i) => ({ ...p, previous: points[i + 1]?.cost ?? null }));
 }
 
 export type IngredientHistorySummary = {

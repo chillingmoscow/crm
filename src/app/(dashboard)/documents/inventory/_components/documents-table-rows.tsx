@@ -95,7 +95,7 @@ export function DocumentDateGroupHeader({
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <span className="shrink-0 font-medium text-foreground">{title}</span>
       <span className="shrink-0 text-muted-foreground">· {countRu(docs.length, "акт", "акта", "актов")}</span>
-      {total ? <span className="shrink-0 text-muted-foreground">·</span> : null}
+      {total ? <span className="hidden shrink-0 text-muted-foreground sm:inline">·</span> : null}
       {total}
       {stores ? (
         <span
@@ -249,10 +249,12 @@ export function DocumentRowMenu({
   doc,
   canManage,
   canViewResults,
+  ownResultsFor,
 }: {
   doc: DocumentListRow;
   canManage: boolean;
   canViewResults: boolean;
+  ownResultsFor: string | null;
 }) {
   const router = useRouter();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -268,7 +270,7 @@ export function DocumentRowMenu({
       {
         label: "Открыть акт",
         icon: <ClipboardCheck className="h-4 w-4" />,
-        onSelect: () => router.push(getDocHref(doc, canViewResults)),
+        onSelect: () => router.push(getDocHref(doc, canViewResults, ownResultsFor)),
       },
     ];
     // Позиции добавились не все и попытки кончились — повторить отсюда:
@@ -302,7 +304,7 @@ export function DocumentRowMenu({
       });
     }
     return items;
-  }, [doc, router, canManage, canViewResults, deleteLockReason]);
+  }, [doc, router, canManage, canViewResults, ownResultsFor, deleteLockReason]);
 
   return (
     <>

@@ -1,4 +1,5 @@
 "use client";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
   officialAccountSelectable,
@@ -153,6 +154,19 @@ export function PayrollPaymentsTable({
         label="Выплаты"
         rows={rows}
         onRow={(row) => setSelectedId(row.id)}
+        mobileDate={(row) => row.date}
+        mobileRow={(row) => ({
+          media: <PersonAvatar src={row.avatarUrl} name={row.employee} />,
+          title: row.employee,
+          value: <Money value={row.amount} />,
+          meta: [
+            row.kind,
+            row.bonus ? "премия" : null,
+            row.official ? officialPaymentLabel(row.agency).toLocaleLowerCase("ru") : null,
+          ],
+          // «Проведена» — обычное состояние: бейдж только у удалённых.
+          status: row.posted ? null : <PaymentStatus posted={row.posted} />,
+        })}
         columns={columns}
         labels={labels}
         numeric={numeric}

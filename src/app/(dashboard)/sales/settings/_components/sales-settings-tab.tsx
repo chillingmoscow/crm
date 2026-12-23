@@ -1,14 +1,15 @@
 "use client";
 import { unwrapAction } from "@/lib/actions/result";
 import { useEffect, useState, type ComponentProps } from "react";
-import Link from "next/link";
-import { Loader2, RefreshCw, Settings2 } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Field } from "@/components/ui/field";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsList, SettingsRow } from "@/components/shared/settings-list";
+import { EditDrawer } from "@/components/ui/edit-drawer";
 import { SettingsDrawer } from "./settings-drawer";
 import {
   loadSalesConfiguration,
@@ -67,6 +68,7 @@ export function SalesSettingsTab({
     setSession((n) => n + 1);
     setOpen(true);
   };
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [recalcError, setRecalcError] = useState<string | null>(null);
@@ -94,6 +96,7 @@ export function SalesSettingsTab({
         `На пересчёт ${pluralRu(n, "поставлен", "поставлено", "поставлено")} ${countRu(n, "день", "дня", "дней")}`,
       );
       setConfirming(false);
+      setHistoryOpen(false);
       setData(unwrapAction(await loadSalesConfiguration(data.venueId)));
     } catch (e) {
       setRecalcError(
@@ -106,69 +109,81 @@ export function SalesSettingsTab({
   const dayStart = String(data.settings?.day_start_hour ?? 9).padStart(2, "0");
   return (
     <div className="flex flex-col gap-5">
-      <ProfileSection
-        title="Расчёт смен"
-        description="Продажи, чаевые и расходы из Quick Resto."
-        actions={
-          <Button variant="outline" size="sm" onClick={() => openDrawer()}>
-            <Settings2 />
-            Настроить
-          </Button>
-        }
-      >
-        <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-[13px] text-muted-foreground">Подключение</dt>
-            <dd className="mt-1">
-              {data.connected ? "Quick Resto подключён" : "Не подключено"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[13px] text-muted-foreground">Автообновление</dt>
-            <dd className="mt-1">
-              {data.settings?.enabled ? "Каждые 15 минут" : "Выключено"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[13px] text-muted-foreground">Рабочий день</dt>
-            <dd className="mt-1 tabular-nums">
-              {dayStart}:00–{dayStart}:00
-            </dd>
-          </div>
-          <div>
-            <dt className="text-[13px] text-muted-foreground">Часовой пояс</dt>
-            <dd className="mt-1">{timezoneLabel(data.timezone)}</dd>
-          </div>
-        </dl>
-        {!data.connected && (
-          <Button variant="link" className="self-start px-0" asChild>
-            <Link href="/settings/integrations/quickresto">
-              Подключить Quick Resto
-            </Link>
-          </Button>
-        )}
-        {data.pending > 0 && (
-          <p
-            role="status"
-            className="flex items-center gap-2 text-sm text-muted-foreground"
+      <ProfileSection title="Смены" description="Продажи, чаевые и расходы из Quick Resto.">
+        <SettingsList>
+          {!data.connected && (
+            <SettingsRow
+              title="Quick Resto"
+              value="Не подключён, смены не загружаются"
+              action="Подключить"
+              href="/settings/integrations/quickresto"
+            />
+          )}
+          <SettingsRow
+            title="Обновление смен"
+            on={Boolean(data.settings?.enabled)}
+            value={[
+              data.settings?.enabled ? "Каждые 15 минут" : "Смены сами не обновляются",
+              `Рабочий день ${dayStart}:00–${dayStart}:00, ${timezoneLabel(data.timezone)}`,
+            ]}
+            onAction={openDrawer}
+          />
+          <SettingsRow
+            title="План продаж"
+            value="Оборот и доля алкоголя на месяц, цены и сезонность — в «Статистике»"
+            action="Открыть"
+            href={`/sales/statistics?plan=${planMonth ?? today.slice(0, 7)}`}
+          />
+          <SettingsRow
+            title="Пересчёт истории"
+            value={
+              data.pending > 0
+                ? undefined
+                : "Загрузить чеки за период заново и применить текущие правила"
+            }
+            action="Выбрать дни"
+            disabled={data.pending > 0 || !data.connected || !data.settings}
+            onAction={() => setHistoryOpen(true)}
           >
-            <Loader2 className="size-4 shrink-0 animate-spin" />В очереди{" "}
-            {countRu(data.pending, "день", "дня", "дней")}. Сохранить новые
-            правила можно после завершения.
-          </p>
-        )}
+            {data.pending > 0 && (
+              <p role="status" className="flex items-start gap-2 text-[13px] text-muted-foreground">
+                <Loader2 aria-hidden className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+                <span>
+                  В очереди {countRu(data.pending, "день", "дня", "дней")}. Новые правила можно сохранить после
+                  завершения.
+                </span>
+              </p>
+            )}
+          </SettingsRow>
+        </SettingsList>
       </ProfileSection>
-      <ProfileSection
-        title="План продаж"
-        description="План оборота и доли алкоголя на месяц, журнал цен и сезонность задаются в «Статистике» — там же прогноз приложения."
-      >
-        <Button variant="outline" asChild>
-          <Link href={`/sales/statistics?plan=${planMonth ?? today.slice(0, 7)}`}>Открыть план месяца</Link>
-        </Button>
+      <ProfileSection title="Деньги смены" description="Сверка с кассой и счетами, запись в финансы.">
+        <SettingsList>
+          <SettlementSettingsSection venueId={data.venueId} initial={sections.settlement} />
+          <CashControlSettingsSection venueId={data.venueId} initial={sections.cash} />
+          <CashMovementSettingsSection venueId={data.venueId} initial={sections.movement} />
+          <FinanceExecutionSettingsSection venueId={data.venueId} initial={sections.finance} />
+        </SettingsList>
       </ProfileSection>
-      <ProfileSection
+      <EditDrawer
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
         title="Пересчёт истории"
-        description="Повторно загрузим чеки и отчёты за выбранный период и применим текущие правила. Ручные исправления сохранятся."
+        description="Повторно загрузим чеки и отчёты за период и применим текущие правила. Ручные исправления сохранятся."
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setHistoryOpen(false)}>Отмена</Button>
+            <Button
+              disabled={busy || !from || !to}
+              onClick={() => {
+                setRecalcError(null);
+                setConfirming(true);
+              }}
+            >
+              Пересчитать
+            </Button>
+          </>
+        }
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="history-from" label="С" required>
@@ -193,35 +208,8 @@ export function SalesSettingsTab({
             )}
           </Field>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            До 366 дней за один запуск.
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setRecalcError(null);
-              setConfirming(true);
-            }}
-            disabled={
-              busy ||
-              data.pending > 0 ||
-              !data.connected ||
-              !data.settings ||
-              !from ||
-              !to
-            }
-          >
-            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            Пересчитать
-          </Button>
-        </div>
-      </ProfileSection>
-      <SettlementSettingsSection venueId={data.venueId} initial={sections.settlement} />
-      <CashControlSettingsSection venueId={data.venueId} initial={sections.cash} />
-      <CashMovementSettingsSection venueId={data.venueId} initial={sections.movement} />
-      <FinanceExecutionSettingsSection venueId={data.venueId} initial={sections.finance} />
+        <p className="text-[13px] text-muted-foreground">До 366 дней за один запуск.</p>
+      </EditDrawer>
       <ConfirmDialog
         icon={RefreshCw}
         open={confirming}

@@ -5,6 +5,7 @@ import { Activity, RotateCcw, ScrollText } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
 import { TableFilterChip } from "@/components/shared/table/table-filter-chip";
 import { AuditEventRow } from "@/components/audit/audit-event-row";
 import { listAuditEvents, type AuditEvent } from "@/lib/audit/list";
@@ -172,9 +173,11 @@ export function EntityAuditTab(props: EntityAuditTabProps) {
       });
   };
 
+  // Без пояса заведения сервер (UTC) и браузер разошлись бы и во времени, и в днях.
+  const timeZone = useRenderTimeZone(props.timeZone);
   const groups = useMemo(
-    () => groupEventsByDate(events, props.timeZone),
-    [events, props.timeZone],
+    () => groupEventsByDate(events, timeZone),
+    [events, timeZone],
   );
 
   if (!canView) {
@@ -305,7 +308,7 @@ export function EntityAuditTab(props: EntityAuditTabProps) {
                     hideEntity={hideEntity}
                     exactTime={props.exactTime}
                     timeOnly
-                    timeZone={props.timeZone}
+                    timeZone={timeZone}
                   />
                 ))}
               </ul>

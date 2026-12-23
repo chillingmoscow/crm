@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { useHydrated } from "@/hooks/use-hydrated";
+
 /**
  * Момент времени в часовом поясе пользователя — без расхождения при гидратации.
  *
@@ -51,6 +53,16 @@ function format(value: string, variant: LocalDateTimeVariant, timeZone?: string)
     return `${day.replace(/ г\.$/, "")}, ${time}`;
   }
   return date.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short", ...zone });
+}
+
+/**
+ * Пояс для своего форматирования (группы по дням, журнал): первый рендер — в том
+ * же фиксированном поясе, что и на сервере, потом — `undefined`, пояс браузера.
+ * Явный `timeZone` (пояс заведения) не меняется.
+ */
+export function useRenderTimeZone(timeZone?: string): string | undefined {
+  const hydrated = useHydrated();
+  return timeZone ?? (hydrated ? undefined : FIXED_ZONE);
 }
 
 /** Тот же текст строкой — для `data-tip`, `aria-label` и подписей. */

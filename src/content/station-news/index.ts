@@ -19,7 +19,8 @@ import actsSplit from "./2026-12-21-acts-split.ts";
 import actForm from "./2026-12-21-act-form.ts";
 import actSearch from "./2026-12-21-act-search.ts";
 import processing from "./2026-12-22-processing.ts";
+import namesVisible from "./2026-12-22-names-visible.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */
-export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus, mergeRecords, writeOff, cooking, actsSplit, actForm, actSearch, processing];
+export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus, mergeRecords, writeOff, cooking, actsSplit, actForm, actSearch, processing, namesVisible];

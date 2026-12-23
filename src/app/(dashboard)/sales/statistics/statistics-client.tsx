@@ -712,7 +712,27 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
             numeric={valueColumns}
             onRowClick={(row) => router.push(shiftHref(row.original.month))}
             empty={null}
-            mobile={{ label: "Карточки месяцев", nameColumn: "month" }}
+            mobile={{
+              label: "Карточки месяцев",
+              nameColumn: "month",
+              row: (r) => {
+                const turnover = r.values.turnover?.value ?? null;
+                const plan = plans.get(r.month)?.turnover ?? null;
+                return {
+                  title: monthLabel(r.month),
+                  value: <Money value={turnover} />,
+                  meta: [
+                    r.native ? countRu(r.native.shifts, "смена", "смены", "смен") : null,
+                    plan && turnover !== null ? `план ${Math.round((turnover / plan) * 100)}%` : null,
+                    r.native?.errors ? (
+                      <span className="text-amber-700 dark:text-amber-400">{`ошибок обновления: ${r.native.errors}`}</span>
+                    ) : r.native?.preliminary ? (
+                      "предварительно"
+                    ) : null,
+                  ],
+                };
+              },
+            }}
           />
         </>
       )}

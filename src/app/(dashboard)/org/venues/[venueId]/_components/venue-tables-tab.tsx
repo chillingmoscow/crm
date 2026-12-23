@@ -537,7 +537,19 @@ export function VenueTablesTab({
               </span>
             ),
           }}
-          mobile={{ label: "Столы заведения", nameColumn: "name", actionsPlacement: "footer" }}
+          mobile={{ label: "Столы заведения", nameColumn: "name", actionsPlacement: "footer",
+            canOpen: (t) => !t.archived,
+            row: (t) => ({
+              title: `${t.code}, ${t.name}`,
+              value: capacityText(t),
+              meta: [
+                t.isVip ? (t.vipHourPrice != null ? `VIP, ${t.vipHourPrice.toLocaleString("ru-RU")} ₽/ч` : "VIP") : null,
+                t.console ? t.console.toUpperCase() : null,
+                t.seatingNote,
+                t.archived ? "в архиве" : null,
+              ],
+            }),
+          }}
         />
       )}
 

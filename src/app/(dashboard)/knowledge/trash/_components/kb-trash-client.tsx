@@ -315,6 +315,19 @@ export function KbTrashClient({ rows }: { rows: TrashRow[] }) {
           mobile={{
             label: "Удалённые страницы",
             nameColumn: "title",
+            row: (r) => ({
+              media: <KbPageIcon icon={r.icon} color={r.iconColor} size={16} />,
+              title: r.title || "Без названия",
+              meta: [
+                r.deletedAt
+                  ? `удалена ${formatDistanceToNow(new Date(r.deletedAt), { addSuffix: true, locale: ru })}`
+                  : null,
+                r.deletedByName,
+                r.descendantsCount > 0
+                  ? `вместе с ${countRu(r.descendantsCount, "подстраницей", "подстраницами", "подстраницами")}`
+                  : null,
+              ],
+            }),
             // В шапке карточки уже флажок выбора, меню ⋯ — в подвале
             // (как в зарплате и документах).
             actionsPlacement: "footer",

@@ -723,7 +723,33 @@ export function CounterpartiesClient({
           onRowClick={(row) => router.push(cardHref(row.original.id))}
           totals={totals}
           empty={null}
-          mobile={{ label: "Карточки контрагентов", nameColumn: "name" }}
+          mobile={{
+            label: "Карточки контрагентов",
+            nameColumn: "name",
+            row: (item) => {
+              const status = COUNTERPARTY_STATUSES.find((s) => s.value === item.status);
+              return {
+                title: item.name,
+                value: showActivity && item.expenseTotal ? <Money value={item.expenseTotal} /> : null,
+                meta: [
+                  item.archivedAt
+                    ? `в архиве с ${formatDateCell(item.archivedAt)}`
+                    : (item.groupName ?? LEGAL_FORM_LABELS[item.legalForm]),
+                  item.contactPerson ?? (item.phone ? formatPhoneDisplay(item.phone) : null),
+                  item.certificateAlert ? (
+                    <span
+                      className={
+                        item.certificateAlert === "expired" ? "text-destructive" : "text-amber-700 dark:text-amber-400"
+                      }
+                    >
+                      {item.certificateAlert === "expired" ? "сертификат просрочен" : "сертификат истекает"}
+                    </span>
+                  ) : null,
+                ],
+                status: status ? <StatusBadge tone={status.tone}>{status.label}</StatusBadge> : null,
+              };
+            },
+          }}
         />
         <TablePagination
           pageIndex={st.pagination.pageIndex}
@@ -915,7 +941,7 @@ export function CounterpartiesClient({
       ) : null}
 
       {/* Пока считается новый период, старые цифры приглушены. */}
-      <div aria-busy={periodPending} className={cn("min-w-0 transition-opacity", periodPending && "opacity-60")}>
+      <div aria-busy={periodPending} className={cn("min-w-0 space-y-4 transition-opacity", periodPending && "opacity-60")}>
         {body}
       </div>
 

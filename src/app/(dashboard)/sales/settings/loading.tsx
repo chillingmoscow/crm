@@ -1,7 +1,7 @@
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 
-/** Скелетон настроек продаж: шапка карточки и секции. */
+/** Скелетон настроек продаж: шапка карточки и два списка строк. */
 export default function SalesSettingsLoading() {
   return (
     <ProfilePageFrame aria-label="Загружаем настройки продаж" aria-busy>
@@ -12,9 +12,8 @@ export default function SalesSettingsLoading() {
           <Skeleton className="h-4 w-32" />
         </div>
       </div>
-      <Skeleton className="h-48 rounded-[14px]" />
-      <Skeleton className="h-40 rounded-[14px]" />
-      <Skeleton className="h-40 rounded-[14px]" />
+      <Skeleton className="h-64 rounded-[14px]" />
+      <Skeleton className="h-80 rounded-[14px]" />
     </ProfilePageFrame>
   );
 }

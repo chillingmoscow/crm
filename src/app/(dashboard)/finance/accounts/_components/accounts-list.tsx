@@ -769,7 +769,19 @@ export function AccountsList({
                     ),
                   }
             }
-            mobile={{ label: "Карточки счетов", nameColumn: "name", statusColumn: "balance" }}
+            mobile={{ label: "Карточки счетов", nameColumn: "name", statusColumn: "balance",
+              row: (a) => ({
+                media: <BankAccountIcon type={a.type} />,
+                title: a.name,
+                value: <span className={balanceClass(Number(a.balance))}>{money(a)}</span>,
+                meta: [
+                  a.subtitle || a.typeLabel,
+                  a.legalEntityLabel,
+                  a.excluded_from_balance ? "вне общего баланса" : null,
+                  showArchive && a.deleted_at ? `в архиве с ${formatDateCell(a.deleted_at)}` : null,
+                ],
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

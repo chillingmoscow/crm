@@ -1,9 +1,11 @@
 "use client";
 import { unwrapAction } from "@/lib/actions/result";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { TIMEZONE_OPTIONS } from "@/lib/org/venue-labels";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
@@ -77,11 +79,13 @@ export function SettingsDrawer({
     deposits,
     parking,
   });
-  const original = useRef(current);
+  const [original] = useState(current);
+  // Пока настройки ни разу не сохраняли, предложенные значения можно записать как есть.
+  const changed = !s || current !== original;
   const [discard, setDiscard] = useState(false);
   const close = () => {
     if (busy) return;
-    if (current !== original.current) setDiscard(true);
+    if (current !== original) setDiscard(true);
     else onClose();
   };
   const save = async () => {
@@ -129,7 +133,7 @@ export function SettingsDrawer({
         onOpenChange={(v) => {
           if (!v) close();
         }}
-        title="Расчёт смен"
+        title="Обновление смен"
         description={data.venueName}
         footer={
           <>
@@ -137,7 +141,7 @@ export function SettingsDrawer({
               Отмена
             </Button>
             <Button
-              disabled={busy || data.pending > 0}
+              disabled={busy || data.pending > 0 || !changed}
               onClick={() => void save()}
             >
               Сохранить
@@ -172,10 +176,16 @@ export function SettingsDrawer({
         )}
         <div className="space-y-2">
           <Label htmlFor="sales-zone">Часовой пояс заведения</Label>
-          <Input
+          <OptionSelect
             id="sales-zone"
             value={timezone}
-            onChange={(e) => setTimezone(e.target.value)}
+            onValueChange={setTimezone}
+            options={
+              TIMEZONE_OPTIONS.some((o) => o.value === timezone)
+                ? TIMEZONE_OPTIONS
+                : [...TIMEZONE_OPTIONS, { value: timezone, label: timezone }]
+            }
+            className="w-full"
           />
         </div>
         <div className="space-y-2">

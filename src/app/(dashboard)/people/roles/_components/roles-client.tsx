@@ -1,5 +1,7 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { countRu } from "@/lib/format/plural";
 import { MotionPresence } from "@/components/shared/motion-presence";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
@@ -572,7 +574,34 @@ export function RolesClient({
             sortable={sortFields}
             onRowClick={(row) => router.push(`/people/roles/${row.original.id}`)}
             empty={null}
-            mobile={{ label: "Карточки должностей", nameColumn: "name" }}
+            mobile={{
+              label: "Карточки должностей",
+              nameColumn: "name",
+              row: (role) => {
+                const RoleIcon = iconForRole(role.code, role.icon);
+                return {
+                  media: (
+                    <span
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                        role.code === "owner"
+                          ? "bg-brand/10 text-brand"
+                          : `bg-muted ${paletteText(role.icon_color as PaletteColor | null) || "text-muted-foreground"}`,
+                      )}
+                    >
+                      <RoleIcon className="size-4" />
+                    </span>
+                  ),
+                  title: role.name,
+                  meta: [
+                    role.department_id ? departmentNameById.get(role.department_id) : null,
+                    countRu(staffByRole[role.id]?.length ?? 0, "сотрудник", "сотрудника", "сотрудников"),
+                    `прав ${grantedByRole.get(role.id) ?? 0} из ${total}`,
+                    role.venue_id === null ? "системная" : null,
+                  ],
+                };
+              },
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

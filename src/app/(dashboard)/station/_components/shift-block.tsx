@@ -121,16 +121,19 @@ export function ShiftBlock({
                   style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
                 >
                   <PersonAvatar src={p.avatarUrl} name={p.name} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                      <span className="line-clamp-2 break-words">{p.name}</span>
-                      {p.birthday ? <BirthdayMark /> : null}
+                  {/* Не хватает имени 8.5rem рядом со статусом — статус уходит под имя. */}
+                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-[1_1_8.5rem]">
+                      <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                        <span className="line-clamp-2 break-words">{p.name}</span>
+                        {p.birthday ? <BirthdayMark /> : null}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>
+                    <StatusBadge tone={p.status.tone} className="shrink-0">
+                      {p.status.text}
+                    </StatusBadge>
                   </span>
-                  <StatusBadge tone={p.status.tone} className="shrink-0">
-                    {p.status.text}
-                  </StatusBadge>
                 </li>
               ))}
             </ul>

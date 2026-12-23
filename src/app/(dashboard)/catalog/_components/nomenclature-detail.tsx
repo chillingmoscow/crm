@@ -1,8 +1,9 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 
 import { catalogPath, type CatalogKindConfig } from "../_lib/kinds";
 
-import { getCachedActiveAccountId, getCachedPermissionChecker } from "@/lib/supabase/server";
+import { getCachedActiveAccountId, getCachedActiveVenueId, getCachedPermissionChecker } from "@/lib/supabase/server";
 import {
   getIngredientDetail,
   listAccountCounterparties,
@@ -13,6 +14,7 @@ import {
 import { listIngredientCertificates } from "@/lib/inventory/ingredient-certificates";
 import { todayIso } from "@/lib/finance/today";
 import { NomenclatureCard } from "./nomenclature-card";
+import { CompositionSkeleton, NomenclatureComposition } from "./nomenclature-composition";
 
 /**
  * Карточка позиции каталога. Один компонент на все три раздела — различаются
@@ -25,9 +27,10 @@ export async function NomenclatureDetail({
   config: CatalogKindConfig;
   id: string;
 }) {
-  const [can, accountId] = await Promise.all([
+  const [can, accountId, venueId] = await Promise.all([
     getCachedPermissionChecker(),
     getCachedActiveAccountId(),
+    getCachedActiveVenueId(),
   ]);
   const canView = can("inventory.view_products");
   const canManage = can("inventory.manage_products");
@@ -62,6 +65,18 @@ export async function NomenclatureDetail({
       canOpenCounterparty={can("finance.view_counterparties")}
       canManage={canManage}
       canViewResults={canViewResults}
+      composition={
+        config.kind !== "ingredient" && venueId ? (
+          <Suspense fallback={<CompositionSkeleton />}>
+            <NomenclatureComposition
+              accountId={accountId as string}
+              venueId={venueId}
+              productId={id}
+              unitName={ingredient.measureUnitName}
+            />
+          </Suspense>
+        ) : null
+      }
     />
   );
 }

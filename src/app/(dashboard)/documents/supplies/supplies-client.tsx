@@ -63,6 +63,7 @@ import { formatMoney, type AmountRoundingScale } from "@/lib/format/amount";
 import {
   formatDateCell,
   formatDayMonth,
+  formatDayMonthShort,
   formatDayMonthTime,
 } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -1119,6 +1120,24 @@ export function SuppliesClient({
                 label: "Карточки накладных",
                 nameColumn: "number",
                 statusColumn: "payment",
+                row: (r) => ({
+                  title: r.data.providerName || <span className="text-muted-foreground">Поставщик не указан</span>,
+                  value: money(r.data.amountCents),
+                  meta: [
+                    `№${r.data.number}`,
+                    formatDayMonthShort(r.data.invoiceDate),
+                    r.data.storeTitle,
+                    r.missing ? (
+                      <span className="text-amber-700 dark:text-amber-400">нет в Quick Resto</span>
+                    ) : !r.data.processed ? (
+                      "черновик"
+                    ) : null,
+                    r.data.issues.length > 0 ? (
+                      <span className="text-amber-700 dark:text-amber-400">проверить данные</span>
+                    ) : null,
+                  ],
+                  status: <PaymentBadge row={r} />,
+                }),
               }}
             />
           </div>

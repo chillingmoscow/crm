@@ -1,7 +1,6 @@
 "use client";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useEffect, useState } from "react";
-import { Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
@@ -13,7 +12,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
-import { ProfileSection } from "@/components/shared/profile-section";
+import { SettingsRow } from "@/components/shared/settings-list";
 import { formatRub } from "@/components/shared/money";
 import { formatDayMonthTime } from "@/lib/format/date";
 import {
@@ -106,14 +105,16 @@ function Form({
       footer={
         <>
           <Button variant="outline" disabled={busy} onClick={onClose}>
-            Отмена
+            {data.canManage ? "Отмена" : "Закрыть"}
           </Button>
-          <Button
-            disabled={busy || !reason.trim()}
-            onClick={() => void submit()}
-          >
-            {busy ? "Сохраняем…" : "Сохранить"}
-          </Button>
+          {data.canManage && (
+            <Button
+              disabled={busy || !reason.trim()}
+              onClick={() => void submit()}
+            >
+              {busy ? "Сохраняем…" : "Сохранить"}
+            </Button>
+          )}
         </>
       }
     >
@@ -121,6 +122,11 @@ function Form({
         disabled={busy || !data.canManage}
         className="flex min-w-0 flex-col gap-5"
       >
+        {!data.canManage && (
+          <p className="text-[13px] text-muted-foreground">
+            Правила контроля кассы меняет владелец.
+          </p>
+        )}
         <DrawerSection title="Расхождения">
           <Field
             id="cash-threshold"
@@ -223,7 +229,7 @@ function Form({
             </Field>
           )}
         </DrawerSection>
-        <Field id="cash-reason" label="Основание изменения" required>
+        {data.canManage && <Field id="cash-reason" label="Основание изменения" required>
           {(control) => (
             <Textarea
               {...control}
@@ -233,13 +239,38 @@ function Form({
               placeholder="Что изменили и почему"
             />
           )}
-        </Field>
+        </Field>}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
       </fieldset>
+      {data.versions.length > 0 && (
+        <RuleHistory count={data.versions.length}>
+          <ol className="divide-y text-sm">
+            {data.versions.map((v) => (
+              <li key={v.id} className="space-y-1 py-3">
+                <p>
+                  Версия {v.version} · {v.actor_name}
+                </p>
+                <p className="text-muted-foreground">
+                  {formatDayMonthTime(v.created_at)} · {v.reason}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Порог {rub(v.config.thresholdCents)} · открытие{" "}
+                  {v.config.opening ? "вкл." : "выкл."} · закрытие{" "}
+                  {v.config.closing ? "вкл." : "выкл."} ·{" "}
+                  {v.config.autoRead
+                    ? `каждые ${v.config.intervalMinutes} мин`
+                    : "ручная проверка"}{" "}
+                  · уведомления {audience(v.config)}
+                </p>
+              </li>
+            ))}
+          </ol>
+        </RuleHistory>
+      )}
     </EditDrawer>
   );
 }
@@ -290,58 +321,34 @@ export function CashControlSettingsSection({
   // Нет права — секции нет (как у «Проведения финансовых операций»).
   if (error === NO_ACCESS) return null;
   const current = data?.versions[0];
+  const config = current?.config;
+  const checks = config
+    ? [config.opening && "открытие", config.closing && "закрытие"].filter(Boolean).join(" и ")
+    : "";
   return (
-    <ProfileSection
-      title="Контроль кассы"
-      description={
-        current
-          ? `Порог ${rub(current.config.thresholdCents)} · ${current.config.autoRead ? `каждые ${current.config.intervalMinutes} мин` : "ручная проверка"}`
-          : "Расхождения при открытии и закрытии смен"
-      }
-      locked={
-        data && !data.canManage
-          ? { tone: "locked", message: "Правила контроля кассы изменяет владелец" }
-          : undefined
-      }
-      actions={
-        data?.canManage ? (
-          <Button variant="outline" size="sm" onClick={() => openForm()}>
-            <Settings2 />
-            Настроить
-          </Button>
-        ) : null
-      }
-    >
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {data && current && (
-        <RuleHistory count={data.versions.length}>
-          <ol className="divide-y text-sm">
-            {data.versions.map((v) => (
-              <li key={v.id} className="space-y-1 py-3">
-                <p>
-                  Версия {v.version} · {v.actor_name}
-                </p>
-                <p className="text-muted-foreground">
-                  {formatDayMonthTime(v.created_at)} · {v.reason}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Порог {rub(v.config.thresholdCents)} · открытие{" "}
-                  {v.config.opening ? "вкл." : "выкл."} · закрытие{" "}
-                  {v.config.closing ? "вкл." : "выкл."} ·{" "}
-                  {v.config.autoRead
-                    ? `каждые ${v.config.intervalMinutes} мин`
-                    : "ручная проверка"}{" "}
-                  · уведомления {audience(v.config)}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </RuleHistory>
-      )}
+    <>
+      <SettingsRow
+        title="Контроль кассы"
+        on={config ? config.autoRead : undefined}
+        onLabel={config ? `Каждые ${config.intervalMinutes} мин` : undefined}
+        offLabel="Вручную"
+        value={
+          config
+            ? [
+                `${checks ? `Проверяем ${checks}` : "Смены не проверяем"}, расхождение ${config.thresholdCents ? `от ${rub(config.thresholdCents)}` : "любое"}`,
+                config.notifyFinance ? `Уведомляем ${audience(config)}` : "Уведомления выключены",
+              ]
+            : "Правила ещё не заданы"
+        }
+        action={data?.canManage ? (config ? "Изменить" : "Настроить") : "Открыть"}
+        onAction={data ? openForm : undefined}
+      >
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+      </SettingsRow>
       {data && (
         <Form
           key={session}
@@ -354,6 +361,6 @@ export function CashControlSettingsSection({
           }}
         />
       )}
-    </ProfileSection>
+    </>
   );
 }

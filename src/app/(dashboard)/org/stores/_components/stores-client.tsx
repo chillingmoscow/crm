@@ -957,7 +957,30 @@ export function StoresClient({
             sortable={sortFields}
             onRowClick={(row) => setOpenStoreId(row.original.id)}
             empty={null}
-            mobile={{ label: "Карточки складов", nameColumn: "title", statusColumn: "status" }}
+            mobile={{ label: "Карточки складов", nameColumn: "title", statusColumn: "status",
+              row: (store) => ({
+                title: store.title,
+                meta: [
+                  store.venueLabel,
+                  store.departmentLabel,
+                  store.missingInSource && !store.archived_at ? (
+                    <span className="text-amber-700 dark:text-amber-400">нет в Quick Resto</span>
+                  ) : null,
+                ],
+                status: store.archived_at ? (
+                  <StatusBadge tone={store.newActsAfterArchive ? "warning" : "neutral"}>
+                    {store.newActsAfterArchive ? "Новые акты" : "В архиве"}
+                  </StatusBadge>
+                ) : (
+                  <StatusBadge
+                    tone={store.status === "ready" ? "success" : "warning"}
+                    tip={STORE_SETUP_STATUS_HINT[store.status]}
+                  >
+                    {STORE_SETUP_STATUS_LABEL[store.status]}
+                  </StatusBadge>
+                ),
+              }),
+            }}
           />
           <TablePagination
             pageIndex={st.pagination.pageIndex}

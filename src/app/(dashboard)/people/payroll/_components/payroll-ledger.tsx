@@ -1,5 +1,7 @@
 "use client";
 
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { countRu } from "@/lib/format/plural";
 import { useMemo, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -146,6 +148,29 @@ export function PayrollLedger({
       searchText={searchText}
       onRow={onEmployee}
       rowMenu={rowMenu}
+      mobileRow={(row) => {
+        const review = data.legacyPayments.some(
+          (p) => p.employee_id === row.employee.id && p.month === month && p.state === "review",
+        );
+        return {
+          media: <PersonAvatar src={row.employee.avatar_url} name={row.employee.name} />,
+          title: row.employee.name,
+          // Главное в ведомости — сколько ещё выплатить; начислено — рядом, второй линией.
+          value: review ? (
+            <span className="text-muted-foreground">на сверке</span>
+          ) : (
+            <Money value={cellValue(row, "remaining")} />
+          ),
+          meta: [
+            row.employee.role_name,
+            countRu(cellValue(row, "shifts"), "смена", "смены", "смен"),
+            // Пока ничего не выплачено, «начислено» повторяет сумму справа.
+            cellValue(row, "earned") === cellValue(row, "remaining") ? null : (
+              <span key="earned">начислено <Money value={cellValue(row, "earned")} /></span>
+            ),
+          ],
+        };
+      }}
       actions={actions}
       defaultSort="earned"
       defaultSortDesc

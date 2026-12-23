@@ -62,6 +62,10 @@ jobs:
         run: |
           node --test --experimental-strip-types src/lib/integrations/banks/*.test.mts
           node scripts/test-bank-statements.mjs
+      - name: Adesk mirror
+        run: |
+          node --test --experimental-strip-types src/lib/integrations/adesk/*.test.mts
+          node scripts/test-adesk-mirror.mjs
       - name: Role permissions layout
         run: node --test --experimental-strip-types "src/app/(dashboard)/people/roles/**/*.test.mts"
       - name: Station news

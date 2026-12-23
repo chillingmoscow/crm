@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { checked, integrationPageScope } from "@/lib/integrations/settings";
 import { LocalDateTime } from "@/components/shared/local-date-time";
+import { readAdeskIfOwner } from "@/lib/integrations/adesk/data";
 import { readBanksIfOwner } from "@/lib/integrations/banks/data";
 import { countRu, pluralRu } from "@/lib/format/plural";
 import { botStatus, botSyncErrorText } from "@/lib/guests/bot-connection";
@@ -19,7 +20,7 @@ type Card = { title: string; provider: IntegrationProvider; href: string; descri
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ quickresto?: string }> }) {
   const [s, params] = await Promise.all([integrationPageScope(), searchParams]);
-  const [tilda, telegram, quickresto, venues, pools, undelivered, guestBot, banks] = await Promise.all([
+  const [tilda, telegram, quickresto, venues, pools, undelivered, guestBot, banks, adesk] = await Promise.all([
     s.db.from<{ enabled: boolean; last_received_at: string | null }>("candidate_connections").select("enabled,last_received_at").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ bot_username: string | null }>("organization_telegram_settings").select("bot_username").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ login: string | null; status: string | null; last_tested_at: string | null }>("integration_connections").select("login,status,last_tested_at").eq("account_id", s.accountId).eq("provider", "quickresto").maybeSingle(),
@@ -28,6 +29,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     s.db.from("candidate_jobs").select("id", { count: "exact", head: true }).eq("account_id", s.accountId).eq("state", "error").in("kind", ["notify", "hired", "chat_invites"]),
     s.db.from<{ enabled: boolean; last_ok_at: string | null; last_error: string | null }>("crm_bot_connections").select("enabled,last_ok_at,last_error").eq("account_id", s.accountId).maybeSingle(),
     readBanksIfOwner(),
+    readAdeskIfOwner(),
   ]);
   const t = checked(tilda), tg = checked(telegram), qr = checked(quickresto), venueRows = checked(venues) ?? [], poolRows = checked(pools) ?? [];
   checked(undelivered);
@@ -72,6 +74,10 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     { title: "Банки", provider: "banks", href: "/settings/integrations/banks", description: "Выписки расчётных счетов в Сбере и Т‑Банке", ...bankState,
       detail: bankAlerts[0] ?? (bankUpdated ? <>{countRu(banks.length, "счёт", "счёта", "счетов")}, обновлено <LocalDateTime value={bankUpdated} variant="dayTime" /></> : banks.length ? "Выписка ещё не загружалась" : "Подключите расчётный счёт") },
   ] : [];
+  // Копия Adesk включается на сервере: пока её нет, карточки тоже нет.
+  if (adesk) finance.push({ title: "Adesk", provider: "adesk", href: "/settings/integrations/adesk", description: "Копия операций и остатков для перехода в Sheerly",
+    status: adesk.health.alert ? "Требует внимания" : adesk.health.label, tone: adesk.health.tone,
+    detail: adesk.health.alert ?? (adesk.last_synced_at ? <>Обновлено <LocalDateTime value={adesk.last_synced_at} variant="dayTime" /></> : "Загружаем историю") });
 
   return <PageFrame className="flex flex-col gap-6">
     <Breadcrumbs items={[{ label: "Настройки" }, { label: "Интеграции" }]} />

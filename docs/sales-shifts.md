@@ -63,6 +63,8 @@
 
 Выписки банков (миграция 538, `src/lib/integrations/banks/sync.ts`): после ответа тика, до 20 с от начала шага, один день одного счёта за раз. Шаг не полоса, к Quick Resto не обращается. Устройство — [`bank-statements-integration.md`](bank-statements-integration.md).
 
+Копия Adesk (миграция 540, `src/lib/integrations/adesk/sync.ts`): такой же шаг, до 20 с истории за тик плюс сверка. Устройство — [`adesk-mirror.md`](adesk-mirror.md).
+
 В остальные тики `sales_next_worker_lane()` выдаёт одну полосу по кругу:
 
 | Полоса | Что делает |

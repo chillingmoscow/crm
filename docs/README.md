@@ -35,6 +35,7 @@
 | [payroll.md](payroll.md) | Зарплата: источники факта, правила, автоматизации, выплаты, официальная часть, KPI, инварианты |
 | [sales-shifts.md](sales-shifts.md) | Продажи → Смены, деньги рабочего дня и фоновый обработчик Quick Resto (полосы) |
 | [bank-statements-integration.md](bank-statements-integration.md) | Банковские выписки Т‑Банка и Сбера: загрузка, сверка, ключи, сертификаты |
+| [adesk-mirror.md](adesk-mirror.md) | Копия Adesk на время перехода: чтение, сверка остатков, включение |
 | [quickresto-integration.md](quickresto-integration.md) | API Quick Resto: слои, карта вызовов, грабли |
 | [candidates.md](candidates.md) | Кандидаты и приём на работу: правила внешних вызовов, порядок увольнения |
 | [notifications-emitter-guide.md](notifications-emitter-guide.md) | Как добавить новое уведомление (in-app и web push) |

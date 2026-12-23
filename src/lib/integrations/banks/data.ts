@@ -10,7 +10,7 @@ import type { BankAccountOption, BankConnectionView } from "./types";
  * Выписку и ключи видит только владелец. Спрашиваем базу (`is_account_owner`), а не
  * `accounts.owner_id`: на рабочей станции права владельца не действуют.
  */
-async function ownerScope() {
+export async function ownerScope() {
   const [user, accountId, can, client] = await Promise.all([getCachedUser(), getCachedActiveAccountId(), getCachedPermissionChecker(), createClient()]);
   if (!user || !accountId || !can("settings.manage_integrations") || !can("finance.view_bank_accounts")) return null;
   const { data: owner, error } = await client.rpc("is_account_owner", { p_account_id: accountId });

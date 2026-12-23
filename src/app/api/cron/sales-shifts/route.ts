@@ -40,6 +40,7 @@ import { processDueBotSync } from "@/lib/guests/bot-sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { runStockActsStep } from "@/lib/stock/acts/runtime";
+import { runAdeskMirrorStep } from "@/lib/integrations/adesk/sync";
 import { runBankStatementsStep } from "@/lib/integrations/banks/sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
 import { runFirstOpenOrdersTick, runSecondOpenOrdersTick } from "@/lib/hall/open-orders-sync";
@@ -288,6 +289,18 @@ export async function POST(request: NextRequest) {
           console.log(`[bank-statements] дней ${r.days}, операций ${r.operations}, сбоев ${r.errors}`);
       } catch (error) {
         console.error("[bank-statements] шаг загрузки:", error instanceof Error ? error.message : error);
+      }
+    });
+    // Копия Adesk (src/lib/integrations/adesk/sync.ts): только чтение, до 20 с истории за тик плюс
+    // сверка. Наложение закрывает захват в базе. Операции учёта шаг не меняет.
+    after(async () => {
+      try {
+        const r = await runAdeskMirrorStep();
+        if (r.error) console.error("[adesk] чтение не удалось:", r.error);
+        else if (r.done === false || r.changed || r.matched === false)
+          console.log(`[adesk] изменений ${r.changed ?? 0}, ${r.done ? (r.matched === false ? "остатки не сошлись" : r.matched ? "остатки сошлись" : "остатки менялись, сверим позже") : "история ещё читается"}`);
+      } catch (error) {
+        console.error("[adesk] шаг чтения:", error instanceof Error ? error.message : error);
       }
     });
     // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: пока ручное задание

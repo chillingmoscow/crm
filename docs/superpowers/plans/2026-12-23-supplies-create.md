@@ -65,11 +65,11 @@
 - `stock_act_record_send` понимает `hold: true` → `send_hold`; сохранение и удачная отправка снимают.
 - `stock_act_mark_unposted` отказывает, если у документа есть связанный расход или отметка оплаты: «Сначала снимите оплату».
 
-- [ ] **Step 1:** тест `stock_supplies.sql` (в транзакции с `rollback`, по образцу `stock_acts_processing.sql`): автор с `create_supplies` сохраняет и видит свою, чужую не видит; без права — отказ; чужие поставщик и склад, удалённый поставщик, полуфабрикат, ставка не из списка, отрицательная сумма, 101 строка, будущая дата — отказ; повтор ключа — та же запись; check: `supplier_*` у списания и `amount_cents` у приготовления отклоняются; `post_supplies` видит все и не видит связанный расход; журнал накладной с одним `org.view_audit` — 0 строк, с `stock.post_supplies` — есть; станция: `create_supplies` действует, `post_supplies` нет.
-- [ ] **Step 2:** прогнать — падает на отсутствующей функции.
-- [ ] **Step 3:** написать миграцию, в конце `do $$` проверка прав и списка `station_only`.
-- [ ] **Step 4:** применить локально `psql -1`, прогнать новый и все `stock_acts_*.sql`, `supplies*.sql` — без ошибок.
-- [ ] **Step 5:** типы, commit.
+- [x] **Step 1:** тест `stock_supplies.sql` (в транзакции с `rollback`, по образцу `stock_acts_processing.sql`): автор с `create_supplies` сохраняет и видит свою, чужую не видит; без права — отказ; чужие поставщик и склад, удалённый поставщик, полуфабрикат, ставка не из списка, отрицательная сумма, 101 строка, будущая дата — отказ; повтор ключа — та же запись; check: `supplier_*` у списания и `amount_cents` у приготовления отклоняются; `post_supplies` видит все и не видит связанный расход; журнал накладной с одним `org.view_audit` — 0 строк, с `stock.post_supplies` — есть; станция: `create_supplies` действует, `post_supplies` нет.
+- [x] **Step 2:** прогнать — падает на отсутствующей функции.
+- [x] **Step 3:** написать миграцию, в конце `do $$` проверка прав и списка `station_only`.
+- [x] **Step 4:** применить локально `psql -1`, прогнать новый и все `stock_acts_*.sql`, `supplies*.sql` — без ошибок.
+- [x] **Step 5:** типы, commit.
 
 ### Task 2: Правила накладной
 
@@ -80,7 +80,7 @@
 - `type SupplyLineDraft = { key: string; product: …; quantity: string; amount: string; vatRate: number }`, `type SupplyDraft`, `supplyIssues(draft: SupplyDraft, now: number): SupplyIssues`, `supplyTotals(lines): { amountCents: number; vatCents: number }`, `readSupplyDraft(raw: unknown): SupplyDraft | null`
 - карточка: `StockActCard.supply: { supplierName: string; number: string | null; storeTitle: string; amountCents: number; vatCents: number } | null`, у строки `amountCents`, `vatRate`.
 
-- [ ] **Step 1: тест**
+- [x] **Step 1: тест**
 
 ```ts
 assert.equal(parseMoneyCents("1 234,50"), 123450);
@@ -94,8 +94,8 @@ assert.equal(vatCents(10000, 0), 0);
 assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCents: 10000, vatRate: 22 }]), { amountCents: 22640, vatCents: 2952 });
 ```
 и проблемы формы: нет поставщика, нет номера без галочки, «б/н» в номере, будущая дата, пустые строки, 101 строка.
-- [ ] **Step 2–4:** упал → написать → прошёл вместе с `src/lib/stock/**/*.test.mts`.
-- [ ] **Step 5:** commit.
+- [x] **Step 2–4:** упал → написать → прошёл вместе с `src/lib/stock/**/*.test.mts`.
+- [x] **Step 5:** commit.
 
 ### Task 3: Справочники
 
@@ -103,8 +103,8 @@ assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCent
 
 **Interfaces — Produces:** `diffDirectory<T extends {externalId: string}>(current, incoming): { upsert: T[]; remove: string[] }`; `syncSupplyDirectories(admin, { accountId, auth }): Promise<string[]>` (предупреждения). `client.listProviders(auth): Promise<{externalId, className, title}[]>`, `client.listVatRates(auth): Promise<{externalId, value}[]>`.
 
-- [ ] **Step 1: тест:** пустой ответ → `remove` пуст; пропал один → `remove: ["2"]`; переименован → `upsert`; без изменений → оба пусты; имя из `shortName`, иначе `fullName`, иначе «Поставщик №id».
-- [ ] **Step 2–5:** упал → написать (сбой справочника — предупреждение, остальной синк идёт) → прошёл → commit.
+- [x] **Step 1: тест:** пустой ответ → `remove` пуст; пропал один → `remove: ["2"]`; переименован → `upsert`; без изменений → оба пусты; имя из `shortName`, иначе `fullName`, иначе «Поставщик №id».
+- [x] **Step 2–5:** упал → написать (сбой справочника — предупреждение, остальной синк идёт) → прошёл → commit.
 
 ### Task 4: Отправка
 
@@ -116,9 +116,9 @@ assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCent
 - `supplyMismatch(expected: SupplyExpected, doc: QrSupplyDoc): "fields" | "sums" | null`
 - `SUPPLY_SUM_ERROR = "Сумма в Quick Resto не сошлась"`; `SendDocRecord.hold?: boolean`.
 
-- [ ] **Step 1: тесты `supply-doc`:** 126,40 при 10 % и 2 кг → `fixedTotalSum 126.4`, `fixedVatSum 11.49`, `fixedTotalSumWithoutVat 114.91`, `priceWithVat 63.2`; ставка 0 → НДС 0, `vat.id` ставки 0; расхождение 1 коп. — `null`, 2 коп. — `"sums"`; весь НДС в сумме — `"sums"`; другой поставщик, номер, склад — `"fields"`.
-- [ ] **Step 2: тесты `send`** (порт-заглушка, как у приготовления): свой номер поставщика уходит без `preinit`; «Без номера» — `preinit`; исправлен только поставщик / только сумма → черновик пересоздан; сумма не сошлась → `send_failed`, `hold: true`, текст `SUPPLY_SUM_ERROR`, созданный черновик удалён; повтор после обрыва находит документ по метке, второго нет.
-- [ ] **Step 3–5:** упали → написать; в `client.ts` добавить строку прихода в список пауз и `MARKED_INVOICES` → прошли → commit.
+- [x] **Step 1: тесты `supply-doc`:** 126,40 при 10 % и 2 кг → `fixedTotalSum 126.4`, `fixedVatSum 11.49`, `fixedTotalSumWithoutVat 114.91`, `priceWithVat 63.2`; ставка 0 → НДС 0, `vat.id` ставки 0; расхождение 1 коп. — `null`, 2 коп. — `"sums"`; весь НДС в сумме — `"sums"`; другой поставщик, номер, склад — `"fields"`.
+- [x] **Step 2: тесты `send`** (порт-заглушка, как у приготовления): свой номер поставщика уходит без `preinit`; «Без номера» — `preinit`; исправлен только поставщик / только сумма → черновик пересоздан; сумма не сошлась → `send_failed`, `hold: true`, текст `SUPPLY_SUM_ERROR`, созданный черновик удалён; повтор после обрыва находит документ по метке, второго нет.
+- [x] **Step 3–5:** упали → написать; в `client.ts` добавить строку прихода в список пауз и `MARKED_INVOICES` → прошли → commit.
 
 ### Task 5: Проведение, отмена, сверка
 
@@ -126,8 +126,8 @@ assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCent
 
 **Interfaces — Produces:** `needsSend` не берёт `sendHold`; `listReconcileActs` отдаёт проведённые накладные, у которых зеркало показывает `processed = false` или `source_missing`; после записи — `supply_enqueue`.
 
-- [ ] **Step 1: тесты:** проведение без остатков и техкарт; перед проведением суммы сверяются снова, расхождение — отказ; `sendHold` не повторяется ни через 10 минут, ни через сутки; ручной повтор снимает; проведённая, в Quick Resto отменена → `pending`; удалена → `deleted`; два разных прохода зеркала → повтор, а не ошибка.
-- [ ] **Step 2–5:** упали → написать → прошли → commit.
+- [x] **Step 1: тесты:** проведение без остатков и техкарт; перед проведением суммы сверяются снова, расхождение — отказ; `sendHold` не повторяется ни через 10 минут, ни через сутки; ручной повтор снимает; проведённая, в Quick Resto отменена → `pending`; удалена → `deleted`; два разных прохода зеркала → повтор, а не ошибка.
+- [x] **Step 2–5:** упали → написать → прошли → commit.
 
 ### Task 6: Действия и форма
 
@@ -135,10 +135,10 @@ assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCent
 
 **Interfaces — Produces:** `loadSupplyFormOptions(venueId)`: `{ suppliers: {externalId, title, recent}[]; stores; rates: number[]; defaults: Record<supplierId, {storeExternalId, vatRate}>; defaultStoreId; canPost; unavailable: string | null }`; `saveSupplyAct(input)`; `findSupplyNumber(venueId, number, exceptActId): { title: string; date: string } | null`; `refreshSupplyDirectories(venueId)`.
 
-- [ ] **Step 1:** тесты прав: `permission-modules` и `permission-templates` знают оба кода, счётчик ждущих считает `supply` только с `post_supplies`; упали → правка → прошли.
-- [ ] **Step 2:** действия через `actionResult`, форма через `deploySafe`, `useDeployDraft("stock.supply", …)`, один ключ на открытую форму; отказ базы (удалённый поставщик) остаётся в форме с введённым.
-- [ ] **Step 3:** форма и карточка по спеке («Форма»), телефон — карточка в две линии, итог закреплён.
-- [ ] **Step 4:** `tsc`, lint, вручную на локальном стенде; commit.
+- [x] **Step 1:** тесты прав: `permission-modules` и `permission-templates` знают оба кода, счётчик ждущих считает `supply` только с `post_supplies`; упали → правка → прошли.
+- [x] **Step 2:** действия через `actionResult`, форма через `deploySafe`, `useDeployDraft("stock.supply", …)`, один ключ на открытую форму; отказ базы (удалённый поставщик) остаётся в форме с введённым.
+- [x] **Step 3:** форма и карточка по спеке («Форма»), телефон — карточка в две линии, итог закреплён.
+- [x] **Step 4:** `tsc`, lint, вручную на локальном стенде; commit.
 
 ### Task 7: Список и журнал
 
@@ -146,13 +146,13 @@ assert.deepEqual(supplyTotals([{ amountCents: 12640, vatRate: 10 }, { amountCent
 
 **Interfaces — Produces:** `mergeSupplies(mirror: SupplyRow[], acts: StockActCard[]): SupplyListItem[]`, `supplyMonthTotal(items): number`; `SupplyListItem = { key; row: SupplyRow | null; act: StockActCard | null }`.
 
-- [ ] **Step 1: тест:** документ в обоих — одна строка с `act` и `row`; только акт — строка сразу; отклонённая и неотправленная не в сумме; сумма не задвоена.
-- [ ] **Step 2:** упал → написать → прошёл.
-- [ ] **Step 3:** страница открывается с `stock.create_supplies` / `post_supplies`; без «видеть все» — свои за 30 дней; фильтры «Ждут проведения», «Мои»; фразы журнала с поставщиком и суммой; commit.
+- [x] **Step 1: тест:** документ в обоих — одна строка с `act` и `row`; только акт — строка сразу; отклонённая и неотправленная не в сумме; сумма не задвоена.
+- [x] **Step 2:** упал → написать → прошёл.
+- [x] **Step 3:** страница открывается с `stock.create_supplies` / `post_supplies`; без «видеть все» — свои за 30 дней; фильтры «Ждут проведения», «Мои»; фразы журнала с поставщиком и суммой; commit.
 
 ### Task 8: Справка, «Что нового», CLAUDE.md, проверки
 
-- [ ] `docs/handbook/documents/supplies.md`, `people/roles.md`, `org/audit.md`; `src/content/station-news/` со слайдом и картинкой; раздел в `CLAUDE.md`; `docs/README.md` при необходимости.
-- [ ] Набор CI: `tsc --noEmit`, `pnpm lint`, `scripts/test-*`, `node --test` по `src/lib/stock`, `src/lib/inventory`, `src/lib/supplies`, `src/lib/audit`; SQL-тесты.
-- [ ] Экраны: компьютер и 375 px — автор, проводящий, станция.
-- [ ] Ревью свежим агентом, все находки исправить; push, PR на `main` («зависит от PR 944»).
+- [x] `docs/handbook/documents/supplies.md`, `people/roles.md`, `org/audit.md`; `src/content/station-news/` со слайдом и картинкой; раздел в `CLAUDE.md`; `docs/README.md` при необходимости.
+- [x] Набор CI: `tsc --noEmit`, `pnpm lint`, `scripts/test-*`, `node --test` по `src/lib/stock`, `src/lib/inventory`, `src/lib/supplies`, `src/lib/audit`; SQL-тесты.
+- [x] Экраны: компьютер и 375 px — автор, проводящий, станция.
+- [x] Ревью свежим агентом, все находки исправить; push, PR на `main` («зависит от PR 944»).

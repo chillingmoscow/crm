@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { checked, integrationPageScope } from "@/lib/integrations/settings";
 import { LocalDateTime } from "@/components/shared/local-date-time";
-import { pluralRu } from "@/lib/format/plural";
+import { readBanksIfOwner } from "@/lib/integrations/banks/data";
+import { countRu, pluralRu } from "@/lib/format/plural";
 import { botStatus, botSyncErrorText } from "@/lib/guests/bot-connection";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
@@ -18,7 +19,7 @@ type Card = { title: string; provider: IntegrationProvider; href: string; descri
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ quickresto?: string }> }) {
   const [s, params] = await Promise.all([integrationPageScope(), searchParams]);
-  const [tilda, telegram, quickresto, venues, pools, undelivered, guestBot] = await Promise.all([
+  const [tilda, telegram, quickresto, venues, pools, undelivered, guestBot, banks] = await Promise.all([
     s.db.from<{ enabled: boolean; last_received_at: string | null }>("candidate_connections").select("enabled,last_received_at").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ bot_username: string | null }>("organization_telegram_settings").select("bot_username").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ login: string | null; status: string | null; last_tested_at: string | null }>("integration_connections").select("login,status,last_tested_at").eq("account_id", s.accountId).eq("provider", "quickresto").maybeSingle(),
@@ -26,6 +27,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     s.db.from<{ venue_id: string; office_pool_initialized: boolean }[]>("candidate_employment_settings").select("venue_id,office_pool_initialized").eq("account_id", s.accountId),
     s.db.from("candidate_jobs").select("id", { count: "exact", head: true }).eq("account_id", s.accountId).eq("state", "error").in("kind", ["notify", "hired", "chat_invites"]),
     s.db.from<{ enabled: boolean; last_ok_at: string | null; last_error: string | null }>("crm_bot_connections").select("enabled,last_ok_at,last_error").eq("account_id", s.accountId).maybeSingle(),
+    readBanksIfOwner(),
   ]);
   const t = checked(tilda), tg = checked(telegram), qr = checked(quickresto), venueRows = checked(venues) ?? [], poolRows = checked(pools) ?? [];
   checked(undelivered);
@@ -59,6 +61,18 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       detail: botError ?? (bot?.last_ok_at ? <>Последний опрос <LocalDateTime value={bot.last_ok_at} variant="dayTime" /></> : bot ? "Опросов ещё не было" : "Подключите бота гостей") },
   ];
 
+  // Банки видит только владелец: остальным карточки нет вовсе.
+  const bankAlerts = (banks ?? []).flatMap(b => b.health.alert ? [b.health.alert.text] : []);
+  const bankUpdated = (banks ?? []).flatMap(b => b.last_synced_at ?? []).sort().at(-1);
+  const bankState = !banks?.length ? { status: "Не настроено", tone: "neutral" as const }
+    : bankAlerts.length ? { status: "Требует внимания", tone: "warning" as const }
+    : banks.length === 1 ? { status: banks[0].health.label, tone: banks[0].health.tone }
+    : banks.some(b => b.health.tone === "success") ? { status: "Работает", tone: "success" as const } : { status: banks[0].health.label, tone: banks[0].health.tone };
+  const finance: Card[] = banks ? [
+    { title: "Банки", provider: "banks", href: "/settings/integrations/banks", description: "Выписки расчётных счетов в Сбере и Т‑Банке", ...bankState,
+      detail: bankAlerts[0] ?? (bankUpdated ? <>{countRu(banks.length, "счёт", "счёта", "счетов")}, обновлено <LocalDateTime value={bankUpdated} variant="dayTime" /></> : banks.length ? "Выписка ещё не загружалась" : "Подключите расчётный счёт") },
+  ] : [];
+
   return <PageFrame className="flex flex-col gap-6">
     <Breadcrumbs items={[{ label: "Настройки" }, { label: "Интеграции" }]} />
     <TablePageHeader title="Интеграции" />
@@ -69,6 +83,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     <Group title="Найм" cards={hiring} />
     <Group title="Касса и склад" cards={pos} />
     <Group title="Гости" cards={guests} />
+    {finance.length ? <Group title="Финансы" cards={finance} /> : null}
   </PageFrame>;
 }
 

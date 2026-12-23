@@ -40,6 +40,7 @@ import { processDueBotSync } from "@/lib/guests/bot-sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { runStockActsStep } from "@/lib/stock/acts/runtime";
+import { runBankStatementsStep } from "@/lib/integrations/banks/sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
 import { runFirstOpenOrdersTick, runSecondOpenOrdersTick } from "@/lib/hall/open-orders-sync";
 import type { OpenOrdersTotal } from "@/lib/hall/open-orders";
@@ -275,6 +276,18 @@ export async function POST(request: NextRequest) {
           );
       } catch (error) {
         console.error("[stock-acts] шаг сверки актов:", error instanceof Error ? error.message : error);
+      }
+    });
+    // Выписки банков (src/lib/integrations/banks/sync.ts): к Quick Resto отношения не имеют,
+    // поэтому шаг, а не полоса. После ответа тика, 20 с от своего начала; наложение на
+    // следующий тик закрывает захват подключения в базе. Операции учёта шаг не меняет.
+    after(async () => {
+      try {
+        const r = await runBankStatementsStep();
+        if (r.days + r.errors > 0)
+          console.log(`[bank-statements] дней ${r.days}, операций ${r.operations}, сбоев ${r.errors}`);
+      } catch (error) {
+        console.error("[bank-statements] шаг загрузки:", error instanceof Error ? error.message : error);
       }
     });
     // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: пока ручное задание

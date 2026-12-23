@@ -40,6 +40,12 @@ export function mergeStatus(prev: MemberStatus | null, next: MemberStatus): Memb
   return next === "unknown" ? (prev ?? "unknown") : next;
 }
 
+/** Чаты, положенные человеку: объединение по всем его должностям. Одно правило для проверки и для самого сотрудника. */
+export function expectedChats(chats: ChatRow[], roleIds: string[]): ChatRow[] {
+  const byId = new Map((roleIds.length ? roleIds : [null]).flatMap((role) => chatsForRole(chats, role).map((c) => [c.chat_id, c] as const)));
+  return [...byId.values()];
+}
+
 const rowKey = (personId: string, chatId: string) => `${personId}\n${chatId}`;
 const checkedAt = (row: MembershipRow | undefined) => (row ? Date.parse(row.checked_at) : 0);
 
@@ -61,8 +67,7 @@ export function dueChecks(
   for (const person of people) {
     const telegramId = person.telegramId?.trim() ?? "";
     if (!/^\d{1,15}$/.test(telegramId)) continue;
-    const roles = person.roleIds.length ? person.roleIds : [null];
-    const expected = new Set(roles.flatMap((role) => chatsForRole(live, role).map((c) => c.chat_id)));
+    const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
     for (const chat of live) {
       const row = known.get(rowKey(person.personId, chat.chat_id));
       const maxAge = expected.has(chat.chat_id) && row?.status !== "member" ? HOUR : DAY;
@@ -83,7 +88,7 @@ async function rowsOf<T>(query: LooseQuery<T[]>): Promise<T[]> {
 }
 
 /** Действующие сотрудники и подменные, которых звали в чаты. */
-async function loadPeople(db: LooseDb, accountId: string, personId?: string): Promise<CheckPerson[]> {
+export async function loadPeople(db: LooseDb, accountId: string, personId?: string): Promise<CheckPerson[]> {
   const members = await fetchAllRows(() => {
     const q = db
       .from<{ user_id: string; role_id: string }[]>("user_venue_roles")
@@ -131,7 +136,7 @@ async function loadPeople(db: LooseDb, accountId: string, personId?: string): Pr
 }
 
 /** У таблицы нет колонки `id`, поэтому не `fetchAllRows`. */
-async function loadMemberships(db: LooseDb, accountId: string, personId?: string): Promise<MembershipRow[]> {
+export async function loadMemberships(db: LooseDb, accountId: string, personId?: string): Promise<MembershipRow[]> {
   const all: MembershipRow[] = [];
   for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
     let q = db.from<MembershipRow[]>("telegram_chat_memberships").select("person_id,chat_id,status,checked_at,confirmedAt:confirmed_at").eq("account_id", accountId);

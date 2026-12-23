@@ -11,13 +11,14 @@ type IssuedLink = { id: string; chat_id: string; detail: string | null };
  * Ссылку, которую Telegram не отозвал (чат удалён, бот больше не админ), тоже
  * убираем — она одноразовая, и вернуть её некуда; такие считаем в `failed`.
  * Строки-отметки «сообщение отправлено» остаются: повтор старого задания
- * ничего не пришлёт заново.
+ * ничего не пришлёт заново. `chatId` — только ссылки этого чата.
  */
 export async function revokeStaffChatInvites(
   db: LooseDb,
   bot: Pick<TelegramBot, "revokeChatInviteLink">,
   accountId: string,
   userId: string,
+  chatId?: string,
 ): Promise<{ revoked: number; failed: number }> {
   const issued = await db
     .from<IssuedLink[]>("staff_telegram_actions")
@@ -27,7 +28,7 @@ export async function revokeStaffChatInvites(
     .eq("kind", "invite")
     .eq("result", "invited");
   if (issued.error) throw new Error(issued.error.message);
-  const links = (issued.data ?? []).filter((row) => row.chat_id !== MESSAGE_MARKER);
+  const links = (issued.data ?? []).filter((row) => row.chat_id !== MESSAGE_MARKER && (!chatId || row.chat_id === chatId));
   let revoked = 0;
   let failed = 0;
   for (const link of links) {

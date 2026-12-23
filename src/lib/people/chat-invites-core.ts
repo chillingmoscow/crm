@@ -2,6 +2,7 @@ import type { LooseDb } from "../supabase/loose.ts";
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
 import { chatsForRole, type ChatRow } from "../integrations/telegram-membership.ts";
 import { buildInviteMessage, MESSAGE_MARKER, type InviteLink } from "./chat-invites-message.ts";
+import { issueInviteLink, recordInvite } from "./invite-link.ts";
 import { normalizeTelegramId } from "./telegram-id.ts";
 
 type Journal = { chat_id: string; result: string; detail: string | null };
@@ -26,12 +27,8 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   const prior = new Map((journal.data ?? []).map(r => [r.chat_id, r]));
   if (prior.get(MESSAGE_MARKER)?.result === "invited") return;
 
-  const record = async (chatId: string, result: "invited" | "error", detail: string | null) => {
-    const r = await db.from("staff_telegram_actions").upsert(
-      { account_id: accountId, user_id: userId, kind: "invite", event_key: eventKey, chat_id: chatId, result, detail },
-      { onConflict: "account_id,event_key,chat_id" });
-    if (r.error) throw new Error(r.error.message);
-  };
+  const record = (chatId: string, result: "invited" | "error", detail: string | null) =>
+    recordInvite(db, { accountId, userId, eventKey, chatId, result, detail });
 
   const chatsRes = await db.from<ChatRow[]>("telegram_chats").select("chat_id,title,invite,role_ids,archived_at")
     .eq("account_id", accountId).is("archived_at", null).order("title");
@@ -52,9 +49,6 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
     roleName = inAccount ? role.data?.name ?? null : null;
   }
 
-  // A person banned in a chat cannot join by any invite: Telegram answers "the link has expired".
-  // Bans are left by the old Glide/n8n dismissals and by hand, so lift them first (only_if_banned:
-  // a member or a stranger is not touched). Without a Telegram ID there is nobody to unban.
   const profile = await db.from<{ telegram_id: string | null }>("profiles").select("telegram_id").eq("id", userId).maybeSingle();
   if (profile.error) throw new Error(profile.error.message);
   const telegramId = normalizeTelegramId(profile.data?.telegram_id);
@@ -67,15 +61,8 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
     const existing = prior.get(chat.chat_id);
     if (existing?.result === "invited" && existing.detail) { links.push({ title, url: existing.detail }); continue; }
     try {
-      if (telegramUserId !== null) {
-        const unban = await bot.unbanChatMember(chat.chat_id, telegramUserId);
-        if (!unban.ok) throw new Error(`Не удалось снять блокировку в чате: ${unban.description ?? "Telegram не ответил"}`);
-      }
-      const res = await bot.createChatInviteLink(chat.chat_id, name);
-      const url = res.result?.invite_link;
-      if (!res.ok || !url) throw new Error(res.description ?? "Telegram не создал ссылку");
-      await record(chat.chat_id, "invited", url);
-      links.push({ title, url });
+      // Снимает старую блокировку и пишет ссылку в журнал.
+      links.push({ title, url: await issueInviteLink(db, bot, { accountId, userId, chatId: chat.chat_id, name, telegramId, eventKey }) });
     } catch (e) {
       const detail = e instanceof Error ? e.message.slice(0, 300) : "Ошибка Telegram";
       await record(chat.chat_id, "error", detail).catch(() => undefined);

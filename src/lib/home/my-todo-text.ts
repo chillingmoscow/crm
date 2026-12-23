@@ -5,7 +5,7 @@ import { formatDayMonth } from "../format/date.ts";
  * медкнижка. Пункт пропадает сам, когда данные появились; задач в базе нет.
  */
 export type MyTodo = {
-  key: "avatar" | "birth_date" | "phone" | "telegram_id" | "medical";
+  key: "avatar" | "birth_date" | "phone" | "telegram_id" | "medical" | "chats";
   title: string;
   detail: string;
   /** Где сотрудник закроет пункт сам; у медкнижки — нет, её вносит управляющий. */
@@ -20,7 +20,7 @@ export type MyProfileFields = {
   telegram_id: string | null;
 };
 
-const PROFILE: { key: Exclude<MyTodo["key"], "medical">; field: keyof MyProfileFields; title: string; detail: string }[] = [
+const PROFILE: { key: Exclude<MyTodo["key"], "medical" | "chats">; field: keyof MyProfileFields; title: string; detail: string }[] = [
   { key: "avatar", field: "avatar_url", title: "Добавьте фото", detail: "Чтобы коллеги узнавали вас" },
   { key: "birth_date", field: "birth_date", title: "Укажите дату рождения", detail: "Чтобы вас поздравили" },
   { key: "phone", field: "phone", title: "Укажите телефон", detail: "Чтобы с вами могли связаться" },
@@ -54,6 +54,8 @@ export function myTodos(
   soonUntil: string,
   /** Вход через Telegram настроен: ID не вписывают, а подключают кнопкой в профиле. */
   telegramLogin = false,
+  /** Положенные чаты, в которых его точно нет; «не проверить» сюда не входит. */
+  chatsToJoin = 0,
 ): MyTodo[] {
   const book = medicalTodo(medical, today, soonUntil);
   const fields = PROFILE.filter((p) => !profile[p.field]?.trim()).map<MyTodo>((p) => ({
@@ -63,5 +65,8 @@ export function myTodos(
     href: "/profile",
     tone: "warning",
   }));
-  return book ? [book, ...fields] : fields;
+  const chats: MyTodo[] = chatsToJoin > 0
+    ? [{ key: "chats", title: "Вступите в чаты", detail: `Осталось ${chatsToJoin}`, href: "/profile/chats", tone: "warning" }]
+    : [];
+  return [...(book ? [book] : []), ...fields, ...chats];
 }

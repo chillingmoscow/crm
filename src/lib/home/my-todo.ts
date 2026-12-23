@@ -3,6 +3,7 @@ import "server-only";
 import { getHomeContext } from "@/lib/home/context";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { countMyChatsToJoin } from "@/lib/telegram-chats/mine";
 import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 
 import { myTodos, type MyProfileFields, type MyTodo } from "./my-todo-text";
@@ -64,5 +65,10 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
   const soon = new Date(`${ctx.calendarDay}T00:00:00Z`);
   soon.setUTCDate(soon.getUTCDate() + 30);
   const telegramLogin = !profile.data.telegram_id?.trim() && !!(await loadTelegramLogin(ctx.userId));
-  return myTodos(profile.data, { required, present, validUntil }, ctx.calendarDay, soon.toISOString().slice(0, 10), telegramLogin);
+  // Сбой чтения чатов не прячет остальные пункты.
+  const chatsToJoin = await countMyChatsToJoin(ctx.accountId, ctx.userId).catch((e) => {
+    console.error("[home] my chats:", e);
+    return 0;
+  });
+  return myTodos(profile.data, { required, present, validUntil }, ctx.calendarDay, soon.toISOString().slice(0, 10), telegramLogin, chatsToJoin);
 }

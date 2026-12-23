@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Cake, Camera, ChevronRight, HeartPulse, Phone, Send } from "lucide-react";
+import { Cake, Camera, ChevronRight, HeartPulse, MessagesSquare, Phone, Send } from "lucide-react";
 
 import { loadMyTodos } from "@/lib/home/my-todo";
 import type { MyTodo } from "@/lib/home/my-todo-text";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 import { HomeSection } from "./section";
 
-const ICONS = { avatar: Camera, birth_date: Cake, phone: Phone, telegram_id: Send, medical: HeartPulse };
+const ICONS = { avatar: Camera, birth_date: Cake, phone: Phone, telegram_id: Send, medical: HeartPulse, chats: MessagesSquare };
 
 /**
  * Что сотруднику нужно сделать: незаполненный профиль и медкнижка. Нечего —

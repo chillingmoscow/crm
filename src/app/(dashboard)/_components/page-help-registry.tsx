@@ -18,7 +18,7 @@ import { SalesShiftsHelp } from "@/app/(dashboard)/sales/shifts/_components/sale
 import { SalesStatisticsHelp } from "@/app/(dashboard)/sales/statistics/statistics-help";
 import { SalesAdditionalHelp } from "@/app/(dashboard)/sales/additional/additional-help";
 
-import { GuestBotHelp, IntegrationsHelp, OfficeCodesHelp, QuickRestoHelp, TelegramHelp, TildaHelp } from "@/app/(dashboard)/settings/integrations/_components/integrations-help";
+import { BanksHelp, GuestBotHelp, IntegrationsHelp, OfficeCodesHelp, QuickRestoHelp, TelegramHelp, TildaHelp } from "@/app/(dashboard)/settings/integrations/_components/integrations-help";
 
 import { InventoryActsHelp } from "@/app/(dashboard)/documents/inventory/_components/inventory-acts-help";
 import { CatalogHelp } from "@/app/(dashboard)/catalog/_components/catalog-help";
@@ -68,6 +68,7 @@ export const PAGE_HELP_ENTRIES: PageHelpEntry[] = [
   { match: p => p === "/settings/integrations/quickresto", title: "Quick Resto", Content: QuickRestoHelp },
   { match: p => p === "/settings/integrations/office-codes", title: "Коды замка", Content: OfficeCodesHelp },
   { match: p => p === "/settings/integrations/bot", title: "Telegram-бот гостей", Content: GuestBotHelp },
+  { match: p => p === "/settings/integrations/banks" || p.startsWith("/settings/integrations/banks/"), title: "Банки", Content: BanksHelp },
   // Список и карточка раздела делят одну справку (docs/design-system.md,
   // «Верхняя панель → Когда что показывать»).
   { match: p => p === "/people/staff" || p.startsWith("/people/staff/"), title: "Сотрудники", Content: StaffHelp },

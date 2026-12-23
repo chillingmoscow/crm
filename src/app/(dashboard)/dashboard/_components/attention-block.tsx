@@ -11,6 +11,7 @@ import {
   HeartPulse,
   ClockAlert,
   KeyRound,
+  Landmark,
   PackageMinus,
   PackageOpen,
   Truck,
@@ -28,6 +29,7 @@ import { HomeSection } from "./section";
 
 const ICON: Record<AttentionKind, LucideIcon> = {
   quickresto_sync: RefreshCw,
+  bank_statements: Landmark,
   finance_inbox: AlertCircle,
   unassigned_shifts: CalendarX2,
   attendance: ClipboardCheck,
@@ -47,6 +49,7 @@ const ICON: Record<AttentionKind, LucideIcon> = {
 /** Что не удалось проверить — словами, без технических названий. */
 const FAILED_LABEL: Record<AttentionKind, string> = {
   quickresto_sync: "синхронизацию с Quick Resto",
+  bank_statements: "банковские выписки",
   finance_inbox: "платежи на разбор",
   unassigned_shifts: "смены без сотрудника",
   attendance: "отметки",

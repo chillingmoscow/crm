@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   attendanceTitle,
+  bankStatementsText,
   candidatesTitle,
   financeInboxDetail,
   financeInboxTitle,
@@ -139,6 +140,13 @@ test("списания без плательщика: сколько всего 
     ]),
     "67 за ноябрь, 37 за декабрь. Без этого удержание не посчитать",
   );
+});
+
+test("банки: одна беда — своим текстом, несколько — числом и перечнем", () => {
+  assert.deepEqual(bankStatementsText(["Сбер: истёк сертификат"]), { title: "Сбер: истёк сертификат", detail: null });
+  const two = bankStatementsText(["Сбер: истёк сертификат", "Т‑Банк: нет доступа"]);
+  assert.equal(two.title.replaceAll("\u00a0", " "), "Банковские выписки: 2 подключения требуют внимания");
+  assert.equal(two.detail, "Сбер: истёк сертификат; Т‑Банк: нет доступа");
 });
 
 test("очередь: срочное первым, порядок источников внутри сохраняется", () => {

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   attendanceTitle,
   candidatesTitle,
+  financeInboxDetail,
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
@@ -21,12 +22,35 @@ import {
   unassignedShiftsDetail,
   urgentFirst,
 } from "./attention-text.ts";
+import type { InboxParts } from "../../types/finance.ts";
 
 const nb = (s: string) => s.replace(/ /g, " ");
 
+const inbox = (parts: Partial<InboxParts>): InboxParts => ({
+  payments: 0, overdue: 0, official: 0, payouts: 0, urgentPayouts: 0, ...parts,
+});
+
+test("«На разбор»: срочное названо по частям", () => {
+  const detail = (parts: Partial<InboxParts>) => nb(financeInboxDetail(inbox(parts)));
+  assert.equal(detail({ payments: 5, overdue: 2 }), "Из них 2 просрочены");
+  assert.equal(detail({ payments: 2, overdue: 2 }), "Все просрочены");
+  // Платёж просрочен, а карточка KPI нет: «все просрочены» было бы неправдой.
+  assert.equal(detail({ payments: 1, overdue: 1, payouts: 1 }), "Из них 1 просрочен");
+  assert.equal(detail({ official: 1 }), "1 официальная выплата не проведена");
+  assert.equal(
+    detail({ payments: 3, overdue: 1, official: 2, payouts: 4, urgentPayouts: 1 }),
+    "1 платёж просрочен, 2 официальные выплаты не проведены, 1 выплата зарплаты не завершена",
+  );
+  assert.equal(detail({ payments: 3 }), "Ожидаемые платежи, по которым нужно решение");
+  assert.equal(detail({ payouts: 2 }), "Выплаты зарплаты, по которым нужно решение");
+  assert.equal(detail({ payments: 1, payouts: 2 }), "Платежи и выплаты зарплаты, по которым нужно решение");
+});
+
 test("склонения пунктов очереди", () => {
-  assert.equal(nb(financeInboxTitle(1)), "1 платёж ждёт разбора");
-  assert.equal(nb(financeInboxTitle(3)), "3 платежа ждут разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 1 }))), "1 платёж ждёт разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 2, official: 1 }))), "3 платежа ждут разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payouts: 1 }))), "1 дело ждёт разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 2, payouts: 3 }))), "5 дел ждут разбора");
   assert.equal(nb(candidatesTitle(1)), "1 новая анкета кандидатов");
   assert.equal(nb(candidatesTitle(2)), "2 новые анкеты кандидатов");
   assert.equal(nb(candidatesTitle(5)), "5 новых анкет кандидатов");

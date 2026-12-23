@@ -13,6 +13,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { SettingsRow } from "@/components/shared/settings-list";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { docNumber } from "@/lib/format/number";
@@ -95,6 +96,11 @@ function Form({
     v: CashMovementRules[K],
   ) => setRules((r) => ({ ...r, [k]: v }));
   const submit = async () => {
+    const amounts = amountsError(...rules.overrides.map((o) => o.amountCents));
+    if (amounts) {
+      setError(amounts);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -357,7 +363,7 @@ function Form({
                         {(control) => (
                           <AmountInput
                             id={control.id}
-                            value={o.amountCents ? o.amountCents / 100 : null}
+                            value={o.amountCents === 0 ? null : o.amountCents / 100}
                             onChange={(v) =>
                               patch(i, {
                                 amountCents: Math.round((v ?? 0) * 100),

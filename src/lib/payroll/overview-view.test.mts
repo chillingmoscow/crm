@@ -22,6 +22,19 @@ test("будущий месяц не рисуется", () => {
   assert.equal(drawnDays(month([]), "2027-01", "2026-12-23"), 0);
 });
 
+test("сумма на будущую дату не прячется: график идёт до неё", () => {
+  // Итоги KPI отмечены 3-го, надбавка стоит последним днём месяца.
+  const kpi = month([100, 200, 300]);
+  kpi[29] = { value: 75000 };
+  assert.equal(drawnDays(kpi, "2026-11", "2026-11-03"), 30);
+  // Премия записана на 10-е заранее.
+  const bonus = month([100, 200]);
+  bonus[9] = { value: 500 };
+  assert.equal(drawnDays(bonus, "2026-11", "2026-11-03"), 10);
+  // Надбавка за следующий месяц.
+  assert.equal(drawnDays(month([10000]), "2027-01", "2026-12-23"), 1);
+});
+
 test("пустой столбец — ноль у всех", () => {
   const rows = [{ a: 0, b: 0 }, { a: 5, b: 0 }];
   const value = (row: (typeof rows)[number], id: string) => row[id as "a" | "b"];

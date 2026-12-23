@@ -106,7 +106,10 @@ function dayMonthParts(date: Date, now: Date, timeZone?: string, nowZone?: strin
   };
 }
 
-/** «16 ноября» (или «16 ноября 2025 г.» для другого года). */
+/** Год без «г.», как в таблицах: иначе в конце предложения выходила двойная точка. */
+const withoutYearMark = (text: string) => text.replace(/\s?г\.$/, "");
+
+/** «16 ноября» (или «16 ноября 2025» для другого года). */
 export function formatDayMonth(
   value: string | Date | null | undefined,
   now: Date = new Date(),
@@ -114,7 +117,9 @@ export function formatDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", dayMonthParts(z.date, now, z.timeZone, timeZone)).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", dayMonthParts(z.date, now, z.timeZone, timeZone)).format(z.date),
+  );
 }
 
 /** «16 ноя» (или «16 ноя 2025») — дата в узкой строке списка на телефоне; тот же вид, что в таблице. */
@@ -134,7 +139,9 @@ export function formatDayMonthTime(
 ): string | null {
   const date = parse(value);
   if (!date) return null;
-  const day = new Intl.DateTimeFormat("ru-RU", dayMonthParts(date, now, timeZone, timeZone)).format(date);
+  const day = withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", dayMonthParts(date, now, timeZone, timeZone)).format(date),
+  );
   const time = new Intl.DateTimeFormat("ru-RU", {
     hour: "2-digit",
     minute: "2-digit",
@@ -154,10 +161,12 @@ export function formatWeekdayDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", {
-    weekday: "long",
-    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
-  }).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", {
+      weekday: "long",
+      ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+    }).format(z.date),
+  );
 }
 
 /** «сб, 19 декабря» — то же с коротким днём недели (узкая шапка на телефоне). */
@@ -168,8 +177,10 @@ export function formatShortWeekdayDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", {
-    weekday: "short",
-    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
-  }).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", {
+      weekday: "short",
+      ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+    }).format(z.date),
+  );
 }

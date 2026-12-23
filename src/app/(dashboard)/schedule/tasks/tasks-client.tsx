@@ -56,6 +56,7 @@ import { dayLabel } from "@/lib/schedule/utils";
 import { countRu } from "@/lib/format/plural";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError, isAmountInvalid } from "@/lib/format/amount-expression";
 import {
   missingItems,
   taskStatus,
@@ -646,7 +647,12 @@ function DefinitionEditor({
       // Инструкцию могли править прямо в задаче: дописываем её в базу знаний
       // до сохранения, чтобы задача взяла последний текст.
       await flushAllPendingSaves();
-      const r = await saveTask({ ...value, equipment_groups: equipmentGroups });
+      const r = await saveTask({
+        ...value,
+        // Штраф выключен и поле скрыто: непрочитанный текст в нём сохранению не мешает.
+        fine_amount: isAmountInvalid(value.fine_amount) ? null : value.fine_amount,
+        equipment_groups: equipmentGroups,
+      });
       if (r.error) toast.error(r.error);
       else {
         toast.success(
@@ -1085,7 +1091,11 @@ function DefinitionEditor({
         <SaveBar
           dirty={dirty}
           saving={busy}
-          blocked={!value.name.trim() ? "Укажите название задачи" : null}
+          blocked={
+            !value.name.trim()
+              ? "Укажите название задачи"
+              : amountsError(value.penalty_enabled ? value.fine_amount : null, value.reward_amount)
+          }
           onSave={() => void submit()}
           onReset={reset}
         />

@@ -2,7 +2,7 @@ import "server-only";
 
 import { loadAttendanceAttention } from "@/app/(dashboard)/people/payroll/actions";
 import { formatRub } from "@/components/shared/money";
-import { countInbox } from "@/lib/finance/recurring";
+import { countInboxParts } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
@@ -20,6 +20,7 @@ import {
   attendanceTitle,
   candidatesTitle,
   capitalize,
+  financeInboxDetail,
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
@@ -27,7 +28,6 @@ import {
   medicalBooksTitle,
   type MedicalBooksSummary,
   namesPreview,
-  overdueDetail,
   payoutName,
   peopleDative,
   stationPinsTitle,
@@ -114,20 +114,6 @@ async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<Attenti
   };
 }
 
-/**
- * Ожидаемые платежи, срок которых (с учётом переноса) уже прошёл. Число только красит пункт
- * и уточняет подпись, поэтому сбой чтения сам пункт не прячет.
- */
-async function countOverdueInbox(today: string): Promise<number> {
-  const { count, error } = await asLooseDb(await createClient())
-    .from("finance_recurring_occurrences")
-    .select("id", { count: "exact", head: true })
-    .eq("status", "pending")
-    .or(`and(postponed_to.is.null,due_date.lt.${today}),postponed_to.lt.${today}`);
-  if (error) console.error("[home-attention] overdue:", error.message);
-  return count ?? 0;
-}
-
 const SOURCES: Record<AttentionKind, Source> = {
   quickresto_sync: async (ctx) => {
     const state = await getNomenclatureSyncState(ctx.accountId);
@@ -155,15 +141,16 @@ const SOURCES: Record<AttentionKind, Source> = {
     return null;
   },
 
-  finance_inbox: async (ctx) => {
-    const [count, overdue] = await Promise.all([countInbox(), countOverdueInbox(ctx.calendarDay)]);
+  finance_inbox: async () => {
+    const parts = await countInboxParts();
+    const count = parts.payments + parts.official + parts.payouts;
     if (count <= 0) return null;
     return {
       kind: "finance_inbox",
       count,
-      urgent: overdue > 0,
-      title: financeInboxTitle(count),
-      detail: overdueDetail(overdue, count) ?? "Ожидаемые платежи, по которым нужно решение",
+      urgent: parts.overdue + parts.official + parts.urgentPayouts > 0,
+      title: financeInboxTitle(parts),
+      detail: financeInboxDetail(parts),
       href: "/finance/inbox",
       action: "Разобрать",
     };

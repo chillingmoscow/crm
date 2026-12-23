@@ -51,7 +51,9 @@ test("formatDayMonthTime: «16 ноября, 14:05» в поясе", () => {
 
 test("formatDayMonth: год только для другого года", () => {
   assert.equal(formatDayMonth("2026-03-08", now, "Europe/Moscow"), "8 марта");
-  assert.match(formatDayMonth("2025-03-08", now, "Europe/Moscow") ?? "", /^8 марта 2025/);
+  // Без «г.»: дата встаёт и в конец предложения, где точка уже есть.
+  assert.equal(formatDayMonth("2025-03-08", now, "Europe/Moscow"), "8 марта 2025");
+  assert.equal(formatDayMonthTime("2025-03-08T11:05:00Z", now, "Europe/Moscow"), "8 марта 2025, 14:05");
 });
 
 test("formatWeekdayDayMonth: день недели и дата", async () => {
@@ -59,7 +61,7 @@ test("formatWeekdayDayMonth: день недели и дата", async () => {
   assert.equal(formatWeekdayDayMonth("2026-11-27", now), "пятница, 27 ноября");
   // 22:30 UTC четверга — в Москве уже пятница.
   assert.equal(formatWeekdayDayMonth("2026-11-26T22:30:00Z", now, "Europe/Moscow"), "пятница, 27 ноября");
-  assert.equal(formatWeekdayDayMonth("2025-12-31", now), "среда, 31 декабря 2025 г.");
+  assert.equal(formatWeekdayDayMonth("2025-12-31", now), "среда, 31 декабря 2025");
 });
 
 test("formatDateCell: короткий месяц, год только чужой, день недели по просьбе", () => {

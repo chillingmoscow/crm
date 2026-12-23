@@ -16,13 +16,20 @@ test("ordinal: words up to the tenth, digits after", () => {
 });
 
 test("number: the current visit is already counted, so it is the total itself", () => {
-  assert.equal(currentVisitNumber({ came: 7, lastVisits: [visit("2026-12-23"), visit("2026-12-10")] }, "2026-12-23"), 7);
+  assert.equal(currentVisitNumber({ came: 7, visitDays: 7, lastVisits: [visit("2026-12-23"), visit("2026-12-10")] }, "2026-12-23"), 7);
   // Сегодня есть и чек, и резерв — это один день, один визит.
-  assert.equal(currentVisitNumber({ came: 1, lastVisits: [visit("2026-12-23", "check")] }, "2026-12-23"), 1);
+  assert.equal(currentVisitNumber({ came: 1, visitDays: 1, lastVisits: [visit("2026-12-23", "check")] }, "2026-12-23"), 1);
 });
 
 test("number: unknown when today is not in the count", () => {
-  assert.equal(currentVisitNumber({ came: 6, lastVisits: [visit("2026-12-10")] }, "2026-12-23"), null);
-  assert.equal(currentVisitNumber({ came: 0, lastVisits: [] }, "2026-12-23"), null);
-  assert.equal(currentVisitNumber({ came: 6, lastVisits: [visit("2026-12-23", "notion")] }, "2026-12-23"), null);
+  assert.equal(currentVisitNumber({ came: 6, visitDays: 6, lastVisits: [visit("2026-12-10")] }, "2026-12-23"), null);
+  assert.equal(currentVisitNumber({ came: 0, visitDays: 0, lastVisits: [] }, "2026-12-23"), null);
+  assert.equal(currentVisitNumber({ came: 6, visitDays: 6, lastVisits: [visit("2026-12-23", "notion")] }, "2026-12-23"), null);
+});
+
+test("number: unknown when the past is known only from Notion", () => {
+  const today = visit("2026-12-23");
+  // Одна дата Notion вместо всей прежней истории: «второй визит» завсегдатая был бы неправдой.
+  assert.equal(currentVisitNumber({ came: 2, visitDays: 2, lastVisits: [today, visit("2026-05-10", "notion")] }, "2026-12-23"), null);
+  assert.equal(currentVisitNumber({ came: 6, visitDays: 7, lastVisits: [today] }, "2026-12-23"), null);
 });

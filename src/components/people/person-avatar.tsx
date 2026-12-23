@@ -130,7 +130,8 @@ export function PersonAvatar({
         className={cn(
           // inline-flex, как у ветки без фото: аватар прямо в строке текста
           // не переносит её ни с фото, ни без.
-          "relative inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground",
+          "relative inline-flex shrink-0 items-center justify-center rounded-full font-medium",
+          surface,
           dims.box,
           dims.text,
           faded && "opacity-50",
@@ -159,9 +160,10 @@ export function PersonAvatar({
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           className={cn(
-            // Пока фото грузится, под ним видны те же инициалы на сером круге,
+            // Пока фото грузится, под ним видны те же инициалы на том же круге,
             // что и у людей без фото, — ячейка не выглядит пустой.
-            "relative flex shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand",
+            "relative flex shrink-0 items-center justify-center rounded-full font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand",
+            surface,
             dims.box,
             dims.text,
             faded && "opacity-50",

@@ -24,12 +24,16 @@ interface AuditEventRowProps {
   /** `kb.delete_pages` — показывает компактную кнопку-восстановление
    *  у удалённой KB-страницы (которая ещё в корзине). */
   canRestoreKb?: boolean;
+  /** `settings.manage_integrations` — ссылка на «Общие настройки»: без
+   *  этого права страница не откроется. */
+  canOpenSettings?: boolean;
 }
 
 export function AuditEventRow({
   event,
   hideEntity = false,
   canRestoreKb = false,
+  canOpenSettings = false,
   exactTime = false,
   timeOnly = false,
   timeZone,
@@ -90,7 +94,7 @@ export function AuditEventRow({
               : formatRelative(event.created_at, timeZone)}
           </time>
           {!hideEntity && (
-            <EntityReference event={event} canRestoreKb={canRestoreKb} />
+            <EntityReference event={event} canRestoreKb={canRestoreKb} canOpenSettings={canOpenSettings} />
           )}
         </div>
       </div>
@@ -101,9 +105,11 @@ export function AuditEventRow({
 function EntityReference({
   event,
   canRestoreKb = false,
+  canOpenSettings = false,
 }: {
   event: AuditEvent;
   canRestoreKb?: boolean;
+  canOpenSettings?: boolean;
 }) {
   const { entity } = event;
   if (!entity) return null;
@@ -305,6 +311,7 @@ function EntityReference({
   }
 
   if (entity.type === "account") {
+    if (!canOpenSettings) return null;
     return (
       <>
         <span className="text-muted-foreground/50">·</span>

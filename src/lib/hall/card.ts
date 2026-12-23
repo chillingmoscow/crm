@@ -201,9 +201,11 @@ export function tableCard<R extends HallReservation>(
     const label = statusLabel(state.status, Math.abs(minutes));
     const tone = statusTone(state.status, { nextStartMin: next?.startMin ?? null, nowMin });
     const timers = (state.seated as R[]).map((r) => seatedTimer(r, nowMin));
+    // Рамка — по самой срочной компании за столом: первая может сидеть спокойно, а вторая задерживает следующих.
+    const urgent = timers.some((t) => t.over) && statusTone("over", { nextStartMin: next?.startMin ?? null, nowMin }) === "danger";
     const freesAt = timers.some((t) => t.over) ? null : timers.reduce((a, b) => (b.remainingMin > a.remainingMin ? b : a));
     return {
-      ...base, kind: "seated", label, tone, alert: alertOf(tone),
+      ...base, kind: "seated", label, tone, alert: urgent ? "danger" : alertOf(tone),
       main: current, others: others(current), following: next, timer: seatedTimer(current, nowMin), freesAt,
     };
   }

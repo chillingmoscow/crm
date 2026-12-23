@@ -37,6 +37,11 @@ test("resolveChangeIds: без поля — тот же объект", () => {
   assert.equal(resolveChangeIds(plain, "group_id", new Map(), "—"), plain);
 });
 
+test("resolveChangeIds: названия не прочитались — удалённым не называем", () => {
+  const plain = { changes: [{ field: "group_id", old: null, new: "g1" }] };
+  assert.equal(resolveChangeIds(plain, "group_id", null, "Удалённая группа"), plain);
+});
+
 const LE = "11111111-1111-4111-8111-111111111111";
 const GONE = "22222222-2222-4222-8222-222222222222";
 

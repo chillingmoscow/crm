@@ -1,4 +1,5 @@
 import { isRecordId } from "./change-ids";
+import { changeList, changeTexts } from "./change-list";
 import { auditFieldLabel, auditFieldValueLabel, formatAuditDate as formatDate } from "./labels";
 
 /** Строки «Поле: было → стало» под событием. Источник — `details.changes`
@@ -38,43 +39,28 @@ function formatFieldValue(field: string, value: unknown): string {
   return String(value);
 }
 
-interface FieldChange {
-  field: string;
-  old: unknown;
-  new: unknown;
-}
-
-function changeList(details: Record<string, unknown>): FieldChange[] {
-  const raw = details.changes;
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((c) => {
-      const obj = c as Record<string, unknown>;
-      const field = typeof obj.field === "string" ? obj.field : null;
-      if (!field) return null;
-      return { field, old: obj.old, new: obj.new };
-    })
-    .filter((x): x is FieldChange => x !== null);
-}
-
 export function ChangeLines({ details }: { details: Record<string, unknown> }) {
-  // «5 сен → 5 сен»: сменилось то, чего в записи не видно (время, формат) — строка ничего не говорит.
-  const changes = changeList(details).filter(
-    (c) => formatFieldValue(c.field, c.old) !== formatFieldValue(c.field, c.new),
-  );
+  const changes = changeList(details);
   if (changes.length === 0) return null;
   return (
     <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-      {changes.map((c, i) => (
-        <li key={`${c.field}-${i}`} className="leading-snug">
-          <span className="text-foreground">{auditFieldLabel(c.field)}:</span>{" "}
-          <span className="line-through">{formatFieldValue(c.field, c.old)}</span>
-          {" → "}
-          <span className="font-medium text-foreground">
-            {formatFieldValue(c.field, c.new)}
-          </span>
-        </li>
-      ))}
+      {changes.map((c, i) => {
+        const { before, after, same } = changeTexts(c, formatFieldValue);
+        return (
+          <li key={`${c.field}-${i}`} className="leading-snug">
+            <span className="text-foreground">{auditFieldLabel(c.field)}:</span>{" "}
+            {same ? (
+              <>{after}, <span className="font-medium text-foreground">изменено</span></>
+            ) : (
+              <>
+                <span className="line-through">{before}</span>
+                {" → "}
+                <span className="font-medium text-foreground">{after}</span>
+              </>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

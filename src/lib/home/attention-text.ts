@@ -6,6 +6,7 @@
 
 import { countRu, pluralRu } from "../format/plural.ts";
 import type { ActKind } from "../stock/acts/form.ts";
+import type { InboxParts } from "../../types/finance.ts";
 
 /** Источник пункта очереди. Порядок массива — порядок в очереди. */
 export const ATTENTION_KINDS = [
@@ -49,9 +50,34 @@ const MONTHS_GENITIVE = [
   "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
 ];
 
-/** «3 платежа ждут разбора». */
-export function financeInboxTitle(count: number): string {
-  return `${countRu(count, "платёж", "платежа", "платежей")} ${pluralRu(count, "ждёт", "ждут", "ждут")} разбора`;
+/** «3 платежа ждут разбора»; с карточками выплат (сверка, KPI, перенос) — «3 дела ждут разбора». */
+export function financeInboxTitle({ payments, official, payouts }: InboxParts): string {
+  const count = payments + official + payouts;
+  const what = payouts > 0 ? countRu(count, "дело", "дела", "дел") : countRu(count, "платёж", "платежа", "платежей");
+  return `${what} ${pluralRu(count, "ждёт", "ждут", "ждут")} разбора`;
+}
+
+/**
+ * Что в очереди «На разбор» срочного. Только просроченные платежи — «Из них 2 просрочены»;
+ * с зарплатой каждая часть названа отдельно, чтобы число просроченных не читалось как всё срочное.
+ */
+export function financeInboxDetail({ payments, overdue, official, payouts, urgentPayouts }: InboxParts): string {
+  if (official + urgentPayouts > 0)
+    return [
+      overdue > 0 && countRu(overdue, "платёж просрочен", "платежа просрочены", "платежей просрочено"),
+      official > 0 &&
+        countRu(official, "официальная выплата не проведена", "официальные выплаты не проведены", "официальных выплат не проведено"),
+      urgentPayouts > 0 &&
+        countRu(urgentPayouts, "выплата зарплаты не завершена", "выплаты зарплаты не завершены", "выплат зарплаты не завершено"),
+    ].filter(Boolean).join(", ");
+  return (
+    overdueDetail(overdue, payments + payouts) ??
+    (payouts === 0
+      ? "Ожидаемые платежи, по которым нужно решение"
+      : payments === 0
+        ? "Выплаты зарплаты, по которым нужно решение"
+        : "Платежи и выплаты зарплаты, по которым нужно решение")
+  );
 }
 
 /** «2 новые анкеты кандидатов». */

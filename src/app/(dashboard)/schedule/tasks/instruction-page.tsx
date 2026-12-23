@@ -238,7 +238,7 @@ export function InstructionPagePicker({
           <button
             type="button"
             className="shrink-0 whitespace-nowrap text-[13px] text-brand hover:underline disabled:opacity-50"
-            aria-label="Создать инструкцию"
+            aria-label={creating ? undefined : "Создать инструкцию"}
             disabled={creating}
             onClick={() => void create()}
           >

@@ -41,7 +41,7 @@ function PageRow({
           <KbPageIcon icon={icon} color={iconColor} size={16} />
         </span>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="line-clamp-3 min-w-0 break-words text-sm transition-colors group-hover/title:text-brand">
+          <span className="min-w-0 break-words text-sm transition-colors group-hover/title:text-brand">
             {title.trim() || "Без названия"}
           </span>
           {badge}

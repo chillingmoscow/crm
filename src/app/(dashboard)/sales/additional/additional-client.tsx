@@ -63,7 +63,7 @@ import {
 import { defaultAdditionalRules } from "@/lib/sales/additional";
 import { lineKey, type UpsellTarget } from "@/lib/sales/upsell";
 import type { UpsellPickerItem } from "@/lib/sales/upsell-prefill";
-import { dayLabel, formatQuantity, weekdayLabel } from "@/lib/sales/format";
+import { daySearchText, formatQuantity, weekdayLabel } from "@/lib/sales/format";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
@@ -640,11 +640,7 @@ export function AdditionalClient({
     () =>
       monthRows.filter(
         (r) =>
-          !query ||
-          `${formatDateCell(r.date)} ${dayLabel(r.date)} ${weekdayLabel(r.date)}`
-            .replaceAll("\u00a0", " ")
-            .toLowerCase()
-            .includes(query),
+          !query || daySearchText(r.date).includes(query),
       ),
     [monthRows, query],
   );

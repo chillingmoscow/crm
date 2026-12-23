@@ -1,3 +1,5 @@
+import { formatDateCell, formatDateFull } from "../format/date.ts";
+
 const amount = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 const whole = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 const share = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
@@ -38,6 +40,16 @@ export const monthLabel = (month: string) =>
   })
     .format(new Date(`${month.slice(0, 7)}-01T12:00:00Z`))
     .replace(/\s?г\.$/, "");
+
+/**
+ * День продаж для поиска по списку: дату набирают по-разному — «16 ноя», «16 ноября 2026»,
+ * «16.11.2026», «16.11», «пн», «понедельник». Неразрывные пробелы заменены обычными.
+ */
+export const daySearchText = (date: string) =>
+  [formatDateCell(date, undefined, { weekday: true }), dayLabel(date), formatDateFull(date), weekdayLabel(date)]
+    .join(" ")
+    .replaceAll("\u00a0", " ")
+    .toLowerCase();
 
 /**
  * «21 ноября 2026» — полная дата дня продаж. Для заголовков, где год важен

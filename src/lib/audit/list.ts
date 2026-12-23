@@ -167,6 +167,30 @@ async function readChangeRefNames(
   return names;
 }
 
+/**
+ * Названия групп по id — тоже служебным клиентом в пределах аккаунта: у
+ * смотрящего журнал может не быть права на справочник. `null` — прочитать не
+ * удалось, и называть группу удалённой нельзя.
+ */
+async function readGroupNames(
+  table: "bank_account_groups" | "counterparty_groups" | "finance_category_groups",
+  ids: string[],
+): Promise<Map<string, string> | null> {
+  if (ids.length === 0) return new Map();
+  const accountId = await getCachedActiveAccountId();
+  if (!accountId) return null;
+  const { data, error } = await asLooseDb(createAdminClient())
+    .from<Array<{ id: string; name: string }>>(table)
+    .select("id, name")
+    .eq("account_id", accountId)
+    .in("id", ids);
+  if (error || !data) {
+    console.error(`[audit] ${table} lookup failed:`, error);
+    return null;
+  }
+  return new Map(data.map((row) => [row.id, row.name]));
+}
+
 /** Список audit-событий в активном аккаунте.
  *
  *  Read-доступ enforced через RLS на `audit_logs` (permission
@@ -583,60 +607,29 @@ export async function listAuditEvents(input?: {
     }
   }
 
-  // Смена группы у счёта: триггер пишет id группы, в журнал — название.
-  const groupNames = new Map<string, string>();
-  const groupIds = [
-    ...new Set(
-      sliced.flatMap((r) => (r.entity_type === "bank_account" ? collectChangeIds(r.details, "group_id") : [])),
-    ),
+  // Смена группы у счёта, контрагента и статьи: триггер пишет id группы, в
+  // журнал — название. `null` — прочитать не удалось, id остаётся.
+  const groupIdsOf = (entityType: string) => [
+    ...new Set(sliced.flatMap((r) => (r.entity_type === entityType ? collectChangeIds(r.details, "group_id") : []))),
   ];
-  if (groupIds.length > 0) {
-    const { data: groupRows } = await supabase
-      .from("bank_account_groups")
-      .select("id, name")
-      .in("id", groupIds);
-    for (const g of groupRows ?? []) groupNames.set(g.id, g.name);
-    // Удалённые группы — по записям «изменил(а) группы счетов»: там рядом
-    // с id сохранено название. Такие правки редки, хватает последних 200.
-    if (groupIds.some((id) => !groupNames.has(id))) {
-      const { data: groupEvents } = await supabase
-        .from("audit_logs")
-        .select("details")
-        .eq("action_code", "finance.bank_account_group.changed")
-        .order("created_at", { ascending: false })
-        .limit(200);
-      for (const [id, name] of deletedGroupNames((groupEvents ?? []).map((e) => e.details))) {
-        if (!groupNames.has(id)) groupNames.set(id, name);
-      }
+  const bankGroupIds = groupIdsOf("bank_account");
+  const [bankGroupNames, counterpartyGroupNames, categoryGroupNames] = await Promise.all([
+    readGroupNames("bank_account_groups", bankGroupIds),
+    readGroupNames("counterparty_groups", groupIdsOf("counterparty")),
+    readGroupNames("finance_category_groups", groupIdsOf("finance_category")),
+  ]);
+  // Удалённые группы счетов — по записям «изменил(а) группы счетов»: там рядом
+  // с id сохранено название. Такие правки редки, хватает последних 200.
+  if (bankGroupNames && bankGroupIds.some((id) => !bankGroupNames.has(id))) {
+    const { data: groupEvents } = await supabase
+      .from("audit_logs")
+      .select("details")
+      .eq("action_code", "finance.bank_account_group.changed")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    for (const [id, name] of deletedGroupNames((groupEvents ?? []).map((e) => e.details))) {
+      if (!bankGroupNames.has(id)) bankGroupNames.set(id, name);
     }
-  }
-  // То же у контрагента: группа контрагентов вместо id.
-  const counterpartyGroupNames = new Map<string, string>();
-  const counterpartyGroupIds = [
-    ...new Set(
-      sliced.flatMap((r) => (r.entity_type === "counterparty" ? collectChangeIds(r.details, "group_id") : [])),
-    ),
-  ];
-  if (counterpartyGroupIds.length > 0) {
-    const { data: groupRows } = await supabase
-      .from("counterparty_groups")
-      .select("id, name")
-      .in("id", counterpartyGroupIds);
-    for (const g of groupRows ?? []) counterpartyGroupNames.set(g.id, g.name);
-  }
-  // И у статьи: группа статей.
-  const categoryGroupNames = new Map<string, string>();
-  const categoryGroupIds = [
-    ...new Set(
-      sliced.flatMap((r) => (r.entity_type === "finance_category" ? collectChangeIds(r.details, "group_id") : [])),
-    ),
-  ];
-  if (categoryGroupIds.length > 0) {
-    const { data: groupRows } = await supabase
-      .from("finance_category_groups")
-      .select("id, name")
-      .in("id", categoryGroupIds);
-    for (const g of groupRows ?? []) categoryGroupNames.set(g.id, g.name);
   }
   // Юрлица, счета, статьи, контрагенты и заведения в строках «было → стало».
   const refNames = await readChangeRefNames(collectChangeRefs(sliced.map((r) => r.details)));
@@ -827,8 +820,8 @@ export async function listAuditEvents(input?: {
     }
   }
 
-  const groupMaps: Record<string, Map<string, string>> = {
-    bank_account: groupNames,
+  const groupMaps: Record<string, Map<string, string> | null> = {
+    bank_account: bankGroupNames,
     counterparty: counterpartyGroupNames,
     finance_category: categoryGroupNames,
   };
@@ -847,9 +840,7 @@ export async function listAuditEvents(input?: {
       entity_type: r.entity_type,
       entity_id: r.entity_id,
       details: resolveChangeRefs(
-        groupMaps[r.entity_type] && r.details
-          ? resolveChangeIds(r.details, "group_id", groupMaps[r.entity_type], "Удалённая группа")
-          : (r.details ?? {}),
+        resolveChangeIds(r.details ?? {}, "group_id", groupMaps[r.entity_type], "Удалённая группа"),
         refNames,
       ),
       created_at: r.created_at,

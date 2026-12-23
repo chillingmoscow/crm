@@ -4,7 +4,7 @@ import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { canSeeCelebrations, loadWeekCelebrations } from "@/lib/home/celebrations";
 import { getHomeContext } from "@/lib/home/context";
-import { GREETING_MAX } from "@/lib/home/greeting-card";
+import { GREETING_MAX, greetingConflict, lastGreeting, type GreetingAttempt } from "@/lib/home/greeting-card";
 import type { Celebration } from "@/lib/home/today";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { telegramMessageReceipt } from "@/lib/integrations/telegram-response";
@@ -25,8 +25,8 @@ export type GreetingSetup = {
   chatTitle: string | null;
   /** Почему нельзя: нет права или не выбран чат. */
   blocked: "permission" | "chat" | null;
-  /** Время сегодняшней отправки, если этого человека уже поздравили («14:05»). */
-  lastSent: string | null;
+  /** Последняя сегодняшняя отправка, если этого человека уже поздравляли. */
+  last: GreetingAttempt | null;
 };
 
 async function prepare(kind: Celebration["kind"], userId: string) {
@@ -43,7 +43,7 @@ async function prepare(kind: Celebration["kind"], userId: string) {
       .eq("account_id", ctx.accountId).not("secret", "is", null).maybeSingle(),
     db.from<{ chat_id: string | null }>("schedule_task_settings").select("chat_id")
       .eq("account_id", ctx.accountId).eq("venue_id", ctx.venueId).maybeSingle(),
-    db.from<{ created_at: string; details: { kind?: string } | null }[]>("audit_logs").select("created_at,details")
+    db.from<{ created_at: string; details: { kind?: string; unconfirmed?: boolean } | null }[]>("audit_logs").select("created_at,details")
       .eq("account_id", ctx.accountId).eq("venue_id", ctx.venueId)
       .eq("action_code", ACTION_CODE).eq("entity_id", userId)
       .gte("created_at", new Date(localTimestamp(ctx.calendarDay, 0, ctx.timezone)).toISOString())
@@ -59,13 +59,10 @@ async function prepare(kind: Celebration["kind"], userId: string) {
         .eq("account_id", ctx.accountId).eq("chat_id", chatId).is("archived_at", null).maybeSingle()
     : null;
   if (chat?.error) throw new Error("Не удалось подготовить поздравление");
-  const lastAt = last.data?.find((r) => r.details?.kind === kind)?.created_at;
   const setup: GreetingSetup = {
     chatTitle: chat?.data?.title ?? null,
     blocked: !canSend ? "permission" : chat?.data ? null : "chat",
-    lastSent: lastAt
-      ? new Date(lastAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: ctx.timezone })
-      : null,
+    last: lastGreeting(last.data ?? [], kind, ctx.timezone),
   };
   return { ctx, db, person, chatId, setup };
 }
@@ -76,9 +73,11 @@ export async function prepareGreeting(kind: Celebration["kind"], userId: string)
 
 /**
  * Отправка — только по кнопке «Отправить в чат». `unconfirmed` — Telegram не ответил, и
- * сообщение могло дойти: окно больше не даёт отправить его второй раз.
+ * сообщение могло дойти: окно больше не даёт отправить его второй раз, а запись в журнале
+ * предупредит следующего. `seenAt` — последняя отправка, которую показало окно: появилась
+ * новая — отказываем, чтобы два человека не поздравили дважды.
  */
-export async function sendGreeting(kind: Celebration["kind"], userId: string, rawText: string) {
+export async function sendGreeting(kind: Celebration["kind"], userId: string, rawText: string, seenAt: string | null) {
   return actionResult(async (): Promise<{ unconfirmed: boolean }> => {
     const text = String(rawText ?? "").trim();
     if (!text) throw new Error("Напишите текст поздравления");
@@ -86,8 +85,21 @@ export async function sendGreeting(kind: Celebration["kind"], userId: string, ra
     const { ctx, db, person, chatId, setup } = await prepare(kind, userId);
     if (setup.blocked === "permission") throw new Error("Нет права отправлять поздравления в чат");
     if (setup.blocked || !chatId) throw new Error("Рабочий чат не подключён. Скопируйте текст и отправьте сами");
+    const conflict = greetingConflict(setup.last, seenAt);
+    if (conflict) throw new Error(conflict);
     const bot = await loadTelegramBot(db, ctx.accountId);
     if (!bot) throw new Error("Подключите Telegram-бота в «Настройки → Интеграции»");
+
+    const record = (unconfirmed: boolean) =>
+      writeAuditEvent({
+        accountId: ctx.accountId,
+        venueId: ctx.venueId,
+        userId: ctx.userId,
+        actionCode: ACTION_CODE,
+        entityType: "staff",
+        entityId: userId,
+        details: { name: person.name, kind, chat: setup.chatTitle, ...(unconfirmed ? { unconfirmed } : {}) },
+      });
 
     let result: Awaited<ReturnType<typeof bot.sendMessage>>;
     try {
@@ -96,23 +108,19 @@ export async function sendGreeting(kind: Celebration["kind"], userId: string, ra
       console.error("[home] greeting:", error instanceof Error ? error.message : error);
       if (error instanceof TelegramNetworkError && error.delivery === "not_sent")
         throw new Error("Не удалось связаться с Telegram, сообщение не отправлено. Повторите");
+      await record(true);
       return { unconfirmed: true };
     }
     const receipt = telegramMessageReceipt(result);
     if (receipt.messageId === null) {
-      if (receipt.uncertain) return { unconfirmed: true };
+      if (receipt.uncertain) {
+        await record(true);
+        return { unconfirmed: true };
+      }
       throw new Error("Бот не смог отправить сообщение. Проверьте, что он добавлен в чат");
     }
 
-    await writeAuditEvent({
-      accountId: ctx.accountId,
-      venueId: ctx.venueId,
-      userId: ctx.userId,
-      actionCode: ACTION_CODE,
-      entityType: "staff",
-      entityId: userId,
-      details: { name: person.name, kind, chat: setup.chatTitle },
-    });
+    await record(false);
     return { unconfirmed: false };
   }, "Не удалось отправить поздравление");
 }

@@ -77,6 +77,6 @@ test("guestQrStatsLines: даты регистрации и чеки", () => {
   const base = { dated: 1200, checksPhase: null, checksRead: null, checksFullAt: null } as const;
   assert.deepEqual(guestQrStatsLines(base, 5753, tz), ["Даты регистрации: прочитано 1\u00a0200 из 5\u00a0753", "Чеки: ещё не читались"]);
   assert.equal(guestQrStatsLines({ ...base, checksPhase: "backfill", checksRead: 3500 }, 0, tz)[1], "Чеки: идёт полный проход, прочитано строк 3\u00a0500");
-  assert.equal(guestQrStatsLines({ ...base, checksPhase: "incremental", checksFullAt: "2026-11-28T21:30:00Z" }, 0, tz)[1], "Чеки: полный проход завершён 29\u00a0ноя");
+  assert.equal(guestQrStatsLines({ ...base, checksPhase: "incremental", checksFullAt: "2026-11-28T21:30:00Z" }, 0, tz, new Date("2026-12-01T12:00:00Z"))[1], "Чеки: полный проход завершён 29\u00a0ноя");
   assert.equal(guestQrStatsLines(base, 0, tz)[0], "Даты регистрации: прочитано 1\u00a0200");
 });

@@ -66,6 +66,7 @@ import { errorText } from "@/lib/actions/error-text";
 import type { DialogTone } from "@/components/ui/dialog-tone";
 import { paletteBg, paletteDot, paletteText } from "@/lib/palette";
 import { casualPayModel as pickCasualPayModel } from "@/lib/schedule/casual-pay-model";
+import { firstShiftLabel } from "@/lib/schedule/first-shift";
 import { cn } from "@/lib/utils";
 import {
   addDays,
@@ -975,7 +976,7 @@ export function ScheduleClient({
   /** «Первая смена» — чтобы команда встретила нового человека; null — не первая. */
   const firstShiftText = (s: Shift) =>
     data.firstShiftIds.includes(s.id)
-      ? dateInZone(s.starts_at, data.timezone) === today ? "Сегодня первая смена" : "Первая смена"
+      ? firstShiftLabel({ startsAt: s.starts_at, now: new Date(), timezone: data.timezone, dayStartHour: data.dayStartHour })
       : null;
   const personShifts = (id: string | null, day?: string) =>
     weekShifts.filter(

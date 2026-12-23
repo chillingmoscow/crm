@@ -89,6 +89,16 @@ export function formatSignedInventoryQuantity(
   return `${sign}${formatInventoryQuantity(Math.abs(value), measureUnitName)}`;
 }
 
+/** Знак валюты после суммы; у валюты без знака пишем код. */
+const CURRENCY_SIGN: Record<string, string> = {
+  RUB: "₽",
+  USD: "$",
+  EUR: "€",
+  KZT: "₸",
+  BYN: "Br",
+  GBP: "£",
+};
+
 export function formatMoney(
   value: number | null | undefined,
   currency = "RUB",
@@ -96,10 +106,7 @@ export function formatMoney(
 ): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const formatted = formatAmount(value, scale);
-  if (currency === "RUB") return `${formatted} ₽`;
-  if (currency === "USD") return `${formatted} $`;
-  if (currency === "EUR") return `${formatted} €`;
-  return `${formatted} ${currency}`;
+  return `${formatted} ${CURRENCY_SIGN[currency] ?? currency}`;
 }
 
 export function formatSignedMoney(

@@ -21,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { classifyActionFailure, RESTORED_TEXT } from "@/lib/deploy/failure";
-import { GREETING_MAX, greetingText } from "@/lib/home/greeting-card";
+import { GREETING_MAX, greetingNotice, greetingText } from "@/lib/home/greeting-card";
 import type { Celebration } from "@/lib/home/today";
 
 import { prepareGreeting as prepareRaw, sendGreeting as sendRaw, type GreetingSetup } from "../celebration-actions";
@@ -90,7 +90,7 @@ export function GreetingButton({ kind, userId, name, years }: Pick<Celebration, 
     setSending(true);
     setError(null);
     try {
-      const { unconfirmed } = unwrapAction(await sendGreeting(kind, userId, text));
+      const { unconfirmed } = unwrapAction(await sendGreeting(kind, userId, text, setup?.last?.at ?? null));
       setLocked(true);
       if (unconfirmed) setError(UNCONFIRMED);
       else {
@@ -102,6 +102,11 @@ export function GreetingButton({ kind, userId, name, years }: Pick<Celebration, 
       const lost = classifyActionFailure(e) !== null;
       if (lost) setLocked(true);
       setError(lost ? UNCONFIRMED : errorText(e, "Не удалось отправить поздравление"));
+      // Отказать могли из-за чужой отправки: показываем её, и повтор — уже осознанный.
+      if (!lost) {
+        const fresh = await prepareGreeting(kind, userId).catch(() => null);
+        if (fresh?.ok) setSetup(fresh.data);
+      }
     } finally {
       busy.current = false;
       setSending(false);
@@ -155,9 +160,9 @@ export function GreetingButton({ kind, userId, name, years }: Pick<Celebration, 
               {RESTORED_TEXT}
             </p>
           ) : null}
-          {setup?.lastSent && !locked ? (
+          {setup?.last && !locked ? (
             <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
-              Поздравление уже отправили в чат сегодня в {setup.lastSent}
+              {greetingNotice(setup.last)}
             </p>
           ) : null}
           <Field label="Текст" error={error}>

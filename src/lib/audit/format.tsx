@@ -881,7 +881,8 @@ const SPECS: Record<string, AuditEventSpec> = {
     iconClass: "text-brand bg-brand/10",
     buildHeadline: (e) => (
       <>
-        поздравление в рабочем чате Telegram: <StaffName event={e} />
+        поздравление в рабочем чате Telegram
+        {e.details.unconfirmed === true ? " (отправка не подтверждена)" : null}: <StaffName event={e} />
       </>
     ),
   },

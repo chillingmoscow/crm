@@ -31,6 +31,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Combobox } from "@/components/finance/combobox";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Money } from "@/components/shared/money";
 import {
@@ -126,7 +127,9 @@ export function NomenclatureSuppliers({
 
   const save = () => {
     if (drawer.mode !== "create" && drawer.mode !== "edit") return;
-    setSaveError(null);
+    const amount = amountsError(draft.price);
+    setSaveError(amount);
+    if (amount) return;
     const payload = {
       supplierArticle: draft.article.trim() || null,
       supplierPrice: draft.price,

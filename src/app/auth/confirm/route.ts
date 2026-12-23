@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { expiredLinkPath } from "@/lib/auth/auth-errors";
+import { confirmLinkPath, expiredLinkPath, linkFailure } from "@/lib/auth/auth-errors";
 import { safeAuthRedirectPath } from "@/lib/auth/redirects";
 import type { EmailOtpType } from "@supabase/supabase-js";
 
@@ -38,6 +38,14 @@ export async function GET(request: Request) {
 
     if (!error) {
       return NextResponse.redirect(new URL(next, baseUrl).toString());
+    }
+
+    // Нет связи или много попыток: ссылка ещё живая. Экран с кнопкой, которая
+    // откроет её снова, а не «устарела».
+    if (linkFailure(error) === "retry") {
+      return NextResponse.redirect(
+        new URL(confirmLinkPath("/auth/confirm-retry", { token_hash, type, next }), baseUrl).toString()
+      );
     }
   }
 

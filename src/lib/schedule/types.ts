@@ -154,6 +154,8 @@ export type ScheduleData = {
   shifts: Shift[];
   /** Первые смены людей в заведении, сегодня и позже: только признак, без дат и истории. */
   firstShiftIds: string[];
+  /** Час начала рабочего дня заведения (настройка продаж). */
+  dayStartHour: number;
   candidateTrials?: CandidateCalendarTrial[];
   templates: ShiftTemplate[];
   checklists: Checklist[];

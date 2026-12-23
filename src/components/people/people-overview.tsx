@@ -198,12 +198,13 @@ const tenureLabels = {
   three_twelve: "3–12 месяцев",
   over_year: "Больше года",
 };
+// «Не подходит» серый, как его бейдж, но плотнее «Новой анкеты»: различимы в обеих темах.
 const stageColors = {
   new: "bg-muted-foreground/45",
   review: "bg-amber-400/80",
   interview: "bg-brand/80",
   trial: "bg-violet-400/80",
-  rejected: "bg-rose-400/75",
+  rejected: "bg-muted-foreground/90",
 };
 const funnelLabels = {
   received: "Получены анкеты",

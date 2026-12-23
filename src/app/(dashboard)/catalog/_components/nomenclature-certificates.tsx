@@ -48,19 +48,19 @@ export function NomenclatureCertificates({
                 <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 self-center">
                   <div className="min-w-0">
                     <span className="block break-words text-sm font-medium">{title}</span>
-                  <span className="block break-words text-xs text-muted-foreground">
-                    {canOpenCounterparty ? (
-                      <Link
-                        href={`/finance/counterparties/${certificate.counterpartyId}?tab=documents`}
-                        className="hover:text-foreground hover:underline"
-                      >
-                        {certificate.counterpartyName}
-                      </Link>
-                    ) : (
-                      certificate.counterpartyName
-                    )}
-                    {` · ${period}`}
-                  </span>
+                    <span className="block break-words text-xs text-muted-foreground">
+                      {canOpenCounterparty ? (
+                        <Link
+                          href={`/finance/counterparties/${certificate.counterpartyId}?tab=documents`}
+                          className="hover:text-foreground hover:underline"
+                        >
+                          {certificate.counterpartyName}
+                        </Link>
+                      ) : (
+                        certificate.counterpartyName
+                      )}
+                      {` · ${period}`}
+                    </span>
                   </div>
                   {/* На узком экране статус переходит под название и не сжимает его. */}
                   <StatusBadge tone={TONE[status.tone]}>{status.label}</StatusBadge>

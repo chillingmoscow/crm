@@ -79,7 +79,7 @@ export function StaffPayPanel({
     );
   if (!data)
     return (
-      <div className={shell} aria-busy="true" aria-label="Загружаем расчёт">
+      <div className={shell} role="status" aria-busy="true" aria-label="Загружаем расчёт">
         <Skeleton className="h-9 w-52" />
         <Skeleton className="h-[148px] rounded-[14px]" />
         <Skeleton className="h-[220px] rounded-[14px]" />

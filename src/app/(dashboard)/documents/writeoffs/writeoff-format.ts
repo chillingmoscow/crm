@@ -1,5 +1,6 @@
 import type { StatusTone } from "@/components/ui/status-badge";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { withoutNumberSign } from "@/lib/format/number";
 import {
   filterWriteoffs,
   type WriteoffPoolFilter,
@@ -62,7 +63,7 @@ export function applyWriteoffConditions(
   search: string,
 ): JournalRow[] {
   const base: JournalRow[] = filterWriteoffs(rows, month, "", pool || "all");
-  const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+  const needle = withoutNumberSign(search).normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   if (!needle) return base;
   const hits = new Set(
     filterWriteoffs(base, month, search, "all").map((r) => r.id),

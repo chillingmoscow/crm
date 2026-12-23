@@ -22,6 +22,7 @@ import { toastPosted } from "@/components/shared/stock-acts/posted-toast";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { actKindLabel, actStatusView, formatComponentQuantity } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
@@ -433,7 +434,7 @@ export function ActCard({
           )}
           {card.qrNumbers.length > 0 && (
             <DrawerSummaryItem icon={<Hash />} label="Номер в Quick Resto">
-              {card.qrNumbers.join(", ")}
+              {card.qrNumbers.map(docNumber).join(", ")}
             </DrawerSummaryItem>
           )}
           {backdated && (

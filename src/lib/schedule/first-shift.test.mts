@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstShiftIds, newcomerIds, type PublishedShift } from "./first-shift.ts";
+import { firstShiftIds, firstShiftLabel, newcomerIds, type PublishedShift } from "./first-shift.ts";
 
 const today = "2026-12-23";
 const timezone = "Europe/Moscow";
@@ -48,4 +48,14 @@ test("проверяем только недавно трудоустроенн�
     newcomerIds(new Map([["a", "2026-11-23"], ["b", "2026-11-22"], ["c", null], ["d", "2027-01-10"]]), today),
     ["a", "d"],
   );
+});
+
+test("подпись «Сегодня» — по рабочему дню, а не по календарю", () => {
+  const label = (startsAt: string, now: string) =>
+    firstShiftLabel({ startsAt, now: new Date(now), timezone, dayStartHour: 9 });
+  // Смена началась 23 декабря в 19:00, сейчас 24-е, 01:30: она ещё идёт.
+  assert.equal(label("2026-12-23T16:00:00Z", "2026-12-23T22:30:00Z"), "Сегодня первая смена");
+  // Смена 24-го в 14:00 в ту же ночь — ещё впереди, а с девяти утра — сегодня.
+  assert.equal(label("2026-12-24T11:00:00Z", "2026-12-23T22:30:00Z"), "Первая смена");
+  assert.equal(label("2026-12-24T11:00:00Z", "2026-12-24T06:00:00Z"), "Сегодня первая смена");
 });

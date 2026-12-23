@@ -8,7 +8,7 @@ import { asLooseDb, type LooseQuery, type LooseResult } from "@/lib/supabase/loo
 import { swapCandidates, type ShiftSwap, type SwapPerson } from "@/lib/schedule/shift-swaps";
 import { validateVariants } from "@/lib/schedule/template-times";
 import type { ShiftAttendanceMark, ShiftAttendanceSnapshot } from "@/lib/payroll/types";
-import { addDays, validDate } from "@/lib/sales/time";
+import { addDays, businessDate, validDate } from "@/lib/sales/time";
 import { applyShiftReviews } from "@/lib/payroll/shift-attendance";
 import { dateInZone } from "@/lib/schedule/utils";
 import { loadFirstShiftIds } from "@/lib/schedule/first-shift-server";
@@ -252,6 +252,7 @@ async function loadScheduleImpl(
     teamDepartments,
     teamTemplates,
     swaps,
+    salesSettings,
   ] = await Promise.all([
     loadShifts(),
     db
@@ -306,6 +307,13 @@ async function loadScheduleImpl(
       .or(`status.eq.pending,updated_at.gte."${new Date(Date.now() - 30 * 86400000).toISOString()}"`)
       .order("created_at", { ascending: false })
       .limit(500),
+    // Час начала дня — не секрет, но настройки продаж закрыты тем, у кого нет
+    // прав на смены. Нужен только отметке первой смены: сбой — с девяти утра.
+    asLooseDb(createAdminClient())
+      .from<{ day_start_hour: number }>("sales_settings")
+      .select("day_start_hour")
+      .eq("venue_id", venueId)
+      .maybeSingle(),
   ]);
   if (options.error) throw new Error(options.error.message);
   const payrollOptions = options.data as unknown as {
@@ -352,7 +360,9 @@ async function loadScheduleImpl(
   const allShifts = [...own, ...teamRows.map((row) => teamShift(row, venueId))].sort(
     (a, b) => a.starts_at.localeCompare(b.starts_at) || a.id.localeCompare(b.id),
   );
-  const today = dateInZone(new Date(), timezone);
+  // Рабочая дата, как на главной и на станции: ночью первая смена ещё идёт.
+  const dayStartHour = salesSettings.data?.day_start_hour ?? 9;
+  const today = businessDate(new Date(), timezone, dayStartHour);
   const firstShifts = venue.data
     ? await loadFirstShiftIds({
         accountId: venue.data.account_id,
@@ -371,6 +381,7 @@ async function loadScheduleImpl(
     permissions,
     shifts: allShifts,
     firstShiftIds: firstShifts,
+    dayStartHour,
     swaps: swaps.data ?? [],
     candidateTrials: (candidateTrials.data ?? []) as CandidateCalendarTrial[],
     templates: (templates.data?.length ? templates.data : null) ??

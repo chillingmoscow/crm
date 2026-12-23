@@ -123,7 +123,7 @@ export function PayrollPaymentForm({
     ? agencyAmountError(officialNetValue)
     : officialAmountsError(officialNetValue, officialGrossValue);
   const officialTax = officialTaxOf(officialNetValue, officialGrossValue);
-  const total = officialOn ? (officialNetValue ?? 0) : amount;
+  const total = officialOn ? officialNetValue || 0 : amount;
   const valid = officialOn
     ? !officialError && (agencyOn || !!selected[0]?.role_id)
     : selected.length > 0 &&
@@ -401,7 +401,7 @@ export function PayrollPaymentForm({
                     disabled={busy}
                     onChange={(value) => {
                       setOfficialNetValue(value);
-                      if (!grossEdited) setOfficialGrossValue(value === null ? null : officialGrossFromNet(value));
+                      if (!grossEdited) setOfficialGrossValue(value && value > 0 ? officialGrossFromNet(value) : null);
                     }}
                   />
                 )}

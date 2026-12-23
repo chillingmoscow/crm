@@ -171,7 +171,7 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
           </Button>
         </div>
       ) : !data ? (
-        <div aria-busy="true" aria-label="Загружаем настройки" className="flex flex-col gap-5">
+        <div role="status" aria-busy="true" aria-label="Загружаем настройки" className="flex flex-col gap-5">
           {[0, 1].map((i) => (
             <div key={i} className="flex flex-col gap-2">
               <Skeleton className="h-4 w-40" />

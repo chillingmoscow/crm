@@ -18,6 +18,7 @@ import {
 } from "@/lib/finance/official-inbox-data";
 import { countPayoutAlerts, loadPayoutAlerts, type PayoutAlertItem } from "@/lib/finance/payout-inbox-data";
 import type {
+  InboxParts,
   RecurringOccurrenceRow,
   RecurringSchedule,
   RecurringTemplateInput,
@@ -564,24 +565,52 @@ export async function listInbox(): Promise<{
  * зовёт клиент (`useInboxCount`), где кэша запроса нет и он не нужен.
  */
 export async function countInbox(): Promise<number> {
-  return countInboxOnce();
+  const { payments, official, payouts } = await countInboxOnce();
+  return payments + official + payouts;
 }
 
-const countInboxOnce = cache(async (): Promise<number> => {
+/**
+ * То же число по частям и сколько из них срочных — для пункта на главной.
+ * Просроченные считает тот же «сегодня» аккаунта, что и карточка платежа;
+ * сбой этих двух чтений только снимает срочность, пункт остаётся.
+ */
+export async function countInboxParts(): Promise<InboxParts> {
+  const total = await countInboxOnce();
+  const [overdue, urgentPayouts] = await Promise.all([
+    total.payments ? countOverdue() : 0,
+    total.payouts ? countPayoutAlerts(true).catch(() => 0) : 0,
+  ]);
+  return { ...total, overdue, urgentPayouts };
+}
+
+/** Ожидаемые платежи, срок которых (с учётом переноса, `effectiveDueDate`) уже прошёл. */
+async function countOverdue(): Promise<number> {
   const ctx = await getCtx();
   if ("error" in ctx) return 0;
+  const { count, error } = await ctx.supabase
+    .from("finance_recurring_occurrences")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "pending")
+    .or(`and(postponed_to.is.null,due_date.lt.${ctx.today}),postponed_to.lt.${ctx.today}`);
+  if (error) console.error(`[recurring] countOverdue: ${error.message}`);
+  return count ?? 0;
+}
+
+const countInboxOnce = cache(async (): Promise<Pick<InboxParts, "payments" | "official" | "payouts">> => {
+  const ctx = await getCtx();
+  if ("error" in ctx) return { payments: 0, official: 0, payouts: 0 };
   // Страховка от молчащего cron, как в listInbox: счётчик сам порождает
   // наступившие сроки. После первого запуска за день совпадений нет — дёшево.
   const { error: materializeError } = await ctx.supabase.rpc("finance_recurring_materialize_mine");
   if (materializeError) console.error(`[recurring] materialize_mine: ${materializeError.message}`);
-  const [{ count, error }, official, payout] = await Promise.all([
+  const [{ count, error }, official, payouts] = await Promise.all([
     inboxQuery(ctx.supabase, ctx.today, true),
     // Официальная часть и выплаты по плану; без таблицы (выкатка раньше миграции) — 0.
     countOfficialReview().catch(() => 0),
     countPayoutAlerts().catch(() => 0),
   ]);
   if (error) console.error(`[recurring] countInbox: ${error.message}`);
-  return (count ?? 0) + official + payout;
+  return { payments: count ?? 0, official, payouts };
 });
 
 /**

@@ -2,6 +2,8 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { errorText } from "@/lib/actions/error-text";
+import { isRateLimited, linkFailure, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
 import { isPasswordAcceptable, PASSWORD_RULE_TEXT } from "@/lib/auth/password";
 import { translateError } from "@/lib/i18n/translate-error";
 import { queueAcceptedInvitationChats } from "@/lib/people/chat-invites-queue";
@@ -93,7 +95,10 @@ export async function acceptInvitation(
         email_confirm: true,
         user_metadata: { ...meta, needs_password_setup: false },
       });
-      if (setPwError) return { error: translateError(setPwError.message) };
+      if (setPwError) {
+        console.error("[acceptInvitation] set password failed:", setPwError);
+        return { error: errorText(translateError(setPwError.message), "Не удалось сохранить пароль. Попробуйте ещё раз.") };
+      }
     }
   } else {
     // Правило — только для нового пароля: старый пароль входящего проверяет сам вход.
@@ -109,7 +114,8 @@ export async function acceptInvitation(
         user_metadata: { invited_via: "custom_flow" },
       });
     if (createError || !created?.user) {
-      return { error: createError ? translateError(createError.message) : "Не удалось создать пользователя" };
+      console.error("[acceptInvitation] create user failed:", createError);
+      return { error: errorText(translateError(createError?.message), "Не удалось создать аккаунт. Попробуйте ещё раз.") };
     }
     userId = created.user.id;
   }
@@ -124,13 +130,19 @@ export async function acceptInvitation(
     password,
   });
   if (signInError) {
+    // Лимит попыток и сбой связи — не повод говорить о неверном пароле.
+    if (isRateLimited(signInError)) return { error: RATE_LIMIT_MESSAGE };
+    if (linkFailure(signInError) === "retry") {
+      return { error: "Не удалось войти. Попробуйте ещё раз через минуту." };
+    }
     // Для existing user'а с неправильным паролем — понятный текст.
     if (existing) {
       return {
         error: "Этот email уже зарегистрирован. Если это вы — введите свой существующий пароль или восстановите его через «Забыли пароль?» на странице входа.",
       };
     }
-    return { error: translateError(signInError.message) };
+    console.error("[acceptInvitation] sign-in failed:", signInError);
+    return { error: errorText(translateError(signInError.message), "Аккаунт создан, но войти не получилось. Попробуйте ещё раз с тем же паролем.") };
   }
 
   // 4. Принимаем ВСЕ pending-invitations этого email (multi-tenant

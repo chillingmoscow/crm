@@ -101,16 +101,27 @@ export function LinkExpired({
   );
 }
 
-/** Ссылку не удалось проверить (нет связи, много попыток): её можно открыть ещё раз. */
-export function LinkCheckFailed() {
+/**
+ * Ссылку не удалось проверить (нет связи, много попыток): её можно открыть ещё
+ * раз. `href` — адрес ссылки, если проверял её сервер; без него страница
+ * проверяет ссылку сама, и хватает обновить её.
+ */
+export function LinkCheckFailed({ href }: { href?: string }) {
   return (
     <LinkExpired
       title="Не удалось проверить ссылку"
       description="Проверьте интернет и попробуйте ещё раз через минуту. Ссылка из письма ещё может работать."
     >
-      <Button className="w-full" onClick={() => window.location.reload()}>
-        Попробовать ещё раз
-      </Button>
+      {href ? (
+        // Обычная ссылка, а не Link: одноразовый адрес нельзя подгружать заранее.
+        <Button asChild className="w-full">
+          <a href={href}>Попробовать ещё раз</a>
+        </Button>
+      ) : (
+        <Button className="w-full" onClick={() => window.location.reload()}>
+          Попробовать ещё раз
+        </Button>
+      )}
     </LinkExpired>
   );
 }

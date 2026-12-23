@@ -18,6 +18,9 @@ export const metadata: Metadata = {
   // добавляет «— Sheerly». Страница без своего title получает default.
   title: { template: "%s — Sheerly", default: "Sheerly" },
   description: "Корпоративная платформа управления заведениями",
+  // Значок вкладки: без него браузер просил /favicon.ico, получал 404 и рисовал пустой лист.
+  // `icons` отменяет ссылку на apple-icon.tsx, поэтому она названа здесь же.
+  icons: { icon: { url: "/icon.svg", type: "image/svg+xml" }, apple: "/apple-icon" },
   // iOS PWA: даёт standalone-режим и корректный заголовок на экране
   // «Домой». Без этого Web Push на iPhone не работает (нужна установка).
   appleWebApp: {

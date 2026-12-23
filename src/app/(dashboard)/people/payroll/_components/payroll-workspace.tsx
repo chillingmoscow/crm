@@ -373,7 +373,7 @@ export function PayrollWorkspace({
       .reduce((sum, a) => sum + Number(a.salary), 0),
   }));
   const dailyMax = Math.max(...daily.map((d) => d.value), 1);
-  // Ещё не наступившие дни на графике не рисуем: это не ноль, а отсутствие данных.
+  // Ещё не наступившие дни без сумм на графике не рисуем: это не ноль, а отсутствие данных.
   const drawn = drawnDays(daily, month, data.asOfDate);
   const chartPoints = daily
     .slice(0, drawn)

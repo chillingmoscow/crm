@@ -212,7 +212,7 @@ export function StoreDrawer({
 
           <DrawerSection title="История изменений">
             {!current ? (
-              <div className="space-y-3" aria-busy="true" aria-label="Загружаем историю">
+              <div className="space-y-3" role="status" aria-busy="true" aria-label="Загружаем историю">
                 {[0, 1].map((i) => (
                   <div key={i} className="h-12 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
                 ))}

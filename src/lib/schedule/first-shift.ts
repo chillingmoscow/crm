@@ -2,6 +2,7 @@
  * «Первая смена» — отметка в графике и на станции, чтобы команда встретила
  * нового человека. Чистый модуль без React и Next.
  */
+import { businessDate } from "../sales/time.ts";
 import { addDays, dateInZone } from "./utils.ts";
 
 /**
@@ -49,4 +50,19 @@ export function firstShiftIds({ shifts, employment, today, timezone }: {
       return date >= today && employment.get(shift.personId)! >= addDays(date, -NEWCOMER_DAYS);
     })
     .map((shift) => shift.id);
+}
+
+/**
+ * Подпись отметки. «Сегодня» — рабочий день заведения, как на главной и на
+ * станции: в час ночи ещё идёт вчерашняя смена, а завтрашняя — не «сегодня».
+ */
+export function firstShiftLabel({ startsAt, now, timezone, dayStartHour }: {
+  startsAt: string;
+  now: Date;
+  timezone: string;
+  dayStartHour: number;
+}): string {
+  return dateInZone(startsAt, timezone) === businessDate(now, timezone, dayStartHour)
+    ? "Сегодня первая смена"
+    : "Первая смена";
 }

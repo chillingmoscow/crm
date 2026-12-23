@@ -52,7 +52,7 @@ export function TransactionHistory({
     );
   if (!result)
     return (
-      <div aria-busy="true" aria-label="Загружаем историю" className="flex flex-col gap-2">
+      <div role="status" aria-busy="true" aria-label="Загружаем историю" className="flex flex-col gap-2">
         <Skeleton className="h-4 w-24" />
         <Skeleton className="h-16 rounded-[14px]" />
         <Skeleton className="h-16 rounded-[14px]" />

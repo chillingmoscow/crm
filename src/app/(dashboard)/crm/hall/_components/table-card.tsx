@@ -14,6 +14,7 @@ import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, t
 import { hookahMixText } from "@/lib/hall/hookah";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
+import { statusTone } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
@@ -451,13 +452,13 @@ function CardBody({ model, onOpen, reason }: {
             <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} companions={main.companions} />
           )}
           {/* На планшете карточка уже: время переносится на вторую строку, а не обрезается. С
-              пожеланиями на неё нет места (тело 92 px) — строка одна. */}
-          <p className={cn("text-[13px] leading-snug text-muted-foreground", main.wishes ? "truncate" : "line-clamp-2")}>{meta}</p>
+              пожеланиями тело 92 px вмещает её только при плотных строках. */}
+          <p className={cn("line-clamp-2 text-[13px] text-muted-foreground", main.wishes ? "leading-tight" : "leading-snug")}>{meta}</p>
         </div>
       </div>
       {main.wishes && (
         // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
-        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
+        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-tight text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
           <span className="truncate">{main.wishes}</span>
         </p>
@@ -478,6 +479,8 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
   onRowMenu?: (e: MouseEvent, r: HallDayReservation) => void;
 }) {
   const all = model.main ? [model.main, ...model.others] : model.others;
+  // Время вышло, а стол вот-вот нужен следующим: срочно у каждой засидевшейся компании, не только у первой.
+  const overUrgent = statusTone("over", { nextStartMin: model.following?.startMin ?? null, nowMin }) === "danger";
   const shown = all.length > 2 ? all.slice(0, 1) : all;
   const rest = all.slice(shown.length);
   return (
@@ -505,7 +508,7 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
               </span>
               <span className="block text-xs leading-tight tabular-nums text-muted-foreground">
                 {partyText(r)}, {timer ? (
-                  <span className={cn((timer.ending || timer.over) && WARN_TEXT, timer.over && model.tone === "danger" && "text-destructive")}>
+                  <span className={cn(timer.over && overUrgent ? "text-destructive" : (timer.ending || timer.over) && WARN_TEXT)}>
                     {since}–{timer.until}
                   </span>
                 ) : `с ${since}`}

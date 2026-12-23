@@ -13,7 +13,7 @@ import { INVENTORY_STATUS_LABEL } from "@/components/shared/inventory-status-bad
 import { STATUSES as CANDIDATE_STATUSES } from "@/lib/candidates/types";
 import { formatMoney } from "@/lib/format/amount";
 import { formatDateCell } from "@/lib/format/date";
-import { docNumber } from "@/lib/format/number";
+import { docNumber, withoutNumberSign } from "@/lib/format/number";
 import { mediaUrl } from "@/lib/storage/media";
 import type { PaletteGroup, PaletteHit, PaletteSearchResult } from "./types";
 
@@ -190,7 +190,7 @@ async function searchGuests(db: LooseDb, venueId: VenueLookup, query: string): P
 }
 
 async function searchActs(db: LooseDb, query: string, perms: Set<string>): Promise<PaletteHit[]> {
-  const term = likeTerm(query.replace(/^№\s*/, ""));
+  const term = likeTerm(withoutNumberSign(query));
   if (!term) return [];
   const { data, error } = await db
     .from<Array<{ id: string; document_number: string | null; invoice_date: string | null; status: string; comment: string | null }>>(

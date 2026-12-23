@@ -5,11 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/client";
-import { isRateLimited, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
+import { isRateLimited, linkFailure, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
 import { safeAuthRedirectPath } from "@/lib/auth/redirects";
 import { Button } from "@/components/ui/button";
 import { useAuthLeave } from "../_components/auth-shell";
-import { AuthLoading, LinkExpired } from "../_components/auth-ui";
+import { AuthLoading, LinkCheckFailed, LinkExpired } from "../_components/auth-ui";
 import { NewPasswordForm } from "../_components/new-password-form";
 
 function mapSupabaseError(error: { message: string; status?: number; code?: string }) {
@@ -24,7 +24,7 @@ function mapSupabaseError(error: { message: string; status?: number; code?: stri
 function SetPasswordContent() {
   const searchParams = useSearchParams();
   const leave = useAuthLeave();
-  const [link, setLink] = useState<"checking" | "ready" | "expired">("checking");
+  const [link, setLink] = useState<"checking" | "ready" | "expired" | "retry">("checking");
   const [email, setEmail] = useState<string | null>(null);
   const failed = searchParams.has("error");
 
@@ -35,12 +35,18 @@ function SetPasswordContent() {
     let mounted = true;
     const check = async () => {
       const supabase = createClient();
-      const { data } = await supabase.auth.getSession();
+      const { data, error } = await supabase.auth.getSession();
       if (!mounted) return;
+      if (error && linkFailure(error) === "retry") {
+        setLink("retry");
+        return;
+      }
       setEmail(data.session?.user.email ?? null);
       setLink(data.session ? "ready" : "expired");
     };
-    void check();
+    void check().catch(() => {
+      if (mounted) setLink("retry");
+    });
     return () => {
       mounted = false;
     };
@@ -71,6 +77,7 @@ function SetPasswordContent() {
       </LinkExpired>
     );
   }
+  if (link === "retry") return <LinkCheckFailed />;
   if (link === "checking") return <AuthLoading label="Проверяем приглашение" />;
 
   return (

@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { getActiveFinanceLegalEntityId } from "@/lib/finance/active-legal-entity";
 import { listBankAccounts } from "@/lib/finance/bank-accounts";
 import { listFinanceCategories } from "@/lib/finance/categories";
-import { countInbox } from "@/lib/finance/recurring";
+import { countInboxParts } from "@/lib/finance/recurring";
 import {
   comparisonWindows,
   formatChange,
@@ -101,7 +101,7 @@ export default async function FinanceDashboardPage({
 
   const sp = await searchParams;
 
-  const [{ rows: legalEntities }, { rows: venues }, cookieLegalEntityId, scale, timeZone, inboxCount] =
+  const [{ rows: legalEntities }, { rows: venues }, cookieLegalEntityId, scale, timeZone, inboxParts] =
     await Promise.all([
       listLegalEntities(),
       listAccountVenues({ liveOnly: true }),
@@ -109,7 +109,7 @@ export default async function FinanceDashboardPage({
       getActiveAccountAmountRoundingScale(),
       getActiveAccountTimezone(),
       // Строка «N платежей ждут разбора» — тем, кто может разобрать.
-      canCreate ? countInbox().catch(() => 0) : Promise.resolve(0),
+      canCreate ? countInboxParts().catch(() => null) : null,
     ]);
 
   // «Сегодня» — в поясе аккаунта, а не сервера (на проде он в UTC): иначе с
@@ -237,7 +237,7 @@ export default async function FinanceDashboardPage({
               : []
           }
         >
-          <InboxPlaque count={inboxCount} />
+          {inboxParts && <InboxPlaque parts={inboxParts} />}
           {/* На телефоне под «На счетах» — доходы и расходы парой, поток отдельной
               строкой: три миллионные суммы в ряд упираются в край экрана. */}
           <MetricStrip
@@ -333,7 +333,7 @@ export default async function FinanceDashboardPage({
                       ))}
                       {flow.rest ? (
                         <CategoryBar
-                          label={`Остальные ${countRu(flow.rest.categories, "статья", "статьи", "статей")}`}
+                          label={`Ещё ${countRu(flow.rest.categories, "статья", "статьи", "статей")}`}
                           amount={flow.rest.amount}
                           count={flow.rest.count}
                           share={flow.rest.share}

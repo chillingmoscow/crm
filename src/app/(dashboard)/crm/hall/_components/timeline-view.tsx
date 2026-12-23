@@ -202,16 +202,26 @@ export function TimelineView() {
   // Открыли таймлайн или другой день — прокрутить к «сейчас» (к первому резерву). Один раз на
   // день: фоновые обновления и ход часов прокрутку не трогают, иначе она вырывалась бы из-под пальца.
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const opening = useRef({ bars: barsByTable, nowMin, isToday, range });
   opening.current = { bars: barsByTable, nowMin, isToday, range };
   const empty = scope.tables.length === 0;
   useLayoutEffect(() => {
-    const el = scrollRef.current;
-    const lane = trackRef.current;
-    if (!el || !lane) return;
-    const o = opening.current;
-    el.scrollLeft = openScrollLeft([...o.bars.values()].flat(), o.nowMin, o.isToday, o.range, lane.clientWidth);
+    const open = () => {
+      const el = scrollRef.current;
+      const lane = trackRef.current;
+      if (!el || !lane) return;
+      const o = opening.current;
+      el.scrollLeft = openScrollLeft([...o.bars.values()].flat(), o.nowMin, o.isToday, o.range, lane.clientWidth);
+      if (headRef.current) headRef.current.scrollLeft = el.scrollLeft;
+    };
+    open();
+    // Повернули планшет: горизонтально прокрутки не было, вертикально открылось бы начало дня.
+    const narrow = window.matchMedia("(max-width: 1023.98px)");
+    const onTurn = () => narrow.matches && open();
+    narrow.addEventListener("change", onTurn);
+    return () => narrow.removeEventListener("change", onTurn);
   }, [day.businessDate, empty]);
 
   if (empty) {
@@ -219,10 +229,11 @@ export function TimelineView() {
   }
 
   return (
-    <div ref={scrollRef} data-hall-scroll className={cn("min-w-0 rounded-lg border bg-card max-lg:overflow-x-auto", LABEL_VAR)}>
-      <div className="relative max-lg:min-w-[720px]">
-        {/* Шапка с часами закреплена к окну (на широком экране таймлайн сам не прокручивается). */}
-        <div className="grid grid-cols-[var(--tl-label)_1fr] rounded-t-lg border-b bg-card lg:sticky lg:top-0 lg:z-20">
+    <div className={cn("min-w-0 rounded-lg border bg-card", LABEL_VAR)}>
+      {/* Шапка с часами закреплена к окну. Уже 1024px столы прокручиваются вбок, а «липкое»
+          внутри прокрутки к окну не липнет, — поэтому шапка снаружи и едет вслед за столами. */}
+      <div ref={headRef} className="sticky top-0 z-20 rounded-t-lg max-lg:overflow-hidden">
+        <div className="grid grid-cols-[var(--tl-label)_1fr] rounded-t-lg border-b bg-card max-lg:min-w-[720px]">
           <div className="border-r bg-card max-lg:sticky max-lg:left-0 max-lg:z-20" />
           <div ref={trackRef} className="relative h-9" aria-hidden>
             {hours.map((h) => (
@@ -232,7 +243,7 @@ export function TimelineView() {
                   "absolute top-2.5 -translate-x-1/2 text-xs tabular-nums text-muted-foreground",
                   // Подпись часа под отметкой «сейчас» закрыта ею — убираем, чтобы не торчала по краям.
                   // Левый край оси не подписываем: подпись легла бы на колонку столов.
-                  (h === range.from || (nowVisible && Math.abs(h - nowMin) < 45)) && "invisible",
+                  (h === range.from || (nowVisible && Math.abs(h - nowMin) < 55)) && "invisible",
                 )}
                 style={{ left: `${pct(h, range)}%` }}
               >
@@ -249,10 +260,19 @@ export function TimelineView() {
             )}
           </div>
         </div>
+      </div>
 
+      <div
+        ref={scrollRef}
+        data-hall-scroll
+        className="rounded-b-lg max-lg:overflow-x-auto"
+        onScroll={(e) => {
+          if (headRef.current) headRef.current.scrollLeft = e.currentTarget.scrollLeft;
+        }}
+      >
         <div
           key={hall.hallIds?.join(",") ?? "all"}
-          className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0"
+          className="relative overflow-clip rounded-b-lg max-lg:min-w-[720px] [&>div:last-child>div:last-child>*]:border-b-0"
           role="list"
           aria-label="Столы и резервы по времени"
           onContextMenu={onBarMenu}
@@ -417,10 +437,10 @@ const TimelineRow = memo(function TimelineRow({
         )}
         {cashierFrom !== null && cashierLabel && nowMin > cashierFrom && (
           <span
-            className="pointer-events-none absolute inset-y-2 z-0 flex items-center overflow-hidden whitespace-nowrap rounded-md border border-dashed border-foreground/25 px-2 text-xs text-muted-foreground"
+            className="pointer-events-none absolute inset-y-2 z-0 flex items-center overflow-clip whitespace-nowrap rounded-md border border-dashed border-foreground/25 px-2 text-xs text-muted-foreground"
             style={{ ...CASHIER_STYLE, left: `${pct(cashierFrom, range)}%`, width: `${pct(nowMin, range) - pct(cashierFrom, range)}%` }}
           >
-            <span className="truncate">{cashierLabel}</span>
+            <span className="min-w-0 truncate max-lg:sticky max-lg:left-[calc(var(--tl-label)+8px)]">{cashierLabel}</span>
           </span>
         )}
         {bars.map((bar, i) => (
@@ -532,11 +552,11 @@ function Bar({
       <span className="relative z-[1] inline-flex min-w-0 items-center max-lg:sticky max-lg:left-[calc(var(--tl-label)+10px)]">
         {icon && <span className="mr-1 inline-flex shrink-0 [&_svg]:size-3">{icon}</span>}
         <span className="min-w-0 truncate">{label}</span>
+        {/* Мероприятие — на каждом его столе. Едет вместе с именем, иначе имя легло бы на пометку. */}
+        {/* Без своей подсказки (у плашки — своя, там и «Мероприятие»); ужимается первой — имя гостя
+            остаётся читаемым, на короткой плашке от пометки остаётся значок. */}
+        {event && <EventMark tip={false} icon className="ml-1.5 min-w-0 [flex-shrink:999]" />}
       </span>
-      {/* Мероприятие — на каждом его столе. */}
-      {/* Без своей подсказки (у плашки — своя, там и «Мероприятие»); ужимается первой — имя гостя
-          остаётся читаемым, на короткой плашке от пометки остаётся значок. */}
-      {event && <EventMark tip={false} icon className="relative z-[1] ml-1.5 min-w-0 [flex-shrink:999]" />}
       {box.over > 0 && <span aria-hidden className="absolute inset-y-0 right-0" style={{ ...overStyle(bar), width: `${box.over}%` }} />}
       {bar.cut && <span aria-hidden className="absolute inset-y-0 right-0 w-0.5 bg-foreground/50" />}
     </>

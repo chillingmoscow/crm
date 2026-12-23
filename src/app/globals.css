@@ -210,6 +210,10 @@
   body {
     overflow-x: hidden;
   }
+  /* Пока внизу висит полоса «Сохранить», поле в фокусе встаёт над ней, а не под неё. */
+  html:has([data-save-bar]) {
+    scroll-padding-bottom: 8rem;
+  }
   /* Вырез и полоса «домой» (viewport-fit=cover, app/layout.tsx): страница
      рисуется до краёв экрана, а содержимое отступает от них. На телефоне в
      альбомной ориентации это поля под вырезом слева и справа, снизу — полоса
@@ -1579,7 +1583,7 @@ input:-webkit-autofill {
   opacity: 0.5;
 }
 .kb-mobile-fullsheet-item-danger {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 /* Чип цвета в строке листа: квадрат с буквой «А». Текст — буква в цвете;
  * фон — залитый квадрат. */
@@ -1692,7 +1696,7 @@ input:-webkit-autofill {
 }
 .bn-menu-dropdown.bn-drag-handle-menu .bn-kb-menu-item-destructive,
 .bn-menu-dropdown.bn-drag-handle-menu .bn-kb-menu-item-destructive svg {
-  color: hsl(var(--destructive)) !important;
+  color: hsl(var(--destructive-text)) !important;
 }
 
 /* ── Color picker submenu (frame 08 · GkjMx) ───────────────────────
@@ -1891,7 +1895,7 @@ input:-webkit-autofill {
 }
 .kb-file-panel-error {
   font-size: 12px;
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 
 /* Upload progress overlay в empty-state блока: показывается пока
@@ -2310,12 +2314,12 @@ button.kb-gallery-menu-item {
   outline: none;
 }
 .kb-gallery-menu-item.is-destructive {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-gallery-menu-item.is-destructive:hover,
 .kb-gallery-menu-item.is-destructive:focus-visible {
   background-color: hsl(var(--destructive) / 0.1);
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-gallery-menu-icon {
   display: inline-flex;
@@ -4191,7 +4195,7 @@ button.kb-gallery-menu-item {
 .kb-collection-settings-nav-row.text-destructive,
 .kb-collection-column-menu-row.text-destructive svg,
 .kb-collection-settings-nav-row.text-destructive svg {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-collection-column-menu-separator {
   height: 1px;

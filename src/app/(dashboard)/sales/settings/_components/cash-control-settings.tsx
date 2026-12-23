@@ -61,6 +61,7 @@ function Form({
     const problems = {
       threshold:
         threshold === null ||
+        !Number.isFinite(threshold) ||
         Math.abs(threshold * 100 - Math.round(threshold * 100)) > 0.000001
           ? "Укажите сумму, не больше двух знаков после запятой"
           : undefined,

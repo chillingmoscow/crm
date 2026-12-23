@@ -28,15 +28,16 @@ export function collectChangeIds(
   return ids;
 }
 
-/** Копия `details`, где id поля `field` заменены названиями. */
+/** Копия `details`, где id поля `field` заменены названиями. Без `names`
+ *  (названия не прочитались) `details` остаётся как есть: удалённым не называем. */
 export function resolveChangeIds(
   details: Record<string, unknown>,
   field: string,
-  names: Map<string, string>,
+  names: Map<string, string> | null | undefined,
   missing: string,
 ): Record<string, unknown> {
   const changes = changesOf(details);
-  if (!changes.some((c) => c.field === field)) return details;
+  if (!names || !changes.some((c) => c.field === field)) return details;
   const label = (v: unknown) => (typeof v === "string" && v ? (names.get(v) ?? missing) : v);
   return {
     ...details,

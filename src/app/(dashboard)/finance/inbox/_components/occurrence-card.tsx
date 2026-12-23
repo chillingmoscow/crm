@@ -15,7 +15,7 @@ import { AmountInput } from "@/components/finance/amount-input";
 import { CategoryPicker } from "@/components/finance/category-picker";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { postOccurrence, postponeOccurrence, skipOccurrence } from "@/lib/finance/recurring";
-import { overdueDays } from "@/lib/finance/recurring-schedule";
+import { effectiveDueDate, overdueDays } from "@/lib/finance/recurring-schedule";
 import { formatAmount, type AmountRoundingScale } from "@/lib/format/amount";
 import { formatDateCell, formatDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -105,7 +105,7 @@ export function OccurrenceCard({
   const [postponeOpen, setPostponeOpen] = useState(false);
 
   const locked = !canResolve || busy !== null;
-  const overdue = overdueDays(occurrence.due_date, today);
+  const overdue = overdueDays(effectiveDueDate(occurrence), today);
   const typeLabel = occurrence.type === "income" ? "Доход" : "Расход";
   const hintAmount = formatAmount(Number(occurrence.amount), amountRoundingScale);
 
@@ -218,6 +218,7 @@ export function OccurrenceCard({
         <div className="space-y-0.5 break-words text-[13px] text-muted-foreground">
           <p>
             {typeLabel}, срок {formatDateCell(occurrence.due_date)}
+            {occurrence.postponed_to ? `, перенесён на ${formatDateCell(occurrence.postponed_to)}` : null}
             {overdue > 0 ? (
               <span className="font-medium text-destructive">
                 {" "}

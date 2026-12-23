@@ -29,6 +29,20 @@ export function linkFailure(
 }
 
 /**
+ * Адрес ссылки из письма на нашем сайте с её параметрами: для экрана «Не удалось
+ * проверить ссылку» и для кнопки повтора на нём. Пустые параметры не пишем.
+ */
+export function confirmLinkPath(
+  path: "/auth/confirm" | "/auth/confirm-retry",
+  params: { token_hash?: string | null; type?: string | null; next?: string | null },
+): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
+  const search = query.toString();
+  return search ? `${path}?${search}` : path;
+}
+
+/**
  * Страница, которая объяснит, что делать с неработающей ссылкой из письма.
  * `null` — своей страницы нет, на вход.
  */

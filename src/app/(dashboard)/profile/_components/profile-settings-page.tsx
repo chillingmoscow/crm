@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -61,6 +61,16 @@ const schema = z.object({
 });
 
 type FormValues = z.infer<typeof schema>;
+
+/** Обязательные поля в порядке на странице. */
+const REQUIRED_FIELDS = ["first_name", "last_name", "gender"] as const;
+
+/** Показать поле: «Сохранить» внизу экрана, а поле может быть выше и не видно. */
+function showField(id: string) {
+  const control = document.getElementById(id);
+  control?.focus({ preventScroll: true });
+  control?.scrollIntoView({ block: "center" });
+}
 
 function formValues(profile: OwnProfile): FormValues {
   return {
@@ -196,6 +206,9 @@ export function ProfileSettingsPage({
   const { register, handleSubmit, control, reset, formState: { errors } } =
     useForm<FormValues>({
       resolver: zodResolver(schema),
+      // Первое поле с ошибкой показывает onInvalid: «Пол» — список, сам он
+      // фокус от формы не получает.
+      shouldFocusError: false,
       defaultValues: formValues(profile),
     });
 
@@ -241,12 +254,24 @@ export function ProfileSettingsPage({
   const displayName =
     [profile.first_name, profile.last_name].filter(Boolean).join(" ") || email;
 
+  // Второй Enter до перерисовки: `isPending` ещё старый, поэтому флаг — в ref.
+  const savingRef = useRef(false);
+
+  const onInvalid = (invalid: FieldErrors<FormValues>) => {
+    const first = REQUIRED_FIELDS.find((name) => invalid[name]);
+    if (first) showField(first);
+    toast.error("Профиль не сохранён. Заполните обязательные поля.");
+  };
+
   const onSave = (values: FormValues) => {
+    if (savingRef.current) return;
     // Старое значение в другом формате не мешает сохранить остальное.
     if ((values.phone ?? "") !== (saved.phone ?? "") && !isPhoneComplete(values.phone)) {
+      showField("phone");
       toast.error(PHONE_INCOMPLETE);
       return;
     }
+    savingRef.current = true;
     startTransition(async () => {
       const result = await updateOwnProfile({
         first_name:  values.first_name,
@@ -256,6 +281,8 @@ export function ProfileSettingsPage({
         gender:      values.gender as Gender,
         birth_date:  values.birth_date || null,
         address:     values.address || null,
+      }).finally(() => {
+        savingRef.current = false;
       });
       if (result.error) { toast.error(errorText(result.error, "Не удалось сохранить профиль. Попробуйте ещё раз.")); return; }
       // Поправленное, пока шло сохранение, остаётся в полях как новое изменение.
@@ -396,7 +423,7 @@ export function ProfileSettingsPage({
       )}
 
       <form
-        onSubmit={handleSubmit(onSave)}
+        onSubmit={handleSubmit(onSave, onInvalid)}
         className="flex w-full flex-col gap-5"
       >
         {/* Личные данные с фото */}
@@ -630,7 +657,7 @@ export function ProfileSettingsPage({
         <SaveBar
           dirty={dirty}
           saving={isPending}
-          onSave={() => void handleSubmit(onSave)()}
+          onSave={() => void handleSubmit(onSave, onInvalid)()}
           onReset={() => reset(saved)}
         />
       </form>

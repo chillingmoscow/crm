@@ -32,13 +32,13 @@ function format(d: Date, opts: Intl.DateTimeFormatOptions, timeZone?: string | n
 }
 
 /** Дата в поясе заведения: «30 ноя». */
-export function venueDay(iso: string, timeZone?: string | null): string {
+export function venueDay(iso: string, timeZone?: string | null, now: Date = new Date()): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   try {
-    return formatDateCell(at, timeZone ?? undefined) ?? "";
+    return formatDateCell(at, timeZone ?? undefined, { now }) ?? "";
   } catch {
-    return formatDateCell(at) ?? "";
+    return formatDateCell(at, undefined, { now }) ?? "";
   }
 }
 
@@ -47,8 +47,8 @@ export function venueTime(iso: string, timeZone?: string | null, now: Date = new
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   const time = format(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, timeZone);
-  const day = venueDay(iso, timeZone);
-  return day === venueDay(now.toISOString(), timeZone) ? time : `${day}, ${time}`;
+  const day = venueDay(iso, timeZone, now);
+  return day === venueDay(now.toISOString(), timeZone, now) ? time : `${day}, ${time}`;
 }
 
 /**
@@ -92,12 +92,14 @@ export function guestReadProgress(
  * Строки о статистике клиентов Quick Resto в настройках гостей: даты регистрации и чеки.
  * `clients` — клиентов в последнем сохранённом чтении базы. Пусто — сборка базы раньше 475.
  */
-export function guestQrStatsLines(stats: QrStats | undefined, clients: number, timeZone?: string | null): string[] {
+export function guestQrStatsLines(
+  stats: QrStats | undefined, clients: number, timeZone?: string | null, now: Date = new Date(),
+): string[] {
   if (!stats) return [];
   const dates = `Даты регистрации: прочитано ${n(stats.dated)}${clients > 0 ? ` из ${n(clients)}` : ""}`;
   let checks: string;
   if (stats.checksFullAt) {
-    checks = `Чеки: полный проход завершён ${venueDay(stats.checksFullAt, timeZone)}`;
+    checks = `Чеки: полный проход завершён ${venueDay(stats.checksFullAt, timeZone, now)}`;
   } else if (stats.checksPhase === "backfill" && (stats.checksRead ?? 0) > 0) {
     checks = `Чеки: идёт полный проход, прочитано строк ${n(stats.checksRead ?? 0)}`;
   } else if (stats.checksPhase) {

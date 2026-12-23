@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { expiredLinkPath } from "@/lib/auth/auth-errors";
+import { expiredLinkPath, linkFailure } from "@/lib/auth/auth-errors";
 import { safeAuthRedirectPath } from "@/lib/auth/redirects";
 
 export async function GET(request: Request) {
@@ -27,6 +27,12 @@ export async function GET(request: Request) {
 
     if (!error) {
       return NextResponse.redirect(new URL(next, baseUrl).toString());
+    }
+
+    // Повторить обмен кода нельзя: библиотека входа стирает его пару и при сбое
+    // связи. Поэтому не кнопка «ещё раз», а вход с другим объяснением.
+    if (linkFailure(error) === "retry") {
+      return NextResponse.redirect(new URL("/login?error=link_check_failed", baseUrl).toString());
     }
   }
 

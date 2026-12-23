@@ -679,44 +679,50 @@ export function PayrollJournal({
                   Изменения состояния бонусной операции сохраняются в истории записи.
                 </p>
               )}
-                <section className="space-y-3 border-t pt-4">{Boolean(detail?.photos.length) && <h3 className="text-xs font-medium text-muted-foreground">Фотографии</h3>}
+                {!detail && !error ? (
+                  <section role="status" aria-label="Загружаем фотографии" className="border-t pt-4">
+                    <Skeleton className="h-12 w-full rounded-lg" />
+                  </section>
+                ) : (
+                  <section className="space-y-3 border-t pt-4">{Boolean(detail?.photos.length) && <h3 className="text-xs font-medium text-muted-foreground">Фотографии</h3>}
 
-                <div className={detail?.photos.length ? style.photos : undefined}>
-                  {detail?.photos.map((p) => (
-                    <button type="button" key={p.id} aria-label={`Открыть фотографию ${p.name}`} onClick={() => setPhotoPreview(p)}>
-                      <Image
-                        src={p.url}
-                        alt={p.name}
-                        width={150}
-                        height={150}
-                        unoptimized
+                  <div className={detail?.photos.length ? style.photos : undefined}>
+                    {detail?.photos.map((p) => (
+                      <button type="button" key={p.id} aria-label={`Открыть фотографию ${p.name}`} onClick={() => setPhotoPreview(p)}>
+                        <Image
+                          src={p.url}
+                          alt={p.name}
+                          width={150}
+                          height={150}
+                          unoptimized
+                        />
+                      </button>
+                    ))}
+                  {canWrite && !selected.deleted_at && (
+                    <label className={`${style.upload} ${detail?.photos.length ? style.addPhoto : ""}`}>
+                      {detail?.photos.length ? <Plus size={24} /> : <><Camera size={17} />Прикрепить фотографию</>}
+                      <input
+                        type="file"
+                        aria-label="Прикрепить фотографию"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={busy}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f)
+                            void run(async () => {
+                              const form = new FormData();
+                              form.set("file", f);
+                              unwrapAction(await uploadPayrollPhoto(selected.id, form));
+                              await reloadDetail();
+                            });
+                          e.target.value = "";
+                        }}
                       />
-                    </button>
-                  ))}
-                {canWrite && !selected.deleted_at && (
-                  <label className={`${style.upload} ${detail?.photos.length ? style.addPhoto : ""}`}>
-                    {detail?.photos.length ? <Plus size={24} /> : <><Camera size={17} />Прикрепить фотографию</>}
-                    <input
-                      type="file"
-                      aria-label="Прикрепить фотографию"
-                      accept="image/jpeg,image/png,image/webp"
-                      disabled={busy}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f)
-                          void run(async () => {
-                            const form = new FormData();
-                            form.set("file", f);
-                            unwrapAction(await uploadPayrollPhoto(selected.id, form));
-                            await reloadDetail();
-                          });
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
+                    </label>
+                  )}
+                  </div>
+                  </section>
                 )}
-                </div>
-                </section>
               </TabsContent>
               <TabsContent value="history" className="space-y-2">
                 {!detail && !error && <RecordsSkeleton label="Загружаем историю" />}

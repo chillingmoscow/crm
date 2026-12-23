@@ -13,6 +13,7 @@ import { CounterpartyGroupSelect } from "@/components/finance/counterparty-group
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError, isAmountInvalid } from "@/lib/format/amount-expression";
 import { AddressInput } from "@/components/org/address-input";
 import { InnInput } from "@/components/org/inn-input";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -81,7 +82,7 @@ function toPatch(form: FormState): CounterpartyFormInput {
     is_supplier: form.is_supplier,
     status: form.status,
     payment_delay_days: form.payment_delay_days.trim() === "" ? null : Number(form.payment_delay_days),
-    min_order_amount: form.min_order_amount,
+    min_order_amount: isAmountInvalid(form.min_order_amount) ? null : form.min_order_amount,
     order_weekdays: form.order_weekdays,
     delivery_weekdays: form.delivery_weekdays,
     contacts: form.contacts,
@@ -110,7 +111,10 @@ function errorField(
 
 /** Состояние формы для сравнения «есть ли правки»: без пробелов по краям. */
 function snapshot(form: FormState): string {
-  return JSON.stringify(form, (_key, value) => (typeof value === "string" ? value.trim() : value));
+  return JSON.stringify(form, (_key, value) =>
+    // JSON пишет NaN как null: непрочитанная сумма выглядела бы как «ничего не меняли».
+    typeof value === "string" ? value.trim() : isAmountInvalid(value) ? "NaN" : value,
+  );
 }
 
 /**
@@ -142,6 +146,12 @@ export function CounterpartyRequisites({
 
   const dirty = snapshot(form) !== snapshot(initial);
   const nameMissing = !form.name.trim();
+  // Скрытое поле (отметку «Поставщик» сняли) сохранение не держит.
+  const blocked = nameMissing
+    ? "Укажите название контрагента"
+    : form.is_supplier
+      ? amountsError(form.min_order_amount)
+      : null;
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setServerError(null);
@@ -149,7 +159,7 @@ export function CounterpartyRequisites({
   };
 
   async function save(): Promise<boolean> {
-    if (nameMissing) return false;
+    if (blocked) return false;
     setSaving(true);
     setServerError(null);
     try {
@@ -220,7 +230,7 @@ export function CounterpartyRequisites({
       className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!readOnly && dirty && !saving && !nameMissing) void save();
+        if (!readOnly && dirty && !saving && !blocked) void save();
       }}
     >
       {/* Enter в поле сохраняет форму; видимая кнопка — в полосе. */}
@@ -233,7 +243,7 @@ export function CounterpartyRequisites({
           setForm(initial);
           setServerError(null);
         }}
-        blocked={!readOnly && dirty && nameMissing ? "Укажите название контрагента" : null}
+        blocked={!readOnly && dirty ? blocked : null}
       />
 
       {serverError && !fieldError ? (

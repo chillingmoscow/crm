@@ -72,7 +72,7 @@ test("tableState seated with next → ending", () => {
 test("statusLabel / tone", () => {
   assert.equal(statusLabel("late", 12), "Опаздывают 12 мин");
   assert.equal(statusLabel("noshow_prompt", 30), "Не пришли? · 30 мин");
-  assert.equal(statusLabel("noshow_prompt", 312), "Не пришли? · 5 ч 12 мин");
+  assert.equal(statusLabel("noshow_prompt", 312), "Не пришли? · 5 ч");
   assert.equal(statusLabel("over", 45), "Время вышло");
   assert.equal(statusLabel("due", 0), "Ждём сейчас");
   assert.equal(statusLabel("soon", 20), "Скоро придут");

@@ -60,7 +60,7 @@ import {
 import { businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
-import { formatCount, weekdayLabel } from "@/lib/sales/format";
+import { daySearchText, formatCount } from "@/lib/sales/format";
 import { formatDateCell, formatDateFull, formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import {
@@ -311,11 +311,7 @@ export function ShiftsClient({
         (d) =>
           matchesStatus(d, status) &&
           (!query ||
-            `${formatDateCell(d.business_date)} ${weekdayLabel(d.business_date)} ${d.note}`
-              // В дате неразрывный пробел: в поиске его набирают обычным.
-              .replaceAll("\u00a0", " ")
-              .toLowerCase()
-              .includes(query)),
+            `${daySearchText(d.business_date)} ${d.note.replaceAll("\u00a0", " ").toLowerCase()}`.includes(query)),
       ),
     [monthDays, status, query],
   );

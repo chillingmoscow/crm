@@ -234,3 +234,15 @@ test("left open from yesterday plus today's party: both are on the card", () => 
   assert.equal(card.main?.id, "old");
   assert.deepEqual(card.others.map((r) => r.id), ["new"]);
 });
+
+test("several parties: the frame follows the most urgent one, not only the first", () => {
+  // Первая сидит до 23:00, вторая засиделась с 21:10, а в 21:40 стол нужен следующим.
+  const a = res({ id: "a", state: "seated", startMin: 1200, arrivedMin: 1200, durationMin: 180 });
+  const b = res({ id: "b", state: "seated", startMin: 1210, arrivedMin: 1210, durationMin: 60 });
+  const next = res({ id: "c", startMin: 1300 });
+  const card = tableCard(table(), [a, b, next], 1290, true);
+  assert.equal(card.main?.id, "a");
+  assert.equal(card.alert, "danger");
+  // Следующих гостей нет — засидевшаяся компания просто жёлтая у себя в строке.
+  assert.equal(tableCard(table(), [a, b], 1290, true).alert, null);
+});

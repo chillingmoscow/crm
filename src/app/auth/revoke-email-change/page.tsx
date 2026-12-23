@@ -1,5 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { emailChangeOutcome, type EmailChangeOutcome } from "@/lib/auth/email-change";
 import { EmailChangeResult } from "../_components/email-change-result";
+import { readLoginEmail } from "../_components/read-login-email";
 
 interface PageProps {
   searchParams: Promise<{ token?: string }>;
@@ -15,10 +17,10 @@ interface PageProps {
  * использовать токен, и оба действия — terminal: после revoke или
  * confirm запись помечается consumed и токен больше не работает.
  *
- * Действие — set consumed_at + revoked=true, чтобы было видно
- * postmortem'ом «юзер сам отказался». Если revoke вызвали ПОСЛЕ
- * confirm — это уже поздно (email уже сменён), показываем поясняющее
- * сообщение «слишком поздно, поменяйте пароль».
+ * Действие — set consumed_at. Его же ставит confirm, отдельного признака
+ * отмены в записи нет, поэтому у использованной ссылки исход узнаём по
+ * нынешней почте для входа (`emailChangeOutcome`): сменилась — «слишком
+ * поздно, поменяйте пароль», нет — запрос уже закрыт.
  */
 export default async function RevokeEmailChangePage({ searchParams }: PageProps) {
   const { token } = await searchParams;
@@ -35,6 +37,7 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
   // email_change_requests ещё не во вшитых Database типах — cast.
   type EmailChangeRow = {
     id: string;
+    user_id: string;
     new_email: string;
     expires_at: string;
     consumed_at: string | null;
@@ -65,7 +68,7 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
   };
 
   const { data: row, error: lookupError } = await ecr
-    .select("id, new_email, expires_at, consumed_at")
+    .select("id, user_id, new_email, expires_at, consumed_at")
     .eq("token", token)
     .maybeSingle();
 
@@ -87,13 +90,10 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     );
   }
   if (row.consumed_at) {
-    // Поздно — confirm уже прошёл, email сменён. Это уже инцидент:
-    // владелец старой почты узнал постфактум. Подсказываем как
-    // действовать дальше.
     return (
-      <Failure
-        title="Слишком поздно"
-        message="Смена почты уже подтверждена. Если это были не вы, смените пароль через «Забыли пароль?» и напишите в поддержку."
+      <AlreadyUsed
+        outcome={emailChangeOutcome(await readLoginEmail(admin, row.user_id), row.new_email)}
+        newEmail={row.new_email}
       />
     );
   }
@@ -131,9 +131,24 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     );
   }
 
-  // Race lost: confirm успел consume'нуть row между SELECT и UPDATE.
-  // На момент рендеринга email уже сменён. Сообщаем что revoke не успел.
+  // Race lost: запись успели закрыть между SELECT и UPDATE — подтверждением
+  // или второй такой же отменой (двойное нажатие в письме).
   if (!updatedRows || updatedRows.length === 0) {
+    return (
+      <AlreadyUsed
+        outcome={emailChangeOutcome(await readLoginEmail(admin, row.user_id), row.new_email)}
+        newEmail={row.new_email}
+      />
+    );
+  }
+
+  return <Success newEmail={row.new_email} />;
+}
+
+/** Ссылку уже использовали: подтвердили смену, отменили её или неизвестно. */
+function AlreadyUsed({ outcome, newEmail }: { outcome: EmailChangeOutcome; newEmail: string }) {
+  if (outcome === "changed") {
+    // Это уже инцидент: владелец старой почты узнал постфактум.
     return (
       <Failure
         title="Слишком поздно"
@@ -141,8 +156,21 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
       />
     );
   }
-
-  return <Success newEmail={row.new_email} />;
+  if (outcome === "not_changed") {
+    return (
+      <EmailChangeResult ok title="Запрос уже закрыт" href="/login" action="Войти">
+        Почта <span className="break-all font-medium text-foreground">{newEmail}</span> для входа не
+        используется. Если смену запрашивали не вы, смените пароль: «Забыли пароль?» на странице
+        входа.
+      </EmailChangeResult>
+    );
+  }
+  return (
+    <Failure
+      title="Ссылка уже использована"
+      message="Смену почты по ней уже подтвердили или отменили. Если её запрашивали не вы, смените пароль через «Забыли пароль?» и напишите в поддержку."
+    />
+  );
 }
 
 function Success({ newEmail, expired }: { newEmail: string; expired?: boolean }) {

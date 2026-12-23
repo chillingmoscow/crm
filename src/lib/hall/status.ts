@@ -78,14 +78,17 @@ export function statusTone(s: DisplayStatus, wait?: { nextStartMin: number | nul
   }
 }
 
+/** После часа минуты уже ничего не решают, а длинный статус теснит название стола на карточке. */
+const lateText = (minutes: number) => formatDuration(minutes < 60 ? minutes : Math.floor(minutes / 60) * 60);
+
 export function statusLabel(s: DisplayStatus, minutes: number): string {
   switch (s) {
     case "free": return "Свободен";
     case "soon": return "Скоро придут";
     case "due": return "Ждём сейчас";
     case "late":
-    case "late_red": return `Опаздывают ${formatDuration(minutes)}`;
-    case "noshow_prompt": return `Не пришли? · ${formatDuration(minutes)}`;
+    case "late_red": return `Опаздывают ${lateText(minutes)}`;
+    case "noshow_prompt": return `Не пришли? · ${lateText(minutes)}`;
     case "seated": return "Сидят";
     case "ending": return "Заканчивают";
     case "over": return "Время вышло";

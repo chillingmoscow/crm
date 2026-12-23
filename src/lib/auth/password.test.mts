@@ -8,7 +8,7 @@ import {
   PASSWORD_MIN_LENGTH,
   passwordStrength,
 } from "./password.ts";
-import { expiredLinkPath, isRateLimited, linkFailure } from "./auth-errors.ts";
+import { confirmLinkPath, expiredLinkPath, isRateLimited, linkFailure } from "./auth-errors.ts";
 
 test("новый пароль: 8 символов, среди них буква и цифра", () => {
   assert.equal(isPasswordAcceptable("parol123"), true);
@@ -53,6 +53,18 @@ test("сбой связи и лимит — не повод называть с�
   assert.equal(linkFailure({ status: 503 }), "retry");
   assert.equal(linkFailure({ status: 429 }), "retry");
   assert.equal(linkFailure({ status: 403, code: "otp_expired" }), "expired");
+});
+
+test("повтор ссылки: параметры переживают экран «Не удалось проверить»", () => {
+  const link = {
+    token_hash: "abc123",
+    type: "invite",
+    next: "/set-password?next=/invite?invitation=1&x=2",
+  };
+  const url = new URL(confirmLinkPath("/auth/confirm-retry", link), "https://example.com");
+  assert.equal(url.pathname, "/auth/confirm-retry");
+  assert.deepEqual(Object.fromEntries(url.searchParams), link);
+  assert.equal(confirmLinkPath("/auth/confirm", { token_hash: "", next: null }), "/auth/confirm");
 });
 
 test("устаревшая ссылка ведёт на страницу с объяснением", () => {

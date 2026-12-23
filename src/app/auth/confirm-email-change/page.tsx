@@ -1,6 +1,9 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { EmailChangeResult } from "../_components/email-change-result";
+import { errorText } from "@/lib/actions/error-text";
+import { emailChangeOutcome } from "@/lib/auth/email-change";
 import { translateError } from "@/lib/i18n/translate-error";
+import { EmailChangeResult } from "../_components/email-change-result";
+import { readLoginEmail } from "../_components/read-login-email";
 
 interface PageProps {
   searchParams: Promise<{ token?: string }>;
@@ -89,10 +92,29 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
     );
   }
   if (row.consumed_at) {
+    // consumed_at ставит и отмена из письма на старый адрес: что было на самом
+    // деле, говорит нынешняя почта для входа.
+    const outcome = emailChangeOutcome(await readLoginEmail(admin, row.user_id), row.new_email);
+    if (outcome === "changed") {
+      return (
+        <Failure
+          title="Ссылка уже использована"
+          message="Почта по этой ссылке уже изменена. Входите с новой."
+        />
+      );
+    }
+    if (outcome === "not_changed") {
+      return (
+        <Failure
+          title="Запрос уже закрыт"
+          message="Почта из этого письма для входа не используется: смену отменили или позже выбрали другую почту. Если она всё ещё нужна, запросите смену ещё раз в профиле."
+        />
+      );
+    }
     return (
       <Failure
         title="Ссылка уже использована"
-        message="Почта по этой ссылке уже изменена. Входите с новой."
+        message="Смену почты по ней уже подтвердили или отменили. Какая почта сейчас для входа, видно в профиле."
       />
     );
   }
@@ -114,10 +136,14 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
   );
 
   if (updateError) {
+    console.error("[confirm-email-change] update failed:", updateError);
     return (
       <Failure
         title="Не удалось сменить почту"
-        message={translateError(updateError.message)}
+        message={errorText(
+          translateError(updateError.message),
+          "Почта осталась прежней. Попробуйте открыть ссылку ещё раз через минуту.",
+        )}
       />
     );
   }

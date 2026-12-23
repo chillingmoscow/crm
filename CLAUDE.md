@@ -33,7 +33,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `.env.local` копируется из [`.env.local.example`](.env.local.example): `NEXT_PUBLIC_SUPABASE_URL`/`ANON_KEY` берутся из `pnpm db:status`, серверные ключи (DaData, DeepSeek, SiliconFlow, SMTP) — по необходимости.
 
-**CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) гоняет `tsc --noEmit` + `pnpm lint`, скрипт-тесты инвариантов (`scripts/test-*.mjs|py`: зарплата, сверка дня, касса, поставки, гости, списания) и `node --test` для `src/lib/stock` и `src/lib/inventory`. Это и есть набор обязательных проверок перед push'ем — `next build` намеренно **не** проверяет типы и lint ([`next.config.ts`](next.config.ts) объясняет почему: Coolify OOM-ит на tsc). Остальные `*.test.mts` в CI не входят — гоняй их сам, если трогал соседний код.
+**CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) гоняет `tsc --noEmit` + `pnpm lint`, скрипт-тесты инвариантов (`scripts/test-*.mjs|py`: зарплата, продажи и допродажи, статистика, журнал, сверка дня, касса, поставки, гости, списания; модули приложения они берут прямо из `src/` через [`scripts/load-ts.mjs`](scripts/load-ts.mjs)) и `node --test` для `src/lib/stock` и `src/lib/inventory`. Это и есть набор обязательных проверок перед push'ем — `next build` намеренно **не** проверяет типы и lint ([`next.config.ts`](next.config.ts) объясняет почему: Coolify OOM-ит на tsc). Остальные `*.test.mts` в CI не входят — гоняй их сам, если трогал соседний код.
 
 Карта всей документации — [`docs/README.md`](docs/README.md).
 

@@ -8,10 +8,7 @@ import { getCachedPermissions } from "@/lib/supabase/server";
 import { unwrapAction } from "@/lib/actions/result";
 import { validDate } from "@/lib/sales/time";
 import { PayrollWorkspace } from "@/app/(dashboard)/people/payroll/_components/payroll-workspace";
-import { Lock } from "lucide-react";
-import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { PageFrame } from "@/components/shared/page-frame";
-import { EmptyState } from "@/components/ui/empty-state";
+import { PayrollNoAccess } from "@/app/(dashboard)/people/payroll/_components/payroll-no-access";
 
 export const metadata: Metadata = { title: "Зарплата" };
 
@@ -33,16 +30,7 @@ export default async function PayrollPage({
   // Без своей зарплаты и зарплаты команды страница пустая — данных не грузим.
   const permissions = await getCachedPermissions();
   if (!permissions.includes("payroll.view") && !permissions.includes("payroll.view_own"))
-    return (
-      <PageFrame>
-        <Breadcrumbs items={[{ label: "Люди" }, { label: "Зарплата" }]} />
-        <EmptyState
-          icon={Lock}
-          title="Нет доступа к зарплате"
-          description="Попросите владельца аккаунта открыть доступ к разделу"
-        />
-      </PageFrame>
-    );
+    return <PayrollNoAccess />;
   // Название заведения (для шапки выгрузки ведомости) приходит в том же
   // запросе к venues, что и часовой пояс, — без отдельного шага после обзора.
   // «Ждут проверки» — в той же волне: уведомление над вкладками есть в первой

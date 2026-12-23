@@ -4,8 +4,10 @@
 // Автора действия ставит лента перед фразой («Система» для событий без автора); «(а)» согласует
 // с полом автора gender.ts.
 
+import { formatInventoryQuantity } from "../format/amount.ts";
 import { docNumber } from "../format/number.ts";
 import { formatComponentQuantity } from "../stock/acts/form.ts";
+import { formatCents, vatLabel } from "../stock/acts/supply-money.ts";
 
 export const STOCK_ACT_VERBS = [
   "created",
@@ -27,6 +29,7 @@ const KINDS: Record<string, [noun: string, genitive: string]> = {
   writeoff: ["акт списания", "акта списания"],
   cooking: ["акт приготовления", "акта приготовления"],
   processing: ["акт переработки", "акта переработки"],
+  supply: ["приходную накладную", "приходной накладной"],
 };
 
 export type StockActPhrase = { text: string; lines: string[] };
@@ -47,17 +50,46 @@ function plural(n: number, one: string, few: string, many: string): string {
 /** Позиций в записи журнала: переработка переносит по 30–40, вся лента уехала бы вниз. */
 const SHOWN_ITEMS = 8;
 
-type Item = { name: string; quantity: number; unit: string | null };
+type Item = {
+  name: string;
+  quantity: number;
+  unit: string | null;
+  /** Накладная: сумма с НДС и ставка. */
+  amountCents: number | null;
+  vatRate: number | null;
+};
+
+const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
 function itemsOf(v: unknown): Item[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((raw) => {
     const i = (raw ?? {}) as Record<string, unknown>;
-    return str(i.name) ? [{ name: str(i.name), quantity: Number(i.quantity), unit: str(i.unit) || null }] : [];
+    return str(i.name)
+      ? [
+          {
+            name: str(i.name),
+            quantity: Number(i.quantity),
+            unit: str(i.unit) || null,
+            amountCents: num(i.amountCents),
+            vatRate: num(i.vatRate),
+          },
+        ]
+      : [];
   });
 }
 
-const amount = (i: Item) => formatComponentQuantity(i.quantity, i.unit);
+/** «2,5 кг», у накладной — «2,5 кг, 1 234,50 ₽, НДС 10 %». */
+function amount(i: Item): string {
+  if (i.amountCents === null) return formatComponentQuantity(i.quantity, i.unit);
+  // В бумаге накладной — килограммы, граммы приготовлений здесь мешали бы сверять.
+  const quantity = formatInventoryQuantity(i.quantity, i.unit);
+  const vat = i.vatRate === null ? "" : i.vatRate === 0 ? ", без НДС" : `, НДС ${vatLabel(i.vatRate)}`;
+  return `${quantity}, ${formatCents(i.amountCents)}${vat}`;
+}
+
+const isSupply = (d: Record<string, unknown>) => !!str(d.supplier);
+const total = (d: Record<string, unknown>) => (num(d.amountCents) === null ? "" : formatCents(num(d.amountCents)!));
 
 function capped(lines: string[]): string[] {
   if (lines.length <= SHOWN_ITEMS) return lines;
@@ -77,7 +109,10 @@ function contents(d: Record<string, unknown>): string[] {
   if (items.length === 0) return Number(d.lines) > 0 ? [`Позиций: ${Number(d.lines)}`] : [];
   const field = (label: string, value: string) => (value ? [`${label}: ${value}`] : []);
   return [
-    ...field("Дата акта", wallDate(d.occurredAt)),
+    ...field("Поставщик", str(d.supplier)),
+    ...field("Сумма", total(d)),
+    ...field("Склад", str(d.store)),
+    ...field(isSupply(d) ? "Дата накладной" : "Дата акта", wallDate(d.occurredAt)),
     ...field("Причина", str(d.reasonTitle)),
     ...field("Комментарий", str(d.comment)),
     ...capped(items.map((i) => `${i.name} — ${amount(i)}`)),
@@ -110,7 +145,11 @@ function edits(d: Record<string, unknown>): string[] {
   }
   for (const [key, i] of before) if (!after.has(key)) items.push(`Убрано: ${i.name} — ${amount(i)}`);
   const lines = [
-    ...field("Дата акта", wallDate(was.occurredAt), wallDate(d.occurredAt)),
+    ...field("Поставщик", str(was.supplier), str(d.supplier)),
+    ...(isSupply(d) ? field("Номер", str(was.supplierNumber) || "без номера", str(d.supplierNumber) || "без номера") : []),
+    ...field("Сумма", total(was), total(d)),
+    ...field("Склад", str(was.store), str(d.store)),
+    ...field(isSupply(d) ? "Дата накладной" : "Дата акта", wallDate(was.occurredAt), wallDate(d.occurredAt)),
     ...field("Причина", str(was.reasonTitle), str(d.reasonTitle)),
     ...field("Комментарий", str(was.comment), str(d.comment)),
     ...field("Фото", String(Number(was.photos) || 0), String(Number(d.photos) || 0)),
@@ -132,16 +171,19 @@ function reasonsChanged(before: unknown, after: unknown): number {
 }
 
 export function stockActPhrase(code: string, d: Record<string, unknown>): StockActPhrase {
-  const number = str(d.number) ? ` ${docNumber(str(d.number))}` : "";
+  const supply = str(d.kind) === "supply";
+  // Накладную узнают по номеру с бумаги, а не по номеру документа Quick Resto.
+  const shown = str(d.supplierNumber) || str(d.number);
+  const number = shown ? ` ${docNumber(shown)}` : "";
   const [noun, genitive] = (KINDS[str(d.kind)] ?? KINDS.writeoff).map((name) => name + number);
   const text = (t: string, lines: string[] = []): StockActPhrase => ({ text: t, lines });
 
   switch (code) {
     case "stock.acts.created":
-      return text(`оформил(а) ${noun}`, contents(d));
+      return text(`${supply ? "внёс(ла)" : "оформил(а)"} ${noun}`, contents(d));
     case "stock.acts.updated":
       return str(d.source) === "quickresto"
-        ? text(`заметил(а), что черновик ${genitive} удалён в Quick Resto, отправим его ещё раз`)
+        ? text(`заметил(а), что черновик ${genitive} удалён в Quick Resto, отправим ${supply ? "её" : "его"} ещё раз`)
         : text(`изменил(а) ${noun} до проведения`, edits(d));
     case "stock.acts.deleted":
       return text(
@@ -166,7 +208,7 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
     }
     case "stock.acts.posted": {
       const payer = str(d.payer);
-      if (str(d.source) === "quickresto") return text(`заметил(а), что ${noun} проведён в Quick Resto`, contents(d));
+      if (str(d.source) === "quickresto") return text(`заметил(а), что ${noun} ${supply ? "провели" : "проведён"} в Quick Resto`, contents(d));
       return text(`провёл(а) ${noun}`, [...(payer ? [`Кто платит: ${payer}`] : []), ...contents(d)]);
     }
     case "stock.acts.unposted":
@@ -177,7 +219,7 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
       );
     case "stock.acts.send_failed": {
       const error = str(d.error);
-      return text(`не смог(ла) отправить ${noun} в Quick Resto, отправим ещё раз`, error ? [`Ответ: ${error}`] : []);
+      return text(`не смог(ла) отправить ${noun} в Quick Resto${supply ? "" : ", отправим ещё раз"}`, error ? [`Ответ: ${error}`] : []);
     }
     case "stock.acts.post_failed": {
       const error = str(d.error);

@@ -9,18 +9,16 @@ import {
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
 import {
-  CalendarDays,
-  FileCheck2,
   FileText,
   Loader2,
   RefreshCw,
   SearchX,
   Settings,
-  UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { useExitValue } from "@/hooks/use-exit-value";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
@@ -44,10 +42,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   DrawerAvatar,
   DrawerSection,
-  DrawerStatus,
-  DrawerSummary,
-  DrawerSummaryItem,
-  DrawerSummaryTotal,
   DrawerTimeline,
   DrawerTimelineItem,
 } from "@/components/ui/drawer-blocks";
@@ -56,36 +50,39 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney, type AmountRoundingScale } from "@/lib/format/amount";
 import {
   formatDateCell,
-  formatDayMonth,
   formatDayMonthShort,
   formatDayMonthTime,
 } from "@/lib/format/date";
-import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
+import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
+import { STOCK_ACTS_CHANGED_EVENT, type PendingActs } from "@/lib/stock/acts/pending";
+import type { SupplyFormOptions } from "@/lib/stock/acts/supply-form";
+import { supplyStatusView } from "@/lib/stock/acts/words";
 import { supplyNumber } from "@/lib/supplies/number";
 import {
-  supplyFieldNames,
   type SupplyConfiguration,
-  type SupplyDetail,
   type SupplyFilters,
-  type SupplyHistory,
   type SupplyList,
+  type SupplyRights,
   type SupplyRow,
 } from "@/lib/supplies/types";
 import {
   loadSupplies,
-  loadSupply,
   loadSupplyConfiguration,
   requestSupplies,
   saveSupplyReadRules,
 } from "./actions";
-import { SupplyPaymentPanel } from "./payment-panel";
+import { loadPendingStockActs } from "../writeoffs/acts-actions";
+import { useCreateRequest } from "../_components/stock-acts-section";
+import { AddSupplyButton } from "./_components/my-supplies";
+import { PaymentBadge } from "./_components/payment-badge";
+import { SupplyPanel } from "./_components/supply-panel";
+import { useSupplySheet } from "./_components/supply-sheet";
 
 // ── Подписи ──────────────────────────────────────────────────
 
@@ -96,44 +93,6 @@ const stages: Record<string, string> = {
   grid_verify: "Сверяем накладные с Quick Resto",
   financial_verify: "Сверяем оплаты с Quick Resto",
 };
-const historyActions: Record<SupplyHistory["action"], string> = {
-  created: "Накладная сохранена",
-  updated: "Накладная изменилась в Quick Resto",
-  missing: "Накладной нет в Quick Resto",
-  returned: "Накладная снова есть в Quick Resto",
-  payment_linked: "Расход связан с накладной",
-  payment_updated: "Изменена сумма связи с расходом",
-  payment_unlinked: "Связь с расходом убрана",
-  payment_changed: "Связанный расход изменился",
-};
-
-/** Статус оплаты — одни и те же слова в таблице, панели и фильтре. */
-const PAYMENT: Record<
-  SupplyRow["payment"]["state"],
-  { label: string; tone: StatusTone; tip: string }
-> = {
-  paid: {
-    label: "Оплачено",
-    tone: "success",
-    tip: "Связанные расходы покрывают сумму накладной",
-  },
-  partial: {
-    label: "Частично",
-    tone: "warning",
-    tip: "Связанные расходы покрывают только часть суммы",
-  },
-  review: {
-    label: "Проверить оплату",
-    tone: "warning",
-    tip: "Связанный расход или сумма накладной изменились",
-  },
-  unlinked: {
-    label: "Не связана",
-    tone: "neutral",
-    tip: "Расход ещё не связан с накладной",
-  },
-};
-
 type ColKey = "date" | "number" | "provider" | "store" | "amount" | "payment";
 const labels: Record<ColKey, string> = {
   date: "Дата",
@@ -170,14 +129,14 @@ const PAID_OPTIONS = [
 ];
 
 /** «2026-11» в поясе заведения. */
-function monthIn(timeZone: string): string {
+function monthIn(timeZone: string, at?: string): string {
   try {
     return new Intl.DateTimeFormat("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
     })
-      .format(new Date())
+      .format(at ? new Date(at) : new Date())
       .slice(0, 7);
   } catch {
     return new Date().toISOString().slice(0, 7);
@@ -192,134 +151,9 @@ const MIN_MONTH = "2000-01";
 
 // ── Мелкие части ─────────────────────────────────────────────
 
-function PaymentBadge({ row }: { row: SupplyRow }) {
-  const p = PAYMENT[row.payment.state];
-  return (
-    <StatusBadge tone={p.tone} tip={p.tip}>
-      {p.label}
-    </StatusBadge>
-  );
-}
-
-function ReadValue({ label, children }: { label: string; children: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[13px] text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-words text-sm">{children}</dd>
-    </div>
-  );
-}
-
-function History({
-  entries,
-  timezone,
-  money,
-}: {
-  entries: SupplyHistory[];
-  timezone: string;
-  money: (cents: number) => string;
-}) {
-  const when = (v: string) =>
-    formatDayMonthTime(v, new Date(), timezone) ?? "—";
-  const show = (key: string, value: unknown): string => {
-    if (value == null || value === "") return "Не указано";
-    if (typeof value === "boolean") return value ? "Да" : "Нет";
-    if (key === "amountCents" && typeof value === "number") return money(value);
-    if ((key === "invoiceAt" || key === "paidAt") && typeof value === "string")
-      return when(value);
-    if (
-      (key === "invoiceDate" || key === "paidDate") &&
-      typeof value === "string"
-    )
-      return formatDateCell(value) ?? value;
-    return Array.isArray(value)
-      ? value.join(" · ") || "Без замечаний"
-      : String(value);
-  };
-  return (
-    <DrawerTimeline>
-      {entries.map((h, index) => {
-        // Названия уже идентифицируют связанные объекты; технические id
-        // остаются только в снимке.
-        const changes = Object.keys(h.after_data ?? {}).filter(
-          (key) =>
-            ![
-              "id",
-              "version",
-              "providerId",
-              "storeId",
-              "businessId",
-              "accountId",
-              "invoiceDate",
-              "paidDate",
-            ].includes(key) &&
-            JSON.stringify(h.before_data?.[key]) !==
-              JSON.stringify(h.after_data?.[key]),
-        );
-        return (
-          <DrawerTimelineItem
-            key={h.id}
-            last={index === entries.length - 1}
-            avatar={<DrawerAvatar name={h.actor_name} />}
-            title={historyActions[h.action]}
-            meta={`${h.actor_name} · ${when(h.created_at)}`}
-          >
-            {h.action === "updated" && changes.length > 0 && (
-              <dl className="space-y-2">
-                {changes.map((key) => (
-                  <div key={key} className="text-xs">
-                    <dt className="text-muted-foreground">
-                      {supplyFieldNames[key] ?? "Данные накладной"}
-                    </dt>
-                    <dd className="mt-1 break-words">
-                      <span className="text-muted-foreground line-through">
-                        {show(key, h.before_data?.[key])}
-                      </span>
-                      <span aria-hidden> → </span>
-                      {show(key, h.after_data?.[key])}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            {h.action.startsWith("payment_") && (
-              <p className="text-xs tabular-nums">
-                {h.after_data?.publicId != null
-                  ? `Расход ${docNumber(String(h.after_data.publicId))} · `
-                  : ""}
-                {h.action === "payment_changed" ? (
-                  h.after_data?.unavailable ? (
-                    "Расход недоступен в этом заведении"
-                  ) : h.after_data?.cancelled ? (
-                    "Расход отменён"
-                  ) : (
-                    "Данные расхода изменились"
-                  )
-                ) : (
-                  <>
-                    {h.before_data?.amountCents != null && (
-                      <span className="text-muted-foreground line-through">
-                        {money(Number(h.before_data.amountCents))}
-                      </span>
-                    )}
-                    {h.before_data?.amountCents != null && (
-                      <span aria-hidden> → </span>
-                    )}
-                    {money(Number(h.after_data?.amountCents ?? 0))}
-                  </>
-                )}
-              </p>
-            )}
-            {h.reason ? (
-              <p className="break-words text-xs text-muted-foreground">
-                {h.reason}
-              </p>
-            ) : null}
-          </DrawerTimelineItem>
-        );
-      })}
-    </DrawerTimeline>
-  );
+/** То же правило, что у сумм месяца в `supply_rows`: неотправленная накладная — ещё не документ. */
+function isCounted(row: SupplyRow): boolean {
+  return !row.act || ["pending", "posting", "posted"].includes(row.act.status);
 }
 
 // ── Экран ────────────────────────────────────────────────────
@@ -328,9 +162,17 @@ export function SuppliesClient({
   initial,
   initialFilters,
   amountRoundingScale,
+  rights,
+  pending,
+  formOptions,
 }: {
   initial: SupplyList;
   initialFilters: SupplyFilters;
+  rights: SupplyRights;
+  /** Сколько накладных ждут проведения за всё время; null — человек не проводит. */
+  pending: PendingActs | null;
+  /** Поставщики и склады для формы; нет — загрузятся при открытии. */
+  formOptions?: SupplyFormOptions;
   amountRoundingScale: AmountRoundingScale;
 }) {
   const money = useCallback(
@@ -435,63 +277,31 @@ export function SuppliesClient({
     );
   };
 
-  // ── Карточка накладной ─────────────────────────────────────
-  const detailSequence = useRef(0);
-  const [detail, setDetail] = useState<SupplyDetail | null>(null),
-    [cardId, setCardId] = useState<string | null>(null),
-    [detailError, setDetailError] = useState(""),
-    [historyMore, setHistoryMore] = useState(false),
-    [historyLoading, setHistoryLoading] = useState(false);
-  const openSupply = async (id: string) => {
-    const seq = ++detailSequence.current;
-    setCardId(id);
-    setDetail(null);
-    setDetailError("");
-    setHistoryLoading(false);
-    try {
-      const next = await loadSupply(initial.venueId, id);
-      if (seq === detailSequence.current) {
-        setHistoryMore(next.history.length > 20);
-        setDetail({ ...next, history: next.history.slice(0, 20) });
-      }
-    } catch (e) {
-      if (seq === detailSequence.current)
-        setDetailError(
-          e instanceof Error ? e.message : "Не удалось открыть накладную",
-        );
-    }
-  };
-  const moreHistory = async () => {
-    if (!detail || historyLoading) return;
-    const seq = detailSequence.current,
-      id = detail.id,
-      before = detail.history.at(-1)?.id;
-    if (!before) return;
-    setHistoryLoading(true);
-    try {
-      const next = await loadSupply(initial.venueId, id, before);
-      if (seq === detailSequence.current) {
-        setHistoryMore(next.history.length > 20);
-        setDetail((old) =>
-          old?.id === id
-            ? {
-                ...old,
-                history: [...old.history, ...next.history.slice(0, 20)],
-              }
-            : old,
-        );
-      }
-    } catch (e) {
-      toast.error(
-        e instanceof Error ? e.message : "Не удалось загрузить историю",
-      );
-    } finally {
-      if (seq === detailSequence.current) setHistoryLoading(false);
-    }
-  };
-  // Сессию карточки фиксируем до асинхронного сохранения в дочерней секции:
-  // если прочитать ref после него, можно подхватить уже другую накладную.
-  const displayedSession = detailSequence.current;
+  // ── Карточка и форма накладной ─────────────────────────────
+  const [open, setOpen] = useState<SupplyRow | null>(null);
+  // Пока карточка уезжает, её содержимое остаётся на месте.
+  const shown = useExitValue(open);
+  const openSupply = (row: SupplyRow) => setOpen(row);
+  const [waiting, setWaiting] = useState(pending);
+  const reload = useCallback(async () => {
+    const [, next] = await Promise.all([
+      refresh(filtersRef.current, true),
+      rights.canPost ? loadPendingStockActs(initial.venueId, "supply").catch(() => null) : null,
+    ]);
+    if (!next?.ok) return;
+    setWaiting(next.data);
+    // Бейдж меню — то же число: пусть перечитает его сразу.
+    window.dispatchEvent(new Event(STOCK_ACTS_CHANGED_EVENT));
+  }, [refresh, rights.canPost, initial.venueId]);
+  const { openNew, openEdit, sheet } = useSupplySheet({
+    venueId: initial.venueId,
+    initialOptions: formOptions,
+    onSaved: reload,
+  });
+  useCreateRequest(rights.canCreate, openNew);
+  const showPending = () =>
+    change({ view: "pending", ...(waiting?.oldestAt ? { month: monthIn(data.timezone, waiting.oldestAt) } : {}) });
+  const waitingDetail = waiting ? stockActsOldestDetail(waiting.oldestAt, new Date(), data.timezone, "supply") : null;
 
   // ── Настройки источника ────────────────────────────────────
   const settingsSequence = useRef(0);
@@ -624,11 +434,12 @@ export function SuppliesClient({
   // ── Таблица ────────────────────────────────────────────────
   const storeColumnVisible = st.columnVisibility.store !== false;
   const hasFilters =
-    !!filters.paid || !!filters.provider || !!filters.store || filters.missing;
+    !!filters.view || !!filters.paid || !!filters.provider || !!filters.store || filters.missing;
   const isFiltered = hasFilters || filters.search.trim() !== "";
   const resetConditions = () => {
     st.setSorting([]);
     change({
+      view: "",
       paid: "",
       provider: null,
       store: null,
@@ -660,11 +471,15 @@ export function SuppliesClient({
         enableHiding: false,
         cell: ({ row }) => {
           const r = row.original;
+          const act = r.act && !r.missing ? supplyStatusView(r.act.status) : null;
           const flag = r.missing
             ? "Нет в Quick Resto"
-            : !r.data.processed
-              ? "Черновик"
-              : null;
+            : act
+              ? r.act!.status === "posted" ? null : act.label
+              : !r.data.processed
+                ? "Черновик"
+                : null;
+          const warn = r.missing || act?.tone === "warning";
           const store = storeColumnVisible ? null : r.data.storeTitle;
           return (
             <div className="min-w-0">
@@ -673,28 +488,30 @@ export function SuppliesClient({
                 type="button"
                 className="block max-w-full truncate text-left font-medium tabular-nums transition-colors duration-200 hover:text-brand"
                 data-tip={`Накладная ${supplyNumber(r.data.number)}`}
-                onClick={() => void openSupply(r.id)}
+                onClick={() => openSupply(r)}
               >
                 {supplyNumber(r.data.number)}
               </button>
               {flag || store ? (
-                <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                <div className="mt-0.5 break-words text-xs text-muted-foreground">
                   {flag ? (
                     <span
                       className={
-                        r.missing ? "text-amber-700 dark:text-amber-400" : ""
+                        warn ? "text-amber-700 dark:text-amber-400" : ""
                       }
                       data-tip={
                         r.missing
                           ? "При последней проверке накладной не было в Quick Resto"
-                          : "Накладная не проведена в Quick Resto"
+                          : act
+                            ? flag
+                            : "Накладная не проведена в Quick Resto"
                       }
                     >
                       {flag}
                     </span>
                   ) : null}
                   {flag && store ? " · " : null}
-                  {store ? <span data-tip={store}>{store}</span> : null}
+                  {store}
                 </div>
               ) : null}
             </div>
@@ -711,9 +528,7 @@ export function SuppliesClient({
           return (
             <div className="min-w-0">
               {r.data.providerName ? (
-                <span className="block truncate" data-tip={r.data.providerName}>
-                  {r.data.providerName}
-                </span>
+                <span className="block break-words">{r.data.providerName}</span>
               ) : (
                 <span className="text-muted-foreground">Не указан</span>
               )}
@@ -735,9 +550,7 @@ export function SuppliesClient({
         size: 200,
         minSize: 120,
         cell: ({ row }) => (
-          <span className="block truncate" data-tip={row.original.data.storeTitle}>
-            {row.original.data.storeTitle}
-          </span>
+          <span className="block break-words">{row.original.data.storeTitle}</span>
         ),
       },
       {
@@ -745,7 +558,14 @@ export function SuppliesClient({
         header: labels.amount,
         size: 160,
         minSize: 110,
-        cell: ({ row }) => money(row.original.data.amountCents),
+        cell: ({ row }) =>
+          isCounted(row.original) ? (
+            money(row.original.data.amountCents)
+          ) : (
+            <span className="text-muted-foreground" data-tip="Не входит в суммы месяца, пока накладной нет в Quick Resto">
+              {money(row.original.data.amountCents)}
+            </span>
+          ),
       },
       {
         id: "payment",
@@ -756,8 +576,6 @@ export function SuppliesClient({
         cell: ({ row }) => <PaymentBadge row={row.original} />,
       },
     ],
-    // openSupply стабилен по смыслу: читает только ref и сеттеры.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [money, storeColumnVisible],
   );
 
@@ -906,15 +724,28 @@ export function SuppliesClient({
             }}
             secondaryActions={
               data.canConfigure ? (
-                <TableIconButton
-                  label="Настройки источника"
-                  onClick={() => void openSettings()}
-                >
-                  <Settings />
-                </TableIconButton>
+                <>
+                  {rights.canCreate && data.configured ? (
+                    <TableIconButton
+                      label={reading ? "Идёт обновление из Quick Resto" : "Обновить из Quick Resto"}
+                      disabled={reading || requesting}
+                      onClick={() => void readSource()}
+                    >
+                      <RefreshCw
+                        className={reading || requesting ? "animate-spin motion-reduce:animate-none" : undefined}
+                      />
+                    </TableIconButton>
+                  ) : null}
+                  <TableIconButton
+                    label="Настройки источника"
+                    onClick={() => void openSettings()}
+                  >
+                    <Settings />
+                  </TableIconButton>
+                </>
               ) : null
             }
-            primaryActions={refreshButton}
+            primaryActions={rights.canCreate ? <AddSupplyButton onClick={openNew} /> : refreshButton}
           />
         }
       />
@@ -930,6 +761,18 @@ export function SuppliesClient({
         onSearchClear={() => change({ search: "" })}
         onReset={resetConditions}
       >
+        {(filtersOpen || !!filters.view) && (rights.canPost || rights.canCreate) && (
+          <TableFilterChip
+            label="Накладные"
+            value={filters.view}
+            onChange={(view) => change({ view: view as SupplyFilters["view"] })}
+            options={[
+              { value: "", label: "Все накладные" },
+              ...(rights.canPost ? [{ value: "pending", label: "Ждут проведения" }] : []),
+              ...(rights.canCreate ? [{ value: "mine", label: "Мои накладные" }] : []),
+            ]}
+          />
+        )}
         {(filtersOpen || !!filters.paid) && (
           <TableFilterChip
             label="Оплата"
@@ -977,6 +820,19 @@ export function SuppliesClient({
         )}
       </TableConditions>
 
+      {waiting && waiting.count > 0 && !(filters.view === "pending" && data.rows.length > 0) && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>
+            {stockActsTitle(waiting.count, "supply")}.{waitingDetail ? ` ${waitingDetail}.` : ""}
+          </p>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={showPending}>
+            Показать
+          </Button>
+        </div>
+      )}
       {reading && (
         <p role="status" className="text-sm text-muted-foreground">
           {stages[data.job?.phase ?? ""] ?? "Ждём начала обновления"}
@@ -1024,7 +880,7 @@ export function SuppliesClient({
         </div>
       )}
 
-      {data.sourceVersion ? (
+      {data.sourceVersion || data.rows.length > 0 ? (
         <MetricStrip label="Итоги за месяц">
           <Metric
             primary
@@ -1052,7 +908,7 @@ export function SuppliesClient({
         </MetricStrip>
       ) : null}
 
-      {!data.sourceVersion && !data.rows.length ? (
+      {!data.sourceVersion && !data.rows.length && !isFiltered ? (
         <EmptyState
           icon={FileText}
           title="Накладные ещё не загружены"
@@ -1115,7 +971,7 @@ export function SuppliesClient({
               onSortingChange={changeSorting}
               sortable={sortFields}
               numeric={["amount"]}
-              onRowClick={(row) => void openSupply(row.original.id)}
+              onRowClick={(row) => openSupply(row.original)}
               empty={null}
               totals={{ amount: money(data.amountCents) }}
               mobile={{
@@ -1124,13 +980,23 @@ export function SuppliesClient({
                 statusColumn: "payment",
                 row: (r) => ({
                   title: r.data.providerName || <span className="text-muted-foreground">Поставщик не указан</span>,
-                  value: money(r.data.amountCents),
+                  value: isCounted(r) ? (
+                    money(r.data.amountCents)
+                  ) : (
+                    <span className="text-muted-foreground">{money(r.data.amountCents)}</span>
+                  ),
                   meta: [
                     supplyNumber(r.data.number),
                     formatDayMonthShort(r.data.invoiceDate),
                     r.data.storeTitle,
                     r.missing ? (
                       <span className="text-amber-700 dark:text-amber-400">нет в Quick Resto</span>
+                    ) : r.act ? (
+                      r.act.status === "posted" ? null : (
+                        <span className={supplyStatusView(r.act.status)?.tone === "warning" ? "text-amber-700 dark:text-amber-400" : undefined}>
+                          {supplyStatusView(r.act.status)?.label.replace(/^./, (c) => c.toLowerCase())}
+                        </span>
+                      )
                     ) : !r.data.processed ? (
                       "черновик"
                     ) : null,
@@ -1159,155 +1025,21 @@ export function SuppliesClient({
         </>
       )}
 
-      {/* ── Панель накладной ─────────────────────────────── */}
-      <EditDrawer
-        open={cardId !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            detailSequence.current++;
-            setCardId(null);
-          }
-        }}
-        title={detail ? `Накладная ${supplyNumber(detail.data.number)}` : "Накладная"}
-        titleAccessory={
-          detail ? (
-            <>
-              <DrawerStatus
-                label={PAYMENT[detail.payment.state].label}
-                tone={PAYMENT[detail.payment.state].tone}
-              />
-              {(detail.missing || !detail.data.processed) && (
-                <DrawerStatus
-                  label={detail.missing ? "Нет в Quick Resto" : "Черновик"}
-                  tone={detail.missing ? "warning" : "neutral"}
-                />
-              )}
-            </>
-          ) : undefined
-        }
-        description={detail?.data.providerName ?? undefined}
-      >
-        {detailError ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-          >
-            <p className="min-w-0 flex-1">{detailError}</p>
-            {cardId ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={() => void openSupply(cardId)}
-              >
-                Повторить
-              </Button>
-            ) : null}
-          </div>
-        ) : !detail ? (
-          <div role="status" aria-label="Загружаем накладную" className="space-y-5">
-            <Skeleton className="h-32 rounded-lg" />
-            <Skeleton className="h-5 w-24" />
-            <Skeleton className="h-20 rounded-lg" />
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-40 rounded-lg" />
-          </div>
-        ) : (
-          <div className="flex flex-col gap-5">
-            <DrawerSummary label="Данные накладной">
-              <DrawerSummaryTotal label="Сумма накладной">
-                {money(detail.data.amountCents)}
-              </DrawerSummaryTotal>
-              <DrawerSummaryItem icon={<CalendarDays />} label="Дата и склад">
-                {formatDayMonth(detail.data.invoiceDate) ?? "—"} ·{" "}
-                {detail.data.storeTitle}
-              </DrawerSummaryItem>
-              <DrawerSummaryItem icon={<FileCheck2 />} label="Проведение">
-                {detail.data.processed
-                  ? "Проведена в Quick Resto"
-                  : "Черновик, не проведена в Quick Resto"}
-              </DrawerSummaryItem>
-              {detail.data.authorName ? (
-                <DrawerSummaryItem
-                  icon={<UserRound />}
-                  label="Создал в Quick Resto"
-                >
-                  {detail.data.authorName}
-                </DrawerSummaryItem>
-              ) : null}
-            </DrawerSummary>
-
-            {detail.data.issues.length > 0 && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-                <p className="font-medium">Проверьте данные накладной</p>
-                <ul className="mt-1 list-inside list-disc space-y-1">
-                  {detail.data.issues.map((issue) => (
-                    <li key={issue}>{issue}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <SupplyPaymentPanel
-              key={`${detail.id}:${detail.revision}`}
-              venue={initial.venueId}
-              detail={detail}
-              timezone={data.timezone}
-              onChanged={async () => {
-                await refresh(filtersRef.current, true);
-                if (displayedSession !== detailSequence.current) return;
-                const next = await loadSupply(initial.venueId, detail.id);
-                if (displayedSession !== detailSequence.current) return;
-                setHistoryMore(next.history.length > 20);
-                setDetail({ ...next, history: next.history.slice(0, 20) });
-              }}
-            />
-
-            <DrawerSection title="Данные Quick Resto">
-              <dl className="grid gap-3 sm:grid-cols-2">
-                <ReadValue label="Отметка об оплате">
-                  {detail.data.paid ? "Оплачена" : "Не оплачена"}
-                </ReadValue>
-                {detail.data.paidDate ? (
-                  <ReadValue label="Дата оплаты">
-                    {formatDateCell(detail.data.paidDate) ?? "—"}
-                  </ReadValue>
-                ) : null}
-                {detail.data.accountTitle ? (
-                  <ReadValue label="Счёт оплаты">
-                    {detail.data.accountTitle}
-                  </ReadValue>
-                ) : null}
-                <ReadValue label="Номер в Quick Resto">
-                  {String(detail.data.id)}
-                </ReadValue>
-              </dl>
-            </DrawerSection>
-
-            <DrawerSection title="История изменений">
-              {detail.history.length ? (
-                <History
-                  entries={detail.history}
-                  timezone={data.timezone}
-                  money={money}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">Изменений пока нет</p>
-              )}
-              {historyMore && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={historyLoading}
-                  onClick={() => void moreHistory()}
-                >
-                  {historyLoading ? "Загружаем…" : "Показать ещё"}
-                </Button>
-              )}
-            </DrawerSection>
-          </div>
-        )}
-      </EditDrawer>
+      {shown && (
+        <SupplyPanel
+          key={shown.act?.id ?? shown.id}
+          open={open !== null}
+          row={data.rows.find((r) => (shown.act ? r.act?.id === shown.act.id : r.id === shown.id)) ?? shown}
+          venueId={initial.venueId}
+          timezone={data.timezone}
+          rights={rights}
+          money={money}
+          onClose={() => setOpen(null)}
+          onEdit={openEdit}
+          onChanged={reload}
+        />
+      )}
+      {sheet}
 
       {/* ── Панель настроек источника ────────────────────── */}
       <EditDrawer

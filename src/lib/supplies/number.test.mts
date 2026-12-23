@@ -8,5 +8,6 @@ test("номер накладной: знак номера один, слово 
   assert.equal(supplyNumber("№ ПН-880"), "№\u00a0ПН-880");
   assert.equal(supplyNumber("Накладная №123"), "№\u00a0123");
   assert.equal(supplyNumber(""), "без номера");
+  assert.equal(supplyNumber("Без номера"), "без номера");
   assert.equal(supplyNumber(null), "без номера");
 });

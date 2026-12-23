@@ -321,12 +321,12 @@ export const NAV_SECTIONS: NavSection[] = [
         ],
       },
       {
-        // Приходные накладные Quick Resto и их оплата. Жили в «Финансах» как
-        // «Поставки»; это учётный документ, как акты и списания.
+        // Накладные Quick Resto и Sheerly и их оплата. Весь список — у финансов и у того, кто
+        // проводит; кто вносит, видит свои.
         title: "Приходные накладные",
         href: "/documents/supplies",
         icon: Truck,
-        permission: "finance.view_transactions",
+        permissions: ["finance.view_transactions", "stock.create_supplies", "stock.post_supplies"],
       },
       {
         // Журнал — за `inventory.view_results`; свои акты и форма — у каждого, кто их оформляет.

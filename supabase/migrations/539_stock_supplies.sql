@@ -165,6 +165,9 @@ language sql stable set search_path = public, pg_catalog as $$
     'photos', (select nullif(count(*), 0) from public.stock_act_photos p where p.account_id = r.account_id and p.act_id = r.id),
     'supplier', r.supplier_name,
     'supplierNumber', nullif(r.supplier_number, ''),
+    'store', case when r.kind = 'supply' then (select st.title from public.stock_act_lines l
+                 join public.stores st on st.account_id = l.account_id and st.external_id = l.store_external_id::text
+                where l.account_id = r.account_id and l.act_id = r.id limit 1) end,
     'amountCents', case when r.kind = 'supply' then (select sum(l.amount_cents) from public.stock_act_lines l where l.account_id = r.account_id and l.act_id = r.id) end,
     'items', (select jsonb_agg(jsonb_build_object('name', l.product_name, 'quantity', l.quantity, 'unit', l.unit_name)
                   || case when l.amount_cents is null then '{}'::jsonb else jsonb_build_object('amountCents', l.amount_cents, 'vatRate', l.vat_rate) end order by l.position)
@@ -616,6 +619,8 @@ declare a uuid:=private.supply_view_scope(p_venue);result jsonb;providers jsonb;
  if p_from is null or p_to is null or p_from>p_to or p_to-p_from>366 or length(p_search)>120 or p_paid not in('','paid','unpaid','draft','review')or p_page not between 0 and 100000 or p_size not in(25,50,100)or p_sort not in('date','number','provider','amount','paid')or p_view not in('','pending','mine')then raise exception 'Проверьте фильтры поставок';end if;
  with selected as(
  select d.* from private.supply_rows(a,p_venue)d where(p_missing or not d.source_missing) and(d.data->>'invoiceDate')::date between p_from and p_to and(p_search=''or position(lower(trim(p_search))in lower(coalesce(d.data->>'number','')||' '||coalesce(d.data->>'providerName','')))>0)and(p_provider is null or(d.data->>'providerId')::bigint=p_provider)and(p_store is null or(d.data->>'storeId')::bigint=p_store)and(p_paid=''or(p_paid='paid'and d.payment->>'state'='paid')or(p_paid='unpaid'and d.payment->>'state'in('unlinked','partial'))or(p_paid='draft'and not(d.data->>'processed')::boolean)or(p_paid='review'and(jsonb_array_length(d.data->'issues')>0 or d.payment->>'state'='review' or (d.payment->>'sourceMismatch')::boolean)))
+  -- Отклонённая — не документ: её видит только автор, в «Моих».
+  and(p_view='mine'or d.act->>'status'is distinct from'rejected')
   and(p_view=''or(p_view='pending'and d.act->>'status'in('saved','send_failed','send_unknown','pending','posting'))or(p_view='mine'and(d.act->>'mine')::boolean))
  ),ordered as(select *,row_number()over(order by
  case when not p_desc and p_sort='date'then data->>'invoiceAt'end asc nulls last,case when p_desc and p_sort='date'then data->>'invoiceAt'end desc nulls last,

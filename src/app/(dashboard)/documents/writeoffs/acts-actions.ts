@@ -10,12 +10,6 @@ import { after } from "next/server";
 import { z } from "zod";
 import { actionResult } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
-import {
-  createClient,
-  getCachedActiveAccountId,
-  getCachedPermissions,
-  getCachedUser,
-} from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
@@ -31,15 +25,16 @@ import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
-import { ACT_KINDS, ACT_PERMISSIONS, COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, maxLines, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, maxLines, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
 import { parseProcessingTemplates, ruleFor, type ProcessingTemplate, type ProcessingTemplateView } from "@/lib/stock/acts/processing";
 import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
-import { getHomeContext } from "@/lib/home/context";
+import { actScope as scope, canCreate, canPost, venueTimezone, type ActScope as Scope } from "@/lib/stock/acts/scope";
 import { localTimestamp } from "@/lib/sales/time";
 import { stockLevels } from "@/lib/stock/acts/stock-levels";
 import { madeProducts, withdrawals, type WithdrawResult } from "@/lib/stock/acts/withdraw";
 import {
   COOKING_PRODUCT_KINDS,
+  SUPPLY_PRODUCT_KINDS,
   PRODUCT_SEARCH_LIMIT,
   WRITEOFF_PRODUCT_KINDS,
   categoryFilter,
@@ -95,37 +90,13 @@ const STOCK_WAIT_MS = 6_000;
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
 /** У каждого вида свой раздел: он читает только свои акты. */
-const kindSchema = z.enum(["writeoff", "cooking", "processing"]);
-
-async function scope(venueId?: string) {
-  const [client, user, accountId, permissions] = await Promise.all([
-    createClient(),
-    getCachedUser(),
-    getCachedActiveAccountId(),
-    getCachedPermissions(),
-  ]);
-  const db = asLooseDb(client);
-  const venue = await db.rpc("get_active_venue_id");
-  if (!user || !accountId || venue.error || !venue.data) throw new Error("Нет доступа к актам");
-  if (venueId !== undefined && venue.data !== uuid.parse(venueId))
-    throw new Error("Заведение изменилось. Обновите страницу");
-  return { db, user, accountId, permissions, venueId: String(venue.data) };
-}
-type Scope = Awaited<ReturnType<typeof scope>>;
-
-const venueTimezone = async () => (await getHomeContext())?.timezone ?? "Europe/Moscow";
+const kindSchema = z.enum(["writeoff", "cooking", "processing", "supply"]);
 
 /** Акт оформляют с телефона (не со станции): тогда обязательны фото и комментарий. */
 async function fromPhone() {
   const [head, jar] = await Promise.all([headers(), cookies()]);
   return !jar.has(WS_KEY_COOKIE) && isPhoneUserAgent(head.get("user-agent"));
 }
-
-/** Право оформлять и проводить акты вида; без вида — хоть какого-нибудь. */
-const canCreate = (s: Scope, kind?: ActKind) =>
-  (kind ? [kind] : ACT_KINDS).some((k) => s.permissions.includes(ACT_PERMISSIONS[k].create));
-const canPost = (s: Scope, kind?: ActKind) =>
-  (kind ? [kind] : ACT_KINDS).some((k) => s.permissions.includes(ACT_PERMISSIONS[k].post));
 
 function requirePost(s: Scope, kind?: ActKind) {
   if (!canPost(s, kind)) throw new Error("Нет права проводить акты");
@@ -155,7 +126,8 @@ const saveSchema = z.object({
   actId: uuid.optional(),
   revision: z.number().int().min(0).optional(),
   requestKey: uuid,
-  kind: kindSchema,
+  /** Накладную сохраняет своё действие: `documents/supplies/supply-actions.ts`. */
+  kind: z.enum(["writeoff", "cooking", "processing"]),
   comment: z.string().max(1000).nullable(),
   reasonExternalId: z.number().int().positive().nullable(),
   /** Переработка: шаблон заведения. */
@@ -392,7 +364,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
   const [lines, photos, docs] = await Promise.all([
     read<RawLine>(
       "stock_act_lines",
-      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id,role,store_external_id",
+      "id,act_id,position,product_id,product_name,unit_name,quantity,reason_external_id,role,store_external_id,amount_cents,vat_rate",
       "act_id",
       ids,
     ),
@@ -402,10 +374,10 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
 
   const productIds = [...new Set(lines.map((l) => l.product_id))];
   const authorIds = [...new Set(acts.map((a) => a.created_by).filter((id): id is string => id !== null))];
-  const processingIds = new Set(acts.filter((a) => a.kind === "processing").map((a) => a.id));
+  const withStore = new Set(acts.filter((a) => a.kind === "processing" || a.kind === "supply").map((a) => a.id));
   const storeIds = [
     ...new Set(
-      lines.filter((l) => processingIds.has(l.act_id) && l.store_external_id != null).map((l) => String(l.store_external_id)),
+      lines.filter((l) => withStore.has(l.act_id) && l.store_external_id != null).map((l) => String(l.store_external_id)),
     ),
   ];
   const [products, authors, reasons, stores] = await Promise.all([
@@ -531,7 +503,7 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
 }
 
 const ACT_COLUMNS =
-  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason,auto_post_by,template_id,template_name";
+  "id,kind,status,revision,created_by,occurred_at,created_at,from_phone,comment,payer_pool,payer_key,last_error,reject_reason,auto_post_by,template_id,template_name,supplier_external_id,supplier_name,supplier_number,send_hold";
 
 /** Акты вида за месяц и кто смотрит — чтобы экран отличал «мои». */
 export type StockActsMonth = { me: string; acts: StockActCard[] };
@@ -564,6 +536,22 @@ export async function loadStockActsMonth(venueId: string, kind: ActKind, month: 
   }, "Не удалось загрузить акты");
 }
 
+/** Один акт карточкой; null — удалён или не виден человеку (решает RLS). */
+export async function loadStockActCard(venueId: string, actId: string) {
+  return actionResult(async (): Promise<StockActCard | null> => {
+    const s = await scope(venueId);
+    const r = await s.db
+      .from<RawAct>("stock_acts")
+      .select(ACT_COLUMNS)
+      .eq("venue_id", s.venueId)
+      .eq("id", uuid.parse(actId))
+      .neq("status", "deleted")
+      .maybeSingle();
+    if (r.error) throw new Error("Не удалось загрузить акт");
+    return r.data ? ((await loadCards(s, [r.data], false))[0] ?? null) : null;
+  }, "Не удалось загрузить акт");
+}
+
 /** Сколько актов вида ждут проведения за всё время и когда оформлен самый старый. */
 export async function loadPendingStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<PendingActs> => {
@@ -589,6 +577,7 @@ export async function loadStockActStock(actId: string) {
     const act = await deps.db.loadAct(actId);
     if (!act || act.accountId !== s.accountId || act.venueId !== s.venueId) throw new Error("Акт не найден");
     if (act.status === "posted") return { kind: "unavailable", reason: "Акт уже проведён" };
+    if (act.kind === "supply") return { kind: "unavailable", reason: "Накладная пополняет склад" };
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return { kind: "unavailable", reason: "Акт ещё не отправлен в Quick Resto" };
     try {
@@ -901,7 +890,9 @@ async function productOptions(accountId: string, rows: ProductRow[]): Promise<Ac
   });
 }
 
-export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" = "writeoff") {
+const PRODUCT_KINDS = { writeoff: WRITEOFF_PRODUCT_KINDS, cooking: COOKING_PRODUCT_KINDS, supply: SUPPLY_PRODUCT_KINDS } as const;
+
+export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" | "supply" = "writeoff") {
   return actionResult(async (): Promise<ActProductOption[]> => {
     const s = await scope(venueId);
     if (!canCreate(s, mode) && !canPost(s, mode)) throw new Error("Нет доступа к актам");
@@ -915,7 +906,7 @@ export async function loadActProducts(venueId: string, query: string, mode: "wri
       .select("id,name,kind,measure_unit_name,group_id,primary_image_file_id")
       .eq("account_id", s.accountId)
       .is("archived_at", null)
-      .in("kind", [...(mode === "cooking" ? COOKING_PRODUCT_KINDS : WRITEOFF_PRODUCT_KINDS)])
+      .in("kind", [...PRODUCT_KINDS[mode]])
       .or(filter)
       .order("name")
       .limit(500);

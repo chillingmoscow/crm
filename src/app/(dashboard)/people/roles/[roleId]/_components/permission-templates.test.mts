@@ -46,7 +46,7 @@ test("акты: оформлять списания и приготовлени�
   for (const t of PERMISSION_TEMPLATES) {
     const codes = templateCodes(t.id, ALL);
     for (const c of ["stock.create_acts", "stock.create_cooking"]) assert.ok(codes.has(c), `${t.label}: ${c}`);
-    for (const c of ["stock.post_acts", "stock.post_cooking", "stock.post_processing", "stock.create_processing"])
+    for (const c of ["stock.post_acts", "stock.post_cooking", "stock.post_processing", "stock.create_processing", "stock.create_supplies", "stock.post_supplies"])
       assert.equal(codes.has(c), t.id === "manager", `${t.label}: ${c}`);
   }
 });

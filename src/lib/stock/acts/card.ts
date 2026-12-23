@@ -29,6 +29,16 @@ export type StockActCard = {
     toStore: string | null;
     results: Array<{ id: string; name: string; unitName: string | null; quantity: number }>;
   } | null;
+  /** Накладная: поставщик, номер и склад; номер «» — «Без номера». */
+  supply: {
+    supplierExternalId: string;
+    supplierName: string;
+    number: string;
+    storeExternalId: number | null;
+    storeTitle: string | null;
+    /** Сама не отправится: нужна правка или повтор человеком. */
+    hold: boolean;
+  } | null;
   comment: string | null;
   lines: Array<{
     id: string;
@@ -43,6 +53,9 @@ export type StockActCard = {
     catalogPhotoFullUrl: string | null;
     /** Остаток до списания. Сейчас нигде не хранится — всегда null (экран читает остаток сам). */
     storeBefore: number | null;
+    /** Накладная: сумма с НДС в копейках и ставка в процентах. */
+    amountCents: number | null;
+    vatRate: number | null;
   }>;
   /** Причина списания — одна на акт; у старого акта с разными причинами — через запятую. */
   reason: string | null;
@@ -76,6 +89,10 @@ export type RawAct = {
   payer_key: string | null;
   last_error: string | null;
   reject_reason?: string | null;
+  supplier_external_id?: string | null;
+  supplier_name?: string | null;
+  supplier_number?: string | null;
+  send_hold?: boolean;
 };
 export type RawLine = {
   id: string;
@@ -88,6 +105,8 @@ export type RawLine = {
   reason_external_id: number | string | null;
   role?: string;
   store_external_id?: number | string | null;
+  amount_cents?: number | string | null;
+  vat_rate?: number | string | null;
 };
 export type RawPhoto = { act_id: string; line_id: string | null; file_id: string; position: number };
 export type RawDoc = { act_id: string; qr_number: string | null; deleted: boolean };
@@ -100,7 +119,7 @@ export type CardSources = {
   authors: Map<string, { name: string; avatarUrl: string | null }>;
   /** Внешний id причины → название. */
   reasons: Map<number, string>;
-  /** Внешний id склада → название (для переработки). */
+  /** Внешний id склада → название (для переработки и накладной). */
   stores?: Map<number, string>;
   /** `account_files.id` → адрес картинки. */
   fileUrls: Map<string, string>;
@@ -183,6 +202,17 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
               results: results.map((l) => ({ id: l.id, name: l.product_name, unitName: l.unit_name, quantity: Number(l.quantity) })),
             }
           : null,
+      supply:
+        act.kind === "supply"
+          ? {
+              supplierExternalId: act.supplier_external_id ?? "",
+              supplierName: act.supplier_name ?? "",
+              number: act.supplier_number ?? "",
+              storeExternalId: lines[0]?.store_external_id == null ? null : Number(lines[0].store_external_id),
+              storeTitle: storeOf(lines[0]),
+              hold: act.send_hold === true,
+            }
+          : null,
       comment: act.comment,
       lines: lines.map((line) => ({
         id: line.id,
@@ -194,6 +224,8 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
         catalogPhotoFullUrl: src.catalogPhotosFull?.get(line.product_id) ?? null,
         storeBefore: null,
+        amountCents: line.amount_cents == null ? null : Number(line.amount_cents),
+        vatRate: line.vat_rate == null ? null : Number(line.vat_rate),
       })),
       reason: reasons.filter(Boolean).join(", ") || null,
       reasonExternalId: reasonIds.length === 1 ? reasonIds[0] : null,

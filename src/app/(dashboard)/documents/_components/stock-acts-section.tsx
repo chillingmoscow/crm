@@ -18,7 +18,7 @@ import { useExitValue } from "@/hooks/use-exit-value";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import type { StockActCard } from "@/lib/stock/acts/card";
-import { ACT_SECTION, type ActFormSetup, type ActKind } from "@/lib/stock/acts/form";
+import { ACT_SECTION, type ActFormSetup, type SheetKind } from "@/lib/stock/acts/form";
 import { isActInProgress } from "@/lib/stock/acts/processing";
 import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 import { actsViewOptions, type ActsView } from "@/lib/stock/writeoff-acts";
@@ -41,13 +41,13 @@ function shiftMonth(month: string, delta: number): string {
 }
 
 type SectionProps = {
-  kind: ActKind;
+  kind: SheetKind;
   venueId: string;
   setup?: ActFormSetup;
 };
 
 /** `?create=1` (быстрое действие в поиске) открывает форму один раз и убирается из адреса. */
-function useCreateRequest(canCreate: boolean, openNew: () => void) {
+export function useCreateRequest(canCreate: boolean, openNew: () => void) {
   const requested = useSearchParams().get("create") === "1";
   useEffect(() => {
     if (!requested) return;
@@ -182,7 +182,7 @@ export function StockActsSection({
     setOpenId(null);
     setMonth(next);
   };
-  const detail = pending ? stockActsOldestDetail(pending.oldestAt, new Date(), timezone) : null;
+  const detail = pending ? stockActsOldestDetail(pending.oldestAt, new Date(), timezone, kind) : null;
 
   return (
     <PageFrame className="space-y-4">

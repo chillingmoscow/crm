@@ -1,11 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowLeftRight, CalendarClock, Hash, MessageSquare, Tag } from "lucide-react";
-import { toast } from "sonner";
 
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import {
   DrawerAvatar,
@@ -14,13 +11,11 @@ import {
   DrawerSummary,
   DrawerSummaryItem,
 } from "@/components/ui/drawer-blocks";
-import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { PhotoButton, PhotoViewer, type ViewedPhoto } from "@/components/shared/stock-acts/product-photo";
+import { isUnsent, useActActions } from "@/components/shared/stock-acts/act-actions";
 import { toastPosted } from "@/components/shared/stock-acts/posted-toast";
 import { unwrapAction } from "@/lib/actions/result";
-import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { docNumber } from "@/lib/format/number";
 import { formatInventoryQuantity } from "@/lib/format/amount";
@@ -30,30 +25,13 @@ import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
 import type { PayerPool } from "@/lib/stock/acts/ports";
 import type { WithdrawMove, WithdrawResult } from "@/lib/stock/acts/withdraw";
 import { cn } from "@/lib/utils";
-import {
-  loadStockActStock,
-  deleteStockAct as deleteStockActRaw,
-  postStockActAction as postStockActActionRaw,
-  rejectStockAct as rejectStockActRaw,
-  retrySendStockAct as retrySendStockActRaw,
-  unpostStockActAction as unpostStockActActionRaw,
-  type StockActStock,
-} from "../acts-actions";
+import { loadStockActStock, type StockActStock } from "../acts-actions";
 import type { WriteoffPoolTargets } from "../actions";
 import { PayerFields, poolNames } from "../pool-section";
 
-const deleteStockAct = deploySafe(deleteStockActRaw);
-const postStockAct = deploySafe(postStockActActionRaw);
-const rejectStockAct = deploySafe(rejectStockActRaw);
-const retrySendStockAct = deploySafe(retrySendStockActRaw);
-const unpostStockAct = deploySafe(unpostStockActActionRaw);
-
-const UNSENT = new Set(["saved", "send_failed", "send_unknown"]);
-const MAX_REJECT_REASON = 500;
 const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm";
 
 type StockState = { kind: "loading" } | { kind: "error"; message: string } | StockActStock;
-type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
 
 /**
  * Что строка снимет со склада: сам товар — одной строкой; блюдо, которое Quick Resto списывает
@@ -167,7 +145,7 @@ export function ActCard({
   const isWriteoff = card.kind === "writeoff";
   const isCooking = card.kind === "cooking";
   const isProcessing = card.kind === "processing";
-  const unsent = UNSENT.has(card.status) && !inProgress;
+  const unsent = isUnsent(card.status) && !inProgress;
   const posted = card.status === "posted";
   const posting = card.status === "posting";
   const rejected = card.status === "rejected";
@@ -213,15 +191,6 @@ export function ActCard({
   const hintText = suggested ? "Подставлено по причине" : undefined;
   const choosePayer = isWriteoff && canAssign && canPost && !posted && !rejected;
 
-  const [busy, setBusy] = useState<Busy>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [rejectReason, setRejectReason] = useState("");
-  const [rejectError, setRejectError] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [unpostOpen, setUnpostOpen] = useState(false);
-  const [unpostError, setUnpostError] = useState<string | null>(null);
   const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
 
   // Неотправленный акт провести нельзя: главная кнопка у него — «Отправить ещё раз».
@@ -232,187 +201,24 @@ export function ActCard({
         : "Выберите сотрудника"
       : null;
 
-  const run = useCallback(
-    async (kind: Exclude<Busy, null>, fn: () => Promise<void>, onError: (message: string) => void) => {
-      if (busy) return;
-      setBusy(kind);
-      onError("");
-      try {
-        await fn();
-      } catch (e) {
-        onError(e instanceof Error && e.message ? e.message : "Не удалось выполнить действие");
-      } finally {
-        setBusy(null);
-      }
-    },
-    [busy],
-  );
-  const setPanelError = (m: string) => setError(m || null);
-
-  const post = () =>
-    run(
-      "post",
-      async () => {
-        const payer =
-          choosePayer && pool && complete && (pool !== card.payer?.pool || (payerKey || null) !== (card.payer?.key ?? null))
-            ? { pool, key: noKey ? null : payerKey }
-            : null;
-        let r;
-        try {
-          r = unwrapAction(await postStockAct(card.id, card.revision, payer));
-        } catch (e) {
-          // Сбой мог оставить акт «Проводится» (часть документов проведена): карточка
-          // перечитывается, ошибка остаётся в подвале.
-          await onChanged();
-          throw e;
-        }
-        toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])), isProcessing);
-        onClose();
-        await onChanged();
-      },
-      setPanelError,
-    );
-
-  const resend = () =>
-    run(
-      "resend",
-      async () => {
-        const r = unwrapAction(await retrySendStockAct(card.id));
-        if (r.status === "posted") toast.success("Акт проведён");
-        else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
-        else toast.warning("Quick Resto пока не принял акт", { description: r.error ?? "Отправим ещё раз автоматически" });
-        await onChanged();
-        setStockAttempt((n) => n + 1);
-      },
-      setPanelError,
-    );
-
-  const reject = () =>
-    run(
-      "reject",
-      async () => {
-        const r = unwrapAction(await rejectStockAct(card.id, card.revision, rejectReason.trim()));
-        setRejectOpen(false);
-        toast.success("Акт отклонён", {
-          description: r.removedInQuickResto ? undefined : "Черновик в Quick Resto уберём автоматически",
-        });
-        onClose();
-        await onChanged();
-      },
-      (m) => setRejectError(m || null),
-    );
-
-  const remove = () =>
-    run(
-      "delete",
-      async () => {
-        unwrapAction(await deleteStockAct(card.id, card.revision));
-        setDeleteOpen(false);
-        toast.success("Акт удалён");
-        onClose();
-        await onChanged();
-      },
-      (m) => setDeleteError(m || null),
-    );
-
-  const unpost = () =>
-    run(
-      "unpost",
-      async () => {
-        try {
-          unwrapAction(await unpostStockAct(card.id));
-        } catch (e) {
-          // Сбой отмены записан в акт (`last_error`): карточка перечитывается, текст — в окне.
-          await onChanged();
-          throw e;
-        }
-        setUnpostOpen(false);
-        toast.success("Проведение отменено", { description: "Акт снова ждёт проведения" });
-        onClose();
-        await onChanged();
-      },
-      (m) => setUnpostError(m || null),
-    );
+  const changePayer =
+    choosePayer && pool && complete && (pool !== card.payer?.pool || (payerKey || null) !== (card.payer?.key ?? null));
+  const actions = useActActions({
+    card,
+    own,
+    canPost,
+    blocker,
+    inProgress,
+    payer: changePayer ? { pool, key: noKey ? null : payerKey } : null,
+    onPosted: (r) => toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])), isProcessing),
+    onResent: () => setStockAttempt((n) => n + 1),
+    onClose,
+    onEdit,
+    onChanged,
+  });
+  const { busy } = actions;
 
   const author = card.author.name;
-  // Проводимый акт меняет только тот, кто проводит; отклонённый — только смотрят.
-  const idle = rejected || inProgress || (!canPost && (posted || posting));
-  const footer = idle ? undefined : (
-    <div className="flex w-full flex-col gap-3">
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : blocker && !posted ? (
-        <p className="text-xs text-muted-foreground">{blocker}</p>
-      ) : null}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {posted || posting ? (
-          <Button
-            variant="outline"
-            className={cn(posted && "min-w-32")}
-            disabled={busy !== null}
-            onClick={() => {
-              setUnpostError(null);
-              setUnpostOpen(true);
-            }}
-          >
-            Отменить проведение
-          </Button>
-        ) : (
-          <>
-            <Button
-              variant="ghost"
-              className="mr-auto text-destructive hover:text-destructive"
-              disabled={busy !== null}
-              onClick={() => {
-                if (own) {
-                  setDeleteError(null);
-                  setDeleteOpen(true);
-                } else {
-                  setRejectError(null);
-                  setRejectOpen(true);
-                }
-              }}
-            >
-              {own ? "Удалить" : "Отклонить"}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy !== null}
-              onClick={() => {
-                onClose();
-                onEdit(card);
-              }}
-            >
-              Изменить
-            </Button>
-          </>
-        )}
-        {unsent && (
-          <Button
-            className="min-w-32"
-            status={busy === "resend" ? "pending" : "idle"}
-            disabled={busy !== null}
-            onClick={() => void resend()}
-          >
-            Отправить ещё раз
-          </Button>
-        )}
-        {canPost && !posted && !unsent && (
-          <Button
-            className="min-w-32"
-            status={busy === "post" ? "pending" : "idle"}
-            disabled={busy !== null || !!blocker}
-            onClick={() => void post()}
-          >
-            {posting ? "Провести ещё раз" : "Провести"}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-
   return (
     <>
       <EditDrawer
@@ -420,8 +226,8 @@ export function ActCard({
         title={actKindLabel(card.kind)}
         description={[author, formatDayMonthTime(card.occurredAt, new Date(), timezone)].filter(Boolean).join(" · ")}
         titleAccessory={view ? <DrawerStatus label={view.label} tone={view.tone} /> : undefined}
-        footer={footer}
-        onOpenChange={(v) => !v && busy === null && onClose()}
+        footer={actions.footer}
+        onOpenChange={(v) => !v && !busy && onClose()}
       >
         <DrawerSummary label="Данные акта">
           <DrawerSummaryItem icon={<DrawerAvatar name={author} src={card.author.avatarUrl} />} avatar label="Оформил">
@@ -640,7 +446,7 @@ export function ActCard({
                 pool={pool}
                 payerKey={payerKey}
                 keepKey={card.payer?.key ?? null}
-                disabled={busy !== null}
+                disabled={busy}
                 hint={hintText}
                 onPoolChange={(next) => {
                   setPool(next);
@@ -662,71 +468,7 @@ export function ActCard({
         )}
       </EditDrawer>
 
-      <ConfirmDialog
-        open={rejectOpen}
-        onOpenChange={(v) => {
-          if (!v && busy === null) setRejectOpen(false);
-        }}
-        tone="destructive"
-        title="Отклонить акт?"
-        description={`${author} увидит акт отклонённым с вашей причиной`}
-        consequences={
-          card.qrNumbers.length > 0 ? [{ text: "Черновик акта удалится из Quick Resto", kind: "remove" }] : undefined
-        }
-        confirmLabel="Отклонить акт"
-        pendingLabel="Отклоняем…"
-        busy={busy === "reject"}
-        confirmDisabled={!rejectReason.trim()}
-        error={rejectError}
-        onConfirm={() => void reject()}
-      >
-        <Field id="stock-act-reject-reason" label="Причина" required>
-          {(control) => (
-            <Textarea
-              {...control}
-              rows={3}
-              maxLength={MAX_REJECT_REASON}
-              value={rejectReason}
-              disabled={busy !== null}
-              placeholder="Например: не та позиция, оформите заново"
-              onChange={(e) => setRejectReason(e.target.value)}
-            />
-          )}
-        </Field>
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        open={deleteOpen}
-        onOpenChange={(v) => {
-          if (!v && busy === null) setDeleteOpen(false);
-        }}
-        tone="destructive"
-        title="Удалить акт?"
-        description={card.qrNumbers.length > 0 ? "Акт пропадёт из списка и из Quick Resto" : "Акт пропадёт из списка"}
-        consequences={[{ text: "Удаление нельзя отменить", kind: "irreversible" }]}
-        confirmLabel="Удалить акт"
-        pendingLabel="Удаляем…"
-        busy={busy === "delete"}
-        error={deleteError}
-        onConfirm={() => void remove()}
-      />
-
-      <ConfirmDialog
-        open={unpostOpen}
-        onOpenChange={(v) => {
-          if (!v && busy === null) setUnpostOpen(false);
-        }}
-        tone="warning"
-        title="Отменить проведение?"
-        description="Акт снова будет ждать проведения: его можно будет изменить, отклонить или провести заново"
-        consequences={[{ text: "Остатки в Quick Resto вернутся к значениям до проведения", kind: "info" }]}
-        confirmLabel="Отменить проведение"
-        pendingLabel="Отменяем…"
-        cancelLabel="Не отменять"
-        busy={busy === "unpost"}
-        error={unpostError}
-        onConfirm={() => void unpost()}
-      />
+      {actions.dialogs}
 
       <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
     </>

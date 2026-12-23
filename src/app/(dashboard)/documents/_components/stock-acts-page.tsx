@@ -5,7 +5,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getHomeContext } from "@/lib/home/context";
-import { ACT_PERMISSIONS, ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
+import { ACT_PERMISSIONS, ACT_SECTION, type SheetKind } from "@/lib/stock/acts/form";
 import { getCachedPermissionChecker, getCachedUser } from "@/lib/supabase/server";
 import {
   loadActFormOptions,
@@ -20,7 +20,7 @@ import { MyActsSection, StockActsSection } from "./stock-acts-section";
  * Quick Resto не открыт (сотрудник на телефоне и на станции). Кто оформляет, видит свои акты;
  * кто проводит — все акты месяца и фильтр по ним.
  */
-export async function StockActsPage({ kind }: { kind: ActKind }) {
+export async function StockActsPage({ kind }: { kind: SheetKind }) {
   if (!(await getCachedUser())) redirect("/login");
   const section = ACT_SECTION[kind];
   const can = await getCachedPermissionChecker();

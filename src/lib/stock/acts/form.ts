@@ -34,8 +34,15 @@ export type ActFormLine = {
   /** Как набрал человек: «0,35». */
   quantity: string;
 };
-export type ActKind = "writeoff" | "cooking" | "processing";
-const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление", processing: "Переработка" };
+export type ActKind = "writeoff" | "cooking" | "processing" | "supply";
+/** Виды с общей формой; у накладной своя — поставщик, номер и деньги (`supply-form.ts`). */
+export type SheetKind = Exclude<ActKind, "supply">;
+const ACT_KIND_LABEL: Record<ActKind, string> = {
+  writeoff: "Списание",
+  cooking: "Приготовление",
+  processing: "Переработка",
+  supply: "Накладная",
+};
 /**
  * Права вида: оформлять свои акты и проводить акты всей команды. Те же пары — в базе,
  * `private.stock_act_permission` (537).
@@ -44,6 +51,7 @@ export const ACT_PERMISSIONS: Record<ActKind, { create: string; post: string }> 
   writeoff: { create: "stock.create_acts", post: "stock.post_acts" },
   cooking: { create: "stock.create_cooking", post: "stock.post_cooking" },
   processing: { create: "stock.create_processing", post: "stock.post_processing" },
+  supply: { create: "stock.create_supplies", post: "stock.post_supplies" },
 };
 export const ACT_KINDS = Object.keys(ACT_PERMISSIONS) as ActKind[];
 /** Раздел «Документы» каждого вида: названия и подписи. */
@@ -72,9 +80,19 @@ export const ACT_SECTION: Record<
     queueEmpty: "Новые переработки сотрудников появятся здесь",
     mineEmpty: "Здесь будут ваши переработки за последние 30 дней",
   },
+  supply: {
+    title: "Приходные накладные",
+    href: "/documents/supplies",
+    noAccess: "Нет доступа к накладным",
+    queueEmpty: "Новые накладные сотрудников появятся здесь",
+    mineEmpty: "Здесь будут ваши накладные за последние 30 дней",
+  },
 };
 export function isActKind(kind: unknown): kind is ActKind {
   return typeof kind === "string" && Object.hasOwn(ACT_KIND_LABEL, kind);
+}
+export function isSheetKind(kind: unknown): kind is SheetKind {
+  return isActKind(kind) && kind !== "supply";
 }
 /** Вид акта из базы: подпись или «Акт», если вид незнакомый. */
 export function actKindLabel(kind: string): string {
@@ -84,7 +102,7 @@ export function actKindLabel(kind: string): string {
 export type ActForm = {
   /** Ключ запроса — на открытую форму, не на ввод. */
   requestKey: string;
-  kind: ActKind;
+  kind: SheetKind;
   /** Правка своего акта: id и ревизия, с которой открыли. */
   actId: string | null;
   revision: number | null;
@@ -141,7 +159,7 @@ export const PROCESSING_NOT_CONFIGURED_TEXT = "Переработка пока �
  * равно не примет акт. Списанию нужны склад для актов и хотя бы одна причина, приготовлению —
  * только склад (причины у него нет), переработке — шаблон.
  */
-export function setupBlocker(setup: ActFormSetup, kind: ActKind = "writeoff"): string | null {
+export function setupBlocker(setup: ActFormSetup, kind: SheetKind = "writeoff"): string | null {
   if (kind === "processing") return setup.templates.length > 0 ? null : PROCESSING_NOT_CONFIGURED_TEXT;
   if (kind === "cooking") return setup.storeConfigured ? null : COOKING_NOT_CONFIGURED_TEXT;
   return !setup.storeConfigured || setup.reasons.length === 0 ? NOT_CONFIGURED_TEXT : null;
@@ -161,7 +179,7 @@ export function emptyLine(key: string): ActFormLine {
 }
 
 /** Новая форма: позиций нет, открыт поиск. */
-export function emptyForm(requestKey: string, kind: ActKind = "writeoff"): ActForm {
+export function emptyForm(requestKey: string, kind: SheetKind = "writeoff"): ActForm {
   return {
     requestKey,
     kind,
@@ -210,7 +228,7 @@ export function parseActQuantity(raw: string): number | null {
  * Количество строки в единице каталога. Переработку вводят в граммах и миллилитрах целыми:
  * «200» — это 0,2 кг.
  */
-export function lineQuantity(kind: ActKind, line: ActFormLine): number | null {
+export function lineQuantity(kind: SheetKind, line: ActFormLine): number | null {
   const small = kind === "processing" ? smallUnit(line.product?.unitName ?? null) : null;
   if (!small) return parseActQuantity(line.quantity);
   const text = line.quantity.replace(/[\s\u00a0]/g, "");
@@ -220,7 +238,7 @@ export function lineQuantity(kind: ActKind, line: ActFormLine): number | null {
 }
 
 /** Количество для поля: «0,35», «2»; у переработки — в граммах: «200». */
-export function quantityText(value: number, kind: ActKind = "writeoff", unitName: string | null = null): string {
+export function quantityText(value: number, kind: SheetKind = "writeoff", unitName: string | null = null): string {
   const small = kind === "processing" ? smallUnit(unitName) : null;
   if (small) return String(Math.round(value * small.factor));
   return String(Math.round(value * 1000) / 1000).replace(".", ",");
@@ -503,7 +521,7 @@ export function fitWithin(width: number, height: number, max = PHOTO_MAX_SIDE): 
 // Черновик
 // ---------------------------------------------------------------------------
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown, max = 500): string | null => (typeof v === "string" ? v.slice(0, max) : null);
 
 function readProduct(v: unknown): ActFormProduct | null {
@@ -513,7 +531,7 @@ function readProduct(v: unknown): ActFormProduct | null {
   return { id: p.id, name: p.name.slice(0, 500), kind: str(p.kind, 50), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000), photoFullUrl: str(p.photoFullUrl, 2000) };
 }
 
-function readLine(v: unknown, key: string): ActFormLine | null {
+export function readLine(v: unknown, key: string): ActFormLine | null {
   if (!v || typeof v !== "object") return null;
   const l = v as Record<string, unknown>;
   return {
@@ -523,14 +541,14 @@ function readLine(v: unknown, key: string): ActFormLine | null {
   };
 }
 
-const readPhotos = (v: unknown): ActFormPhoto[] =>
+export const readPhotos = (v: unknown): ActFormPhoto[] =>
   Array.isArray(v)
     ? v
         .filter((p): p is ActFormPhoto => !!p && typeof p === "object" && typeof (p as ActFormPhoto).fileId === "string"
           && UUID.test((p as ActFormPhoto).fileId) && typeof (p as ActFormPhoto).url === "string")
         .map((p) => ({ fileId: p.fileId, url: p.url }))
     : [];
-function readWhen(v: unknown): ActWhen | null {
+export function readWhen(v: unknown): ActWhen | null {
   const w = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
   return w && typeof w.date === "string" && typeof w.time === "string" ? { date: w.date.slice(0, 10), time: w.time.slice(0, 5) } : null;
 }
@@ -549,8 +567,8 @@ export function readFormDraft(raw: unknown): ActForm | null {
   const actId = typeof d.actId === "string" && UUID.test(d.actId) ? d.actId : null;
   const revision = typeof d.revision === "number" && Number.isSafeInteger(d.revision) && d.revision > 0 ? d.revision : null;
   if (actId && revision === null) return null;
-  if (d.kind !== undefined && !isActKind(d.kind)) return null;
-  const kind: ActKind = isActKind(d.kind) ? d.kind : "writeoff";
+  if (d.kind !== undefined && !isSheetKind(d.kind)) return null;
+  const kind: SheetKind = isSheetKind(d.kind) ? d.kind : "writeoff";
   if (!Array.isArray(d.lines)) return null;
   // Строка без позиции — из прежней формы: в новой строка появляется вместе с позицией.
   const lines = d.lines

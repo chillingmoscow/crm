@@ -20,6 +20,7 @@ export const ATTENTION_KINDS = [
   "stock_writeoffs",
   "stock_cooking",
   "stock_processing",
+  "stock_supplies",
   "writeoff_payers",
   "payout_plan",
   "medical_books",
@@ -118,7 +119,7 @@ export function inventoryActsTitle(count: number): string {
   return `${countRu(count, "акт", "акта", "актов")} инвентаризации ${pluralRu(count, "не проведён", "не проведены", "не проведены")}`;
 }
 
-const ACTS_OF: Record<ActKind, string> = { writeoff: "списаний", cooking: "приготовлений", processing: "переработок" };
+const ACTS_OF: Record<ActKind, string> = { writeoff: "списаний", cooking: "приготовлений", processing: "переработок", supply: "накладных" };
 
 /** «Не проведено списаний: 5» — акты одного вида из Sheerly, ждущие проведения. */
 export function stockActsTitle(count: number, kind: ActKind): string {
@@ -147,7 +148,12 @@ function zonedDay(date: Date, timeZone: string): string {
  * «Самый старый: вчера, 23:10»: когда оформлен самый старый непроведённый акт, по поясу
  * заведения. Сегодня и вчера — словом, раньше — датой («17 декабря, 00:30»).
  */
-export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZone: string): string | null {
+export function stockActsOldestDetail(
+  oldestAt: string | null,
+  now: Date,
+  timeZone: string,
+  kind: ActKind = "writeoff",
+): string | null {
   if (!oldestAt) return null;
   const at = new Date(oldestAt);
   if (Number.isNaN(at.getTime())) return null;
@@ -161,7 +167,7 @@ export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZo
         ? "вчера"
         : new Intl.DateTimeFormat("ru-RU", { timeZone, day: "numeric", month: "long" }).format(at);
   const time = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
-  return `Самый старый: ${label}, ${time}`;
+  return `${kind === "supply" ? "Самая старая" : "Самый старый"}: ${label}, ${time}`;
 }
 
 /** «Из них 1 ждёт проверки» / `null`, если проверки никто не ждёт. */

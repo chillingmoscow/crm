@@ -56,7 +56,7 @@ export function ProductPicker({
   const [found, setState] = useState<
     | { kind: "idle" }
     | { kind: "loading" }
-    | { kind: "ready"; items: ActFormProduct[] }
+    | { kind: "ready"; items: ActFormProduct[]; query: string }
     | { kind: "error"; message: string }
   >({ kind: "idle" });
   const seq = useRef(0);
@@ -72,7 +72,7 @@ export function ProductPicker({
       ? { kind: "idle" }
       : catalog.state === "loading"
         ? { kind: "loading" }
-        : { kind: "ready", items: matches };
+        : { kind: "ready", items: matches, query };
   const stockOf = new Map(catalog ? matches.map((p) => [p.id, p.stock]) : []);
 
   useEffect(() => {
@@ -91,6 +91,7 @@ export function ProductPicker({
           if (n === seq.current)
             setState({
               kind: "ready",
+              query,
               items: items.map((p) => ({
                 id: p.id,
                 name: p.name,
@@ -110,6 +111,21 @@ export function ProductPicker({
     return () => window.clearTimeout(timer);
   }, [query, venueId, mode, local]);
 
+  const pick = (product: ActFormProduct) => {
+    onPick(product);
+    // Поиск остаётся на месте — для следующей позиции.
+    setQuery("");
+    setState({ kind: "idle" });
+  };
+  const listRef = useRef<HTMLUListElement>(null);
+  /** Enter: единственная найденная выбирается, из нескольких — курсор на первой. Прежняя выдача не в счёт. */
+  const onEnter = () => {
+    if (state.kind !== "ready" || state.query !== query) return;
+    const free = state.items.filter((p) => !catalog?.taken.includes(p.id));
+    if (state.items.length === 1 && free.length === 1) pick(free[0]);
+    else listRef.current?.querySelector<HTMLButtonElement>("button[data-pick]:not(:disabled)")?.focus();
+  };
+
   return (
     <div className="space-y-2">
       <div className="relative">
@@ -119,6 +135,11 @@ export function ProductPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            onEnter();
+          }}
           placeholder={placeholder}
           aria-label={placeholder}
           aria-controls={`${id}-results`}
@@ -152,7 +173,7 @@ export function ProductPicker({
           </p>
         )}
         {state.kind === "ready" && state.items.length > 0 && (
-          <ul className="divide-y divide-border overflow-hidden rounded-lg border">
+          <ul ref={listRef} className="divide-y divide-border overflow-hidden rounded-lg border">
             {state.items.map((p) => {
               const taken = catalog?.taken.includes(p.id) ?? false;
               const stock = stockOf.get(p.id) ?? null;
@@ -166,12 +187,8 @@ export function ProductPicker({
                   <button
                     type="button"
                     disabled={disabled || taken}
-                    onClick={() => {
-                      onPick(p);
-                      // Поиск остаётся на месте — для следующей позиции.
-                      setQuery("");
-                      setState({ kind: "idle" });
-                    }}
+                    data-pick
+                    onClick={() => pick(p)}
                     className={cn(
                       "flex min-w-0 flex-1 items-center p-2 pl-3 text-left disabled:opacity-60 focus-visible:bg-accent focus-visible:outline-none",
                       catalog ? "min-h-14" : "min-h-[72px]",

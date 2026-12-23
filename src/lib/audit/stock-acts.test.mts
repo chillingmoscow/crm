@@ -9,7 +9,7 @@ import { auditModuleOf } from "./modules.ts";
 import { STOCK_ACT_AUDIT_CODES, stockActPhrase } from "./stock-acts-text.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql", "537_stock_act_rights_and_journal.sql"]
+const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql", "537_stock_act_rights_and_journal.sql", "539_stock_supplies.sql"]
   .map((name) => readFileSync(join(root, "supabase/migrations", name), "utf8"))
   .join("\n");
 
@@ -21,7 +21,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("у каждого кода stock.acts.* из миграций 526, 533, 537 и кода приложения есть фраза, и наоборот", () => {
+test("у каждого кода stock.acts.* из миграций 526, 533, 537, 539 и кода приложения есть фраза, и наоборот", () => {
   const used = new Set<string>(SQL.match(/'stock\.acts\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
   for (const file of sourceFiles(join(root, "src/lib/stock/acts"))) {
     if (file.endsWith(".test.mts")) continue;
@@ -111,4 +111,45 @@ test("сбой проведения и его отмены", () => {
     text: "не смог(ла) провести акт приготовления", lines: ["Ответ: Нет связи"],
   });
   assert.equal(stockActPhrase("stock.acts.post_failed", { kind: "writeoff", stage: "posted" }).text, "не смог(ла) отменить проведение акта списания");
+});
+
+test("накладная: поставщик, номер с бумаги, суммы и НДС", () => {
+  const d = {
+    kind: "supply",
+    supplier: "Ромашка",
+    supplierNumber: "УТ-15",
+    number: "ПН-7",
+    store: "Бар",
+    occurredAt: "2026-12-23 18:05",
+    amountCents: 123450,
+    items: [
+      { name: "Лимон", quantity: 2.5, unit: "кг", amountCents: 100000, vatRate: 10 },
+      { name: "Мята", quantity: 0.5, unit: "кг", amountCents: 23450, vatRate: 0 },
+    ],
+  };
+  const nb = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
+  const created = stockActPhrase("stock.acts.created", d);
+  assert.equal(nb(created.text), "внёс(ла) приходную накладную № УТ-15");
+  assert.deepEqual(created.lines.map(nb), [
+    "Поставщик: Ромашка",
+    "Сумма: 1 234,50 ₽",
+    "Склад: Бар",
+    "Дата накладной: 23.12.2026, 18:05",
+    "Лимон — 2,5 кг, 1 000,00 ₽, НДС 10 %",
+    "Мята — 0,5 кг, 234,50 ₽, без НДС",
+  ]);
+  const before = { ...d, supplier: "Василёк", supplierNumber: undefined, store: "Кухня", amountCents: 110000,
+    items: [{ ...d.items[0], amountCents: 110000 }] };
+  assert.deepEqual(stockActPhrase("stock.acts.updated", { ...d, before }).lines.map(nb), [
+    "Поставщик: Василёк → Ромашка",
+    "Номер: без номера → УТ-15",
+    "Сумма: 1 100,00 ₽ → 1 234,50 ₽",
+    "Склад: Кухня → Бар",
+    "Лимон: 2,5 кг, 1 100,00 ₽, НДС 10 % → 2,5 кг, 1 000,00 ₽, НДС 10 %",
+    "Добавлено: Мята — 0,5 кг, 234,50 ₽, без НДС",
+  ]);
+  assert.equal(
+    nb(stockActPhrase("stock.acts.posted", { ...d, source: "quickresto" }).text),
+    "заметил(а), что приходную накладную № УТ-15 провели в Quick Resto",
+  );
 });

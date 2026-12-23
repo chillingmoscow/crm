@@ -361,7 +361,19 @@ const DOCUMENTS: PermissionGroupDef = {
         },
       ),
     },
-    { id: "supplies", label: "Приходные накладные", levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
+    {
+      id: "supplies",
+      label: "Приходные накладные",
+      note: "Весь список и оплата открываются и правом «Финансы → Операции: Просмотр»",
+      levels: levels(
+        { id: "own", description: "Вносит свои накладные, до проведения меняет и удаляет их", add: ["stock.create_supplies"] },
+        {
+          id: "full",
+          description: "Видит накладные всей команды с ценами, проводит, отклоняет и отменяет их",
+          add: ["stock.post_supplies"],
+        },
+      ),
+    },
     {
       id: "writeoffs",
       label: "Акты списаний",

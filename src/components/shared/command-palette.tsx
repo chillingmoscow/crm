@@ -31,6 +31,7 @@ import {
   Moon,
   PackageMinus,
   PackageOpen,
+  Truck,
   Receipt,
   Search,
   Sun,
@@ -296,6 +297,8 @@ function Palette({
       list.push({ id: "act:cooking", title: "Добавить акт приготовления", hint: "Акты приготовлений", icon: CookingPot, keywords: "оформить приготовить приготовление акт заготовка полуфабрикат техкарта", href: "/documents/cooking?create=1", run: () => go("/documents/cooking?create=1") });
     if (can("processing"))
       list.push({ id: "act:processing", title: "Добавить акт переработки", hint: "Акты переработки", icon: PackageOpen, keywords: "оформить переработать переложить перенести перемещение табак сейф зал акт", href: "/documents/processing?create=1", run: () => go("/documents/processing?create=1") });
+    if (can("supply"))
+      list.push({ id: "act:supply", title: "Добавить накладную", hint: "Приходные накладные", icon: Truck, keywords: "внести оформить накладная поставка приход поставщик закупка товар", href: "/documents/supplies?create=1", run: () => go("/documents/supplies?create=1") });
     if (can("casual"))
       list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", href: "/people/staff?add=casual", run: () => go("/people/staff?add=casual") });
     if (can("payrollPayment"))

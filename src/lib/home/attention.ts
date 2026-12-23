@@ -76,6 +76,7 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   stock_writeoffs: (can) => can("stock.post_acts"),
   stock_cooking: (can) => can("stock.post_cooking"),
   stock_processing: (can) => can("stock.post_processing"),
+  stock_supplies: (can) => can("stock.post_supplies"),
   // Разносит тот, у кого есть право; журнал со списком — за `inventory.view_results`.
   writeoff_payers: (can) => can("inventory.assign_writeoff_pool") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
@@ -98,6 +99,7 @@ const PENDING_KIND = {
   writeoff: "stock_writeoffs",
   cooking: "stock_cooking",
   processing: "stock_processing",
+  supply: "stock_supplies",
 } as const satisfies Record<ActKind, AttentionKind>;
 
 async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<AttentionItem | null> {
@@ -108,7 +110,7 @@ async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<Attenti
     count,
     urgent: false,
     title: stockActsTitle(count, kind),
-    detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone),
+    detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone, kind),
     href: `${ACT_SECTION[kind].href}?view=pending`,
     action: "Провести",
   };
@@ -300,6 +302,7 @@ const SOURCES: Record<AttentionKind, Source> = {
   stock_cooking: (ctx) => pendingActsItem(ctx, "cooking"),
   // Переработка проводится сама; сюда попадает отменённая или та, что не прошла.
   stock_processing: (ctx) => pendingActsItem(ctx, "processing"),
+  stock_supplies: (ctx) => pendingActsItem(ctx, "supply"),
 
   // Проведённые списания Quick Resto, у которых не выбрано, кто платит: пока такие есть,
   // удержание за месяц не посчитать. Правило — то же, что у журнала (`writeoffPoolState`).

@@ -18,7 +18,6 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { randomUuid } from "@/lib/hall/uuid";
-import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import {
   activeTemplate,
   actWhen,
@@ -29,7 +28,7 @@ import {
   currentCookingPreview,
   emptyForm,
   formHasInput,
-  isActKind,
+  isSheetKind,
   lineQuantity,
   MAX_BACKDATE_DAYS,
   MAX_COMMENT,
@@ -49,7 +48,7 @@ import {
   type ActFormSetup,
   type ActWhen,
   whenIssue,
-  type ActKind,
+  type SheetKind,
   type CookingLineIssue,
   type CookingPreviewState,
 } from "@/lib/stock/acts/form";
@@ -61,7 +60,6 @@ import {
   postStockActAction as postStockActActionRaw,
   previewCooking,
   saveStockAct as saveStockActRaw,
-  uploadStockActPhoto as uploadStockActPhotoRaw,
   type ProcessingProducts,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
@@ -69,30 +67,29 @@ import { ActPhotos } from "./act-photos";
 import { toastPosted } from "./posted-toast";
 import { PhotoViewer, type ViewedPhoto } from "./product-photo";
 import { ProductPicker } from "./product-picker";
-import { compressActPhoto } from "./compress-photo";
+import { usePhotoUpload } from "./use-photo-upload";
 
 // Пишущие действия — через `deploySafe`: «старая страница» перезагружает экран, форма
 // возвращается из черновика с тем же ключом запроса (повтор не создаст второй акт).
 const saveStockAct = deploySafe(saveStockActRaw);
-const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
 const postStockAct = deploySafe(postStockActActionRaw);
 /** Ответ не дошёл: провёлся акт или нет, покажет список. */
 const postFailed = () => ({ ok: false as const, error: "Нет ответа от сервера" });
 
 /** Черновик открытой формы на время выкатки (`useDeployDraft`); у каждого вида свой. */
-const DEPLOY_FORM: Record<ActKind, string> = {
+const DEPLOY_FORM: Record<SheetKind, string> = {
   writeoff: "stock.act",
   cooking: "stock.act.cooking",
   processing: "stock.act.processing",
 };
 /** Ввод новой формы, который переживает закрытие окна (не правка своего акта). */
-const KEPT_FORM: Record<ActKind, string> = {
+const KEPT_FORM: Record<SheetKind, string> = {
   writeoff: "stock.act.kept",
   cooking: "stock.act.cooking.kept",
   processing: "stock.act.processing.kept",
 };
 /** Подписи формы каждого вида. */
-const TEXT: Record<ActKind, { create: string; edit: string; lines: string; search: string; settings: string }> = {
+const TEXT: Record<SheetKind, { create: string; edit: string; lines: string; search: string; settings: string }> = {
   writeoff: {
     create: "Новое списание",
     edit: "Изменение списания",
@@ -119,7 +116,7 @@ const TEXT: Record<ActKind, { create: string; edit: string; lines: string; searc
 const PREVIEW_DELAY_MS = 600;
 
 /** Черновик этого вида; черновик другого вида форме не подходит. */
-function draftOf(value: unknown, kind: ActKind): ActForm | null {
+function draftOf(value: unknown, kind: SheetKind): ActForm | null {
   const draft = readFormDraft(value);
   return draft?.kind === kind ? draft : null;
 }
@@ -127,7 +124,7 @@ function draftOf(value: unknown, kind: ActKind): ActForm | null {
 export type StockActSaved = { id: string; revision: number; status: string; repeated: boolean };
 
 function formFromCard(card: StockActCard): ActForm {
-  const kind: ActKind = isActKind(card.kind) ? card.kind : "writeoff";
+  const kind: SheetKind = isSheetKind(card.kind) ? card.kind : "writeoff";
   return {
     requestKey: randomUuid(),
     kind,
@@ -174,7 +171,7 @@ export function useStockActSheet({
   onSaved,
 }: {
   venueId: string;
-  kind: ActKind;
+  kind: SheetKind;
   /** Причины и склад, уже загруженные страницей; иначе загрузятся при первом открытии. */
   initialSetup?: ActFormSetup;
   onSaved?: (saved: StockActSaved) => Promise<unknown> | void;
@@ -190,8 +187,14 @@ export function useStockActSheet({
   const [posting, setPosting] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(0);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  const {
+    uploading,
+    error: photoError,
+    clearError: clearPhotoError,
+    upload: uploadPhotos,
+  } = usePhotoUpload((requestKey, photo) =>
+    setForm((f) => (f?.requestKey === requestKey ? { ...f, photos: [...f.photos, photo] } : f)),
+  );
   const [viewer, setViewer] = useState<ViewedPhoto | null>(null);
   /** Строка, которую только что добавили: в ней сразу вводят количество. */
   const [freshKey, setFreshKey] = useState<string | null>(null);
@@ -347,14 +350,14 @@ export function useStockActSheet({
     setOpen(true);
   }, [restored, dropRestored, kind]);
 
-  const reset = () => {
+  const reset = useCallback(() => {
     setError(null);
     setRestoredNote(false);
-    setPhotoError(null);
+    clearPhotoError();
     setFreshKey(null);
     setPreview(null);
     setOpenedAt(new Date().toISOString());
-  };
+  }, [clearPhotoError]);
 
   const openNew = useCallback(() => {
     if (busyRef.current) return;
@@ -365,7 +368,7 @@ export function useStockActSheet({
       return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), kind);
     });
     setOpen(true);
-  }, [kind]);
+  }, [kind, reset]);
 
   const openEdit = useCallback((card: StockActCard) => {
     if (busyRef.current) return;
@@ -375,7 +378,7 @@ export function useStockActSheet({
     setBase(next);
     setOpenedAt(card.occurredAt);
     setOpen(true);
-  }, []);
+  }, [reset]);
 
   const close = () => {
     if (busyRef.current) return;
@@ -397,29 +400,6 @@ export function useStockActSheet({
   };
   const updateLine = (key: string, next: ActFormLine) =>
     setForm((f) => (f ? { ...f, lines: f.lines.map((l) => (l.key === key ? next : l)) } : f));
-
-  async function addPhotos(files: File[]) {
-    if (!form) return;
-    // Форму могли очистить или открыть другую, пока фото грузилось: чужим оно не станет.
-    const { requestKey } = form;
-    setPhotoError(null);
-    setUploading((n) => n + files.length);
-    // Пачкой по три: по одному — долго, все сразу — тяжело для телефона.
-    await runWithConcurrency(files, 3, async (file) => {
-      try {
-        const data = new FormData();
-        data.append("file", await compressActPhoto(file));
-        const photo = unwrapAction(await uploadStockActPhoto(data));
-        setForm((f) =>
-          f?.requestKey === requestKey ? { ...f, photos: [...f.photos, { fileId: photo.fileId, url: photo.url }] } : f,
-        );
-      } catch (e) {
-        setPhotoError(e instanceof Error ? e.message : "Не удалось загрузить фотографию");
-      } finally {
-        setUploading((n) => Math.max(0, n - 1));
-      }
-    });
-  }
 
   const cooking = kind === "cooking";
   const processing = kind === "processing";
@@ -809,7 +789,7 @@ export function useStockActSheet({
                     required={!!setup && photoRequired(form, setup)}
                     error={photoError}
                     disabled={busy}
-                    onAdd={(files) => void addPhotos(files)}
+                    onAdd={(files) => void uploadPhotos(form.requestKey, files)}
                     onRemove={(fileId) =>
                       setForm((f) => (f ? { ...f, photos: f.photos.filter((p) => p.fileId !== fileId) } : f))
                     }

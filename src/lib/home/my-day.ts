@@ -9,7 +9,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
 import { getHomeContext } from "./context";
-import { shiftMatesText, type ShiftMate } from "./shift-mates";
+import { shiftMatesText, shiftsOverlap, type ShiftMate } from "./shift-mates";
 import { addDaysIso } from "./today";
 
 export type MyShift = { id: string; title: string | null; startsAt: string; endsAt: string };
@@ -49,6 +49,8 @@ type TeamShiftRow = {
   casual_id: string | null;
   casual_name: string | null;
   role_id: string | null;
+  starts_at: string;
+  ends_at: string;
 };
 type StaffNameRow = { user_id: string; first_name: string | null; last_name: string | null; role_name: string | null };
 
@@ -76,7 +78,7 @@ export async function loadShiftCompany(shift: MyShift): Promise<{ mates: string 
   const rows = team.data ?? [];
   const own = rows.find((r) => r.id === shift.id);
   const mates = rows.flatMap((r): ShiftMate[] => {
-    if (r.user_id === ctx.userId) return [];
+    if (r.user_id === ctx.userId || !shiftsOverlap(shift, { startsAt: r.starts_at, endsAt: r.ends_at })) return [];
     const sameRole = !!own?.role_id && r.role_id === own.role_id;
     if (r.user_id) {
       const person = people.get(r.user_id);

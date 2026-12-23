@@ -154,7 +154,8 @@ export function PayrollPaymentsTable({
         label="Выплаты"
         rows={rows}
         onRow={(row) => setSelectedId(row.id)}
-        mobileDate={(row) => row.date}
+        // Момент выплаты — в дату заведения: ночная выдача чаевых по UTC ещё «вчера».
+        mobileDate={(row) => new Date(row.date).toLocaleDateString("sv-SE", { timeZone: data.timezone })}
         mobileRow={(row) => ({
           media: <PersonAvatar src={row.avatarUrl} name={row.employee} />,
           title: row.employee,

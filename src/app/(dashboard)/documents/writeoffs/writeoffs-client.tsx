@@ -1192,15 +1192,21 @@ export function WriteoffsClient({
               nameColumn: "name",
               statusColumn: "status",
               row: (r) => ({
-                title: r.reason || r.name,
+                title: r.reason && r.reason !== "—" ? r.reason : r.name,
                 value: <Money value={r.total} />,
                 meta: [
                   formatDayMonthShort(r.date),
                   r.poolState === "assigned" ? r.pool : null,
                   r.act?.author.name,
                 ],
-                status: <StatusBadge tone={r.statusTone ?? "neutral"}>{r.status}</StatusBadge>,
-                badges: r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null,
+                status: <StatusBadge tone={r.statusTone ?? writeoffStatusTone(r.status)}>{r.status}</StatusBadge>,
+                badges:
+                  r.poolState === "unassigned" || r.issues.length > 0 ? (
+                    <>
+                      {r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null}
+                      {r.issues.length > 0 ? <StatusBadge tone="warning">Нужна сверка</StatusBadge> : null}
+                    </>
+                  ) : null,
               }),
               selection: selectable ? (
                 <label className="flex min-h-10 items-center gap-3 text-sm text-muted-foreground">

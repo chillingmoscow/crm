@@ -64,6 +64,8 @@ type MobileCardsConfig<T> = {
   row?: (row: T) => TableMobileRowContent;
   /** Для `row`: открывается ли строка; закрытая раскрывает остальные поля на месте. */
   canOpen?: (row: T) => boolean;
+  /** Нажатие на строку на телефоне, если оно не то же, что `onRowClick` в таблице. */
+  onOpen?: (row: Row<T>) => void;
   /** Группы только на телефоне: дата в заголовке вместо повтора в каждой строке. */
   groups?: DataTableGroups<T>;
 };
@@ -279,7 +281,7 @@ export function DataTable<T>({
         canOpen={mobile.canOpen}
         actionsPlacement={mobile.actionsPlacement}
         labels={labels}
-        onOpen={onRowClick}
+        onOpen={mobile.onOpen ?? onRowClick}
         empty={empty}
         groups={
           mobileGroups

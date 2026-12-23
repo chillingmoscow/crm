@@ -582,13 +582,16 @@ export function AutomationSettings({ venueId }: { venueId: string }) {
           </div>
             </>
           )}
+          {/* Один переключатель на праздники и стаж: он есть в обеих панелях. */}
+          {(part === "holidays" || part === "tenure") && (
+            <Toggle
+              label="Подарки за праздники и стаж"
+              checked={g.enabled}
+              onChange={(enabled) => change("gifts", { enabled })}
+            />
+          )}
           {part === "holidays" && (
             <>
-          <Toggle
-            label="Подарки за праздники и стаж"
-            checked={g.enabled}
-            onChange={(enabled) => change("gifts", { enabled })}
-          />
           <NumberField
             id="gift-tenure-boundary"
             label="Повышенный подарок при стаже от"

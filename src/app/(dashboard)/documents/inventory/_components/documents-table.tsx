@@ -1106,7 +1106,8 @@ export function DocumentsTable({
                     ? null
                     : formatDayMonthShort(doc.invoice_date, undefined, timeZoneOf(doc.venue_id)),
                   severalStores ? doc.store_title : null,
-                  assigned ?? "без исполнителя",
+                  // Имени может не быть и у назначенного: в списке только действующие сотрудники.
+                  assigned ?? (doc.assigned_to ? null : "без исполнителя"),
                   doc.comment,
                 ],
                 // Статус — своей строкой: рядом с именем и комментарием длинный статус
@@ -1119,6 +1120,9 @@ export function DocumentsTable({
                         <InventoryStatusBadge status={doc.status} />
                       )}
                       {doc.recount_of_document_id ? <StatusBadge tone="info">Пересчёт</StatusBadge> : null}
+                      {doc.results_reopened_after_processed ? (
+                        <StatusBadge tone="warning">Итоги правились</StatusBadge>
+                      ) : null}
                       {searchActive
                         ? doc.matched_ingredients?.map((name) => (
                             <StatusBadge key={name} tone="warning" icon={<SearchIcon />}>

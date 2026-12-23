@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shiftMatesText, type ShiftMate } from "./shift-mates.ts";
+import { shiftMatesText, shiftsOverlap, type ShiftMate } from "./shift-mates.ts";
 
 const mate = (id: string, firstName: string, sameRole = false, lastName: string | null = null): ShiftMate => ({
   id,
@@ -30,4 +30,14 @@ test("две смены одного человека — одно имя, тё�
     shiftMatesText([mate("1", "Анна", false, "Котова"), mate("2", "Анна", false, "Ильина")]),
     "С вами Анна К. и Анна И.",
   );
+});
+
+test("смены встык — не вместе, пересечение хоть на минуту — вместе", () => {
+  const mine = { startsAt: "2026-12-23T15:00:00+00:00", endsAt: "2026-12-23T23:00:00+00:00" };
+  const span = (startsAt: string, endsAt: string) => ({ startsAt, endsAt });
+  assert.equal(shiftsOverlap(mine, span("2026-12-23T07:00:00Z", "2026-12-23T15:00:00Z")), false);
+  assert.equal(shiftsOverlap(mine, span("2026-12-23T23:00:00Z", "2026-12-24T05:00:00Z")), false);
+  assert.equal(shiftsOverlap(mine, span("2026-12-23T07:00:00Z", "2026-12-23T15:01:00Z")), true);
+  // Одно и то же время, записанное в разных поясах.
+  assert.equal(shiftsOverlap(mine, span("2026-12-23T10:00:00+03:00", "2026-12-23T18:00:00+03:00")), false);
 });

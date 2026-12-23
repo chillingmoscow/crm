@@ -315,6 +315,8 @@ export function KbTrashClient({ rows }: { rows: TrashRow[] }) {
           mobile={{
             label: "Удалённые страницы",
             nameColumn: "title",
+            // Название открывает страницу, как в таблице; выбор — флажком.
+            onOpen: (row) => router.push(`/knowledge/${row.original.slug}`),
             row: (r) => ({
               media: <KbPageIcon icon={r.icon} color={r.iconColor} size={16} />,
               title: r.title || "Без названия",

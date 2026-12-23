@@ -487,7 +487,8 @@ export function SettlementSettingsSection({
   // Нет права — секции нет (как у «Проведения финансовых операций»).
   if (error === NO_ACCESS) return null;
   const current = data?.versions[0];
-  const methods = current?.config.methods.length ?? 0;
+  // «Бонусы» и «Без оплаты» счёта не имеют — в счёт не идут.
+  const methods = current?.config.methods.filter((m) => m.bankAccountId).length ?? 0;
   return (
     <>
       <SettingsRow

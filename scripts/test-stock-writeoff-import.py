@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 spec=importlib.util.spec_from_file_location('stock_import',Path(__file__).with_name('prepare-stock-writeoff-import.py'))
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+if len(sys.argv) < 3:
+    print("Нужны файлы архива (лежат вне репозитория): python3 scripts/test-stock-writeoff-import.py <архив.json> <цель.json>", file=sys.stderr)
+    sys.exit(2)
 source,target=[json.loads(Path(p).read_text()) for p in sys.argv[1:3]]
 p=module.prepare(source,target)
 assert len(p['rows'])==40 and sum(r['total'] is None for r in p['rows'])==17

@@ -1,23 +1,9 @@
 /** Local integration only: real private upload -> report -> signed download, with cleanup. */
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-const env = Object.fromEntries(
-  readFileSync(new URL("../.env.local", import.meta.url), "utf8")
-    .split(/\r?\n/)
-    .filter((l) => /^[A-Z_]+=/.test(l))
-    .map((l) => {
-      const i = l.indexOf("=");
-      return [l.slice(0, i), l.slice(i + 1).replace(/^['"]|['"]$/g, "")];
-    }),
-);
-assert(
-  ["localhost", "127.0.0.1"].includes(
-    new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname,
-  ),
-  "Only a local database is allowed",
-);
+import { localEnv } from "./local-env.mjs";
+const env = localEnv();
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 const admin = createClient(
   env.NEXT_PUBLIC_SUPABASE_URL,

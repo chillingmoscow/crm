@@ -31,6 +31,15 @@ jobs:
           node scripts/test-native-payroll-rules.mjs
           node scripts/test-native-automation-state.mjs
           python3 scripts/test-payroll-automation-import.py
+      - name: Calculation and journal invariants
+        # Без базы: берут модули прямо из src/ через scripts/load-ts.mjs.
+        run: |
+          node scripts/test-payroll.mjs
+          node scripts/test-sales.mjs
+          node scripts/test-sales-additional.mjs
+          node scripts/test-sales-statistics-reports.mjs
+          node scripts/test-stock-writeoffs.mjs
+          node scripts/test-audit-format.mjs
       - name: Daily finance comparison invariants
         run: |
           node scripts/test-sales-settlement.mjs

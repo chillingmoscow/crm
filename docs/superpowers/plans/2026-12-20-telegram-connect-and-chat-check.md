@@ -17,7 +17,7 @@
 - «Не проверить» никогда не считается «не состоит».
 - Без настроенного входа и с выключенным переключателем всё работает как сейчас.
 - Подтверждения — только `ConfirmDialog`; UI по `docs/design-system.md`; поля на телефоне не меньше 16px.
-- Миграции: перед созданием проверить номер в `origin/main` и открытых PR (на 20.12.2026 свободен 528: 525–526 заняты PR #916). `set search_path` в каждой функции, проверка GRANT/REVOKE.
+- Миграции: перед созданием проверить номер в `origin/main` и открытых PR (на 23.12.2026 свободен 536: 535 занят PR #732). `set search_path` в каждой функции, проверка GRANT/REVOKE.
 - Миграция катится на прод **до** выкатки кода, который читает новые колонки.
 - Каждый PR с видимыми изменениями обновляет `docs/handbook/`; изменения на станции — `src/content/station-news/`.
 - PR — от `main`, мерж и выкатка только по команде владельца.
@@ -58,7 +58,7 @@ PR 0 — задача 1 (проба). Дальше только после её 
 
 **Files:**
 - Create: `src/lib/telegram-login/verify.ts`, `src/lib/telegram-login/verify.test.mts`
-- Create: `supabase/migrations/528_telegram_login.sql`, `supabase/tests/telegram-login.sql`
+- Create: `supabase/migrations/536_telegram_login.sql`, `supabase/tests/telegram-login.sql`
 - Delete: `public/telegram-login-test.html`
 
 **Interfaces:**

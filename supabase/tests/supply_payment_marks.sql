@@ -36,7 +36,7 @@ declare
   v uuid := 'dddddddd-0000-0000-0000-000000000001';
   r_poster uuid; r_audit uuid; r_fin uuid;
   poster uuid := gen_random_uuid(); auditor uuid := gen_random_uuid(); fin uuid := gen_random_uuid(); x uuid;
-  act uuid; draft uuid; doc uuid; job uuid; j jsonb; row jsonb; c text; n integer;
+  act uuid; draft uuid; doc uuid; job uuid; intent uuid; stale uuid; seen text; j jsonb; row jsonb; c text; n integer;
   today date := (now() at time zone private.supply_timezone(v))::date;
   noon timestamptz := date_trunc('second', now());
   yesterday timestamptz := date_trunc('second', now()) - interval '1 day';
@@ -79,10 +79,10 @@ begin
   perform pg_temp.refuses(format(begin_sql, v, act, true, noon, 7003), 'счёта больше нет', '7');
   perform pg_temp.refuses(format(begin_sql, v, act, true, null, 7001), 'Укажите счёт и дату', '8');
   perform pg_temp.refuses(format(begin_sql, v, gen_random_uuid(), true, noon, 7001), 'недоступна', '9');
-  if has_function_privilege('authenticated', 'public.stock_supply_payment_finish(uuid, bigint, jsonb, boolean, uuid)', 'execute') then raise exception 'FAIL 10'; end if;
+  if has_function_privilege('authenticated', 'public.stock_supply_payment_finish(uuid, bigint, jsonb, uuid, boolean, text, uuid)', 'execute') then raise exception 'FAIL 10'; end if;
 
   -- (б) Намерение: «Проверяем», второе не ставится, проведение не отменить; отказ Quick Resto его снимает.
-  perform public.stock_supply_payment_begin(v, act, true, yesterday, 7001);
+  intent := public.stock_supply_payment_begin(v, act, true, yesterday, 7001);
   perform pg_temp.refuses(format(begin_sql, v, act, true, noon, 7002), 'ещё проверяется', '20');
   perform pg_temp.refuses(format('select public.stock_supply_unpost_check(%L)', act), 'Проверяем отметку', '21');
   select e into row from jsonb_array_elements(public.supply_list(v, today - 1, today + 1, 'PM-1')->'rows') e;
@@ -91,13 +91,13 @@ begin
   update private.supply_payment_marks set updated_at = now() - interval '3 minutes' where qr_id = 9966001;
   select pending into j from public.stock_supply_payment_pending() p where p.qr_id = 9966001;
   if j is null or j ? 'by' or j->>'accountTitle' <> 'Касса QA' then raise exception 'FAIL 24: %', j; end if;
-  if public.stock_supply_payment_finish(v, 9966001, '{"paid": false}', false, poster) then raise exception 'FAIL 25: ничего не менялось'; end if;
+  if public.stock_supply_payment_finish(v, 9966001, '{"paid": false}', intent, false, null, poster) then raise exception 'FAIL 25: ничего не менялось'; end if;
   if exists (select 1 from public.audit_logs where entity_id = act and action_code like 'stock.supplies.%') then raise exception 'FAIL 26: лишняя запись журнала'; end if;
   perform public.stock_supply_unpost_check(act);
 
   -- (в) Отметка без копии Quick Resto: видна в списке, держит проведение, в журнале — автор.
-  perform public.stock_supply_payment_begin(v, act, true, yesterday, 7001);
-  if not public.stock_supply_payment_finish(v, 9966001, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(yesterday), 'accountId', 7001, 'accountTitle', 'Касса QA', 'version', 5), true) then
+  intent := public.stock_supply_payment_begin(v, act, true, yesterday, 7001);
+  if not public.stock_supply_payment_finish(v, 9966001, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(yesterday), 'accountId', 7001, 'accountTitle', 'Касса QA', 'version', 5), intent, true) then
     raise exception 'FAIL 30'; end if;
   j := public.supply_list(v, today - 1, today + 1, 'PM-', 'marked');
   row := j->'rows'->0;
@@ -110,12 +110,12 @@ begin
   if pg_temp.sees(auditor, c) <> 0 or pg_temp.sees(poster, c) <> 1 or pg_temp.sees(fin, c) <> 0 then raise exception 'FAIL 35: журнал'; end if;
   perform pg_temp.act_as(poster);
   -- Второй обработчик того же намерения журнал не повторяет.
-  if public.stock_supply_payment_finish(v, 9966001, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(yesterday), 'accountId', 7001, 'accountTitle', 'Касса QA'), true) then raise exception 'FAIL 36'; end if;
+  if public.stock_supply_payment_finish(v, 9966001, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(yesterday), 'accountId', 7001, 'accountTitle', 'Касса QA'), intent, true) then raise exception 'FAIL 36'; end if;
   if (public.stock_supply_payment_target(v, draft)->>'defaultAccountId')::int is distinct from 7001 then raise exception 'FAIL 37: счёт поставщика'; end if;
 
   -- (г) Снятие: прошлая дата остаётся для предупреждения.
-  perform public.stock_supply_payment_begin(v, act, false);
-  perform public.stock_supply_payment_finish(v, 9966001, '{"paid": false}', true);
+  intent := public.stock_supply_payment_begin(v, act, false);
+  perform public.stock_supply_payment_finish(v, 9966001, '{"paid": false}', intent, true);
   j := public.stock_supply_payment_target(v, act);
   if (j->>'paid')::boolean or j->>'lastPaidDate' <> (today - 1)::text or j->'pending' <> 'null' then raise exception 'FAIL 40: %', j; end if;
   if (select details->>'account' from public.audit_logs where entity_id = act and action_code = 'stock.supplies.unpaid') <> 'Касса QA' then raise exception 'FAIL 41'; end if;
@@ -130,8 +130,8 @@ begin
     on conflict (venue_id) do update set source_hash = 'qa';
   insert into private.supply_jobs(account_id, venue_id, state, phase, cursor, lease, claimed_at, request, payload)
     values (a, v, 'running', 'financial_verify', 1, gen_random_uuid(), now(), '{}', '{"provider": "qa", "first": [1], "second": [1], "facts": [1]}') returning id into job;
-  perform public.stock_supply_payment_begin(v, doc, true, noon, 7002);
-  perform public.stock_supply_payment_finish(v, 9966003, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(noon), 'accountId', 7002, 'accountTitle', 'Банк QA', 'version', 9), true);
+  intent := public.stock_supply_payment_begin(v, doc, true, noon, 7002);
+  perform public.stock_supply_payment_finish(v, 9966003, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(noon), 'accountId', 7002, 'accountTitle', 'Банк QA', 'version', 9), intent, true);
   select data into j from private.supply_documents where id = doc;
   if j->>'paid' <> 'true' or j->>'paidAt' <> private.supply_stamp(noon) or j->>'accountId' <> '7002' or j->>'version' <> '9'
      or j->'issues' <> '["Не указан поставщик"]' then raise exception 'FAIL 50: %', j; end if;
@@ -145,16 +145,26 @@ begin
   if (select entity_id from public.audit_logs where action_code = 'stock.supplies.paid' and details->>'number' = 'PM-3') <> doc then raise exception 'FAIL 56'; end if;
 
   -- (е) Отметку сняли прямо в Quick Resto: пишем как замеченное, а не как действие человека.
-  perform public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', true, poster);
+  seen := public.stock_supply_payment_target(v, doc)->>'seen';
+  if public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', null, false, 'старое', poster) then raise exception 'FAIL 59: запоздалое чтение затёрло отметку'; end if;
+  perform public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', null, true, seen, poster);
   if (select (details->>'source', user_id) from public.audit_logs where action_code = 'stock.supplies.unpaid' and details->>'number' = 'PM-3') is distinct from ('quickresto'::text, poster) then raise exception 'FAIL 60'; end if;
   if public.stock_supply_payment_target(v, doc)->>'lastPaidDate' <> today::text then raise exception 'FAIL 61'; end if;
 
   -- (ж) Чтение накладных увидело нашу отметку раньше нас: запись в журнале всё равно есть.
-  perform public.stock_supply_payment_begin(v, doc, true, noon, 7001);
+  intent := public.stock_supply_payment_begin(v, doc, true, noon, 7001);
   update private.supply_documents set data = data || jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(noon), 'paidDate', today, 'accountId', 7001, 'accountTitle', 'Касса QA') where id = doc;
-  perform public.stock_supply_payment_finish(v, 9966003, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(noon), 'accountId', 7001, 'accountTitle', 'Касса QA'), true);
+  perform public.stock_supply_payment_finish(v, 9966003, jsonb_build_object('paid', true, 'paidAt', private.supply_stamp(noon), 'accountId', 7001, 'accountTitle', 'Касса QA'), intent, true);
   select count(*) into n from public.audit_logs where action_code = 'stock.supplies.paid' and details->>'number' = 'PM-3';
   if n <> 2 then raise exception 'FAIL 70: записей %', n; end if;
+
+  -- (з) Опоздавший обработчик прошлого намерения не закрывает новое и не пишет чужого автора.
+  stale := intent;
+  intent := public.stock_supply_payment_begin(v, doc, false);
+  if public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', stale, true) or public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', null, false, public.stock_supply_payment_target(v, doc)->>'seen') then
+    raise exception 'FAIL 80: закрыто чужое намерение'; end if;
+  if (select pending->>'id' from private.supply_payment_marks where qr_id = 9966003) <> intent::text or not (public.stock_supply_payment_target(v, doc)->>'paid')::boolean then raise exception 'FAIL 81'; end if;
+  if not public.stock_supply_payment_finish(v, 9966003, '{"paid": false}', intent, true) then raise exception 'FAIL 82'; end if;
   raise notice 'supply_payment_marks: OK';
 end;
 $test$;

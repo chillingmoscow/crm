@@ -1,5 +1,5 @@
 /**
- * Справочники накладных: поставщики и ставки НДС из Quick Resto. Один набор на аккаунт. Пустой ответ
+ * Справочники накладных: поставщики, ставки НДС и счета оплаты из Quick Resto. Один набор на аккаунт. Пустой ответ
  * «всё удалили» не означает — это скорее сбой чтения (как у причин списания).
  */
 import type { LooseDb } from "@/lib/supabase/loose";
@@ -27,6 +27,13 @@ export function parseVatRates(rows: Raw[]): VatRow[] {
     if (row.taxType !== undefined && row.taxType !== null && row.taxType !== "priceIncludesVat") return [];
     return [{ external_id: row.id, value: row.value, deleted: row.deleted === true }];
   });
+}
+
+export type PaymentAccountRow = { external_id: number; title: string; deleted: boolean };
+export function parsePaymentAccounts(rows: Raw[]): PaymentAccountRow[] {
+  return rows.flatMap((row) =>
+    typeof row.id === "number" ? [{ external_id: row.id, title: text(row.name) || `Счёт №${row.id}`, deleted: row.deleted === true }] : [],
+  );
 }
 
 /** Что записать: новое, изменённое и пропавшее из Quick Resto (`deleted`). */
@@ -87,5 +94,20 @@ export async function syncSupplyDirectories(
     "stock_vat_rates",
     (rates.data ?? []).map((row) => ({ ...row, external_id: Number(row.external_id), value: Number(row.value) })),
     parseVatRates(input.vatRates),
+  );
+}
+
+export async function syncPaymentAccounts(admin: LooseDb, input: { accountId: string; accounts: Raw[] }): Promise<void> {
+  const current = await admin
+    .from<PaymentAccountRow[]>("stock_payment_accounts")
+    .select("external_id,title,deleted")
+    .eq("account_id", input.accountId);
+  if (current.error) throw new Error(`Не удалось прочитать счета оплаты: ${current.error.message}`);
+  await save(
+    admin,
+    input.accountId,
+    "stock_payment_accounts",
+    (current.data ?? []).map((row) => ({ ...row, external_id: Number(row.external_id) })),
+    parsePaymentAccounts(input.accounts),
   );
 }

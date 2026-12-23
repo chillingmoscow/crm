@@ -38,7 +38,8 @@ create table private.supply_payment_marks (
   payment_account_title text,
   -- Дата последней оплаты; остаётся после снятия: по ней предупреждаем о повторной отметке.
   last_paid_date date,
-  -- Записываем перед запросом в Quick Resto, убираем после подтверждения: {paid, paidAt, accountId, accountTitle, by, at}.
+  -- Записываем перед запросом в Quick Resto, убираем после подтверждения:
+  -- {id, paid, paidAt, accountId, accountTitle, by, at}.
   pending jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -281,6 +282,13 @@ begin
 end;
 $$;
 
+-- Что было известно, когда Quick Resto перечитывали: запоздалое чтение не затирает более новую отметку.
+create function private.supply_payment_seen(p_venue uuid, p_qr bigint) returns text
+language sql stable set search_path = '' as $$
+  select concat((select m.updated_at from private.supply_payment_marks m where m.venue_id = p_venue and m.qr_id = p_qr), '/',
+                (select d.revision from private.supply_documents d where d.venue_id = p_venue and d.qr_id = p_qr))
+$$;
+
 create function public.stock_supply_payment_target(p_venue uuid, p_row uuid) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -295,7 +303,9 @@ begin
   select jsonb_build_object(
     'qrId', nullif((r.data->>'id')::bigint, 0), 'actId', r.act->>'id', 'number', r.data->>'number', 'supplier', r.data->>'providerName',
     'amountCents', (r.data->>'amountCents')::bigint, 'processed', (r.data->>'processed')::boolean and not r.source_missing,
-    'paid', (r.data->>'paid')::boolean, 'paidDate', r.data->>'paidDate', 'accountTitle', r.data->>'accountTitle',
+    'paid', (r.data->>'paid')::boolean, 'paidAt', r.data->>'paidAt', 'paidDate', r.data->>'paidDate',
+    'accountId', (r.data->>'accountId')::bigint, 'accountTitle', r.data->>'accountTitle',
+    'seen', private.supply_payment_seen(p_venue, (r.data->>'id')::bigint),
     'pending', m.pending - 'by',
     -- Снять отметку могли и в Quick Resto: тогда прошлая дата есть только в истории копии.
     'lastPaidDate', case when not (r.data->>'paid')::boolean then coalesce(m.last_paid_date::text,
@@ -318,9 +328,10 @@ $$;
 
 -- Намерение: пишем до запроса в Quick Resto. Оно же не даёт двоим менять отметку одновременно.
 create function public.stock_supply_payment_begin(p_venue uuid, p_row uuid, p_paid boolean, p_paid_at timestamptz default null, p_account bigint default null)
-returns void language plpgsql security definer set search_path = '' as $$
+returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   a uuid := private.supply_payment_scope(p_venue);
+  intent uuid := gen_random_uuid();
   target jsonb := public.stock_supply_payment_target(p_venue, p_row);
   title text;
   day date := (p_paid_at at time zone private.supply_timezone(p_venue))::date;
@@ -344,18 +355,21 @@ begin
     end if;
   end if;
   insert into private.supply_payment_marks as m (account_id, venue_id, qr_id, pending)
-  values (a, p_venue, (target->>'qrId')::bigint, jsonb_build_object('paid', p_paid, 'paidAt', case when p_paid then private.supply_stamp(p_paid_at) end,
+  values (a, p_venue, (target->>'qrId')::bigint, jsonb_build_object('id', intent, 'paid', p_paid, 'paidAt', case when p_paid then private.supply_stamp(p_paid_at) end,
     'accountId', case when p_paid then p_account end, 'accountTitle', title, 'by', (select auth.uid()), 'at', private.supply_stamp(now())))
   on conflict (venue_id, qr_id) do update set pending = excluded.pending, updated_at = now() where m.pending is null;
   if not found then
     raise exception 'Прошлая отметка оплаты ещё проверяется. Подождите минуту';
   end if;
+  return intent;
 end;
 $$;
 
--- Что показало повторное чтение Quick Resto. `p_own` — это наша отметка (намерение подтвердилось), иначе
--- оплату изменили прямо в Quick Resto. Возвращает, изменилось ли состояние.
-create function public.stock_supply_payment_finish(p_venue uuid, p_qr bigint, p_state jsonb, p_own boolean, p_user uuid default null)
+-- Что показало чтение Quick Resto. `p_intent` — намерение, которое им разбирают; `p_own` — оно подтвердилось.
+-- Без намерения оплату изменили прямо в Quick Resto: `p_seen` — что было известно до чтения. Чужое или уже
+-- разобранное намерение не трогаем. Возвращает, записано ли что-нибудь.
+create function public.stock_supply_payment_finish(p_venue uuid, p_qr bigint, p_state jsonb, p_intent uuid, p_own boolean,
+  p_seen text default null, p_user uuid default null)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   a uuid;
@@ -376,13 +390,21 @@ begin
     raise exception 'Не подтверждено состояние оплаты';
   end if;
   select account_id into a from public.venues where id = p_venue;
+  -- Сначала строка чтения накладных, потом блокировка публикации — в том же порядке, что supply_publish.
+  perform 1 from private.supply_jobs where venue_id = p_venue and state in ('pending', 'running') for update;
+  perform pg_advisory_xact_lock(hashtextextended('supply-publish:' || p_venue, 0));
+  select * into old from private.supply_payment_marks where venue_id = p_venue and qr_id = p_qr for update;
+  if (old.pending->>'id')::uuid is distinct from p_intent
+     or (p_intent is null and p_seen is distinct from private.supply_payment_seen(p_venue, p_qr)) then
+    return false;
+  end if;
+  p_own := p_own and p_intent is not null;
   select * into r from private.supply_rows(a, p_venue) x where (x.data->>'id')::bigint = p_qr limit 1;
   pay := jsonb_build_object('paid', now_paid, 'paidAt', private.supply_stamp(at), 'paidDate', day,
     'accountId', case when now_paid then (p_state->>'accountId')::bigint end, 'accountTitle', case when now_paid then nullif(btrim(p_state->>'accountTitle'), '') end);
   was := jsonb_build_object('paid', coalesce((r.data->>'paid')::boolean, false), 'paidAt', r.data->'paidAt', 'paidDate', r.data->'paidDate',
     'accountId', r.data->'accountId', 'accountTitle', r.data->'accountTitle');
-  -- Чтение накладных, начатое до отметки, принесло бы прежнее состояние: начинаем его заново. До
-  -- блокировки публикации — в том же порядке, что supply_publish.
+  -- Чтение накладных, начатое до отметки, принесло бы прежнее состояние: начинаем его заново.
   changed := was - 'accountTitle' is distinct from pay - 'accountTitle';
   if changed then
     update private.supply_jobs
@@ -390,10 +412,6 @@ begin
            payload = jsonb_build_object('provider', payload->'provider', 'first', '[]'::jsonb, 'second', '[]'::jsonb, 'facts', '[]'::jsonb)
      where venue_id = p_venue and state in ('pending', 'running');
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('supply-publish:' || p_venue, 0));
-  select * into old from private.supply_payment_marks where venue_id = p_venue and qr_id = p_qr for update;
-  -- Намерение уже разобрал другой обработчик: запись в журнале одна.
-  p_own := p_own and old.pending is not null;
   insert into private.supply_payment_marks as m (account_id, venue_id, qr_id, paid, paid_at, paid_date, payment_account_id, payment_account_title, last_paid_date)
   values (a, p_venue, p_qr, now_paid, at, day, (pay->>'accountId')::bigint, pay->>'accountTitle', coalesce(day, (was->>'paidDate')::date))
   on conflict (venue_id, qr_id) do update set paid = excluded.paid, paid_at = excluded.paid_at, paid_date = excluded.paid_date,
@@ -455,7 +473,8 @@ declare f text;
 begin
   foreach f in array array[
     'private.supply_stamp(timestamptz)', 'private.supply_timezone(uuid)', 'private.supply_payment_view(uuid, jsonb, boolean)',
-    'private.supply_rows(uuid, uuid)', 'private.stock_supply_assert_unpaid(public.stock_acts)', 'private.supply_payment_scope(uuid)'] loop
+    'private.supply_rows(uuid, uuid)', 'private.stock_supply_assert_unpaid(public.stock_acts)', 'private.supply_payment_scope(uuid)',
+    'private.supply_payment_seen(uuid, bigint)'] loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role', f);
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute')
        or has_function_privilege('service_role', f, 'execute') then
@@ -472,7 +491,7 @@ begin
       raise exception 'Права на % не применились', f;
     end if;
   end loop;
-  foreach f in array array['public.stock_supply_payment_finish(uuid, bigint, jsonb, boolean, uuid)', 'public.stock_supply_payment_pending(integer)'] loop
+  foreach f in array array['public.stock_supply_payment_finish(uuid, bigint, jsonb, uuid, boolean, text, uuid)', 'public.stock_supply_payment_pending(integer)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute')

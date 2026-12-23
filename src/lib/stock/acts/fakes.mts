@@ -383,6 +383,20 @@ export function fakePort(opts = {}) {
       d.customerName = reason.description;
       d.discardReason = reason.raw;
     },
+    // `opts.payment`: "lost" — запрос не дошёл, "silent" — записал и не ответил, "noop" — ответил и не
+    // записал; `opts.failPayment` — отказ.
+    async setPayment(document, payment) {
+      calls.push(`payment:${document.id}:${payment ? `${payment.accountId}:${payment.paidAt}` : "off"}`);
+      if (opts.failPayment) throw opts.failPayment;
+      if (opts.payment === "lost") throw TIMEOUT();
+      if (opts.payment === "noop") return;
+      const d = get(document.id);
+      d.version += 1;
+      d.paid = payment !== null;
+      d.paymentDate = payment?.paidAt ?? null;
+      d.transactionAccount = payment && { id: payment.accountId, name: `Счёт ${payment.accountId}` };
+      if (opts.payment === "silent") throw TIMEOUT();
+    },
     async process(id) {
       calls.push(`process:${id}`);
       if (opts.failProcess?.has(id)) throw new Error("Quick Resto вернул ошибку 500: сбой");

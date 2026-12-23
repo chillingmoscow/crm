@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffDirectory, parseSuppliers, parseVatRates } from "./supply-sync.ts";
+import { diffDirectory, parsePaymentAccounts, parseSuppliers, parseVatRates } from "./supply-sync.ts";
 
 const row = (id, title, deleted = false) => ({ external_id: id, class_name: "O", title, deleted });
 
@@ -46,4 +46,11 @@ test("сравнение: новое, изменённое, пропавшее �
 
 test("пустой ответ никого не удаляет", () => {
   assert.deepEqual(diffDirectory([row("1", "А")], []), []);
+});
+
+test("счета оплаты: название — в name", () => {
+  assert.deepEqual(parsePaymentAccounts([{ id: 3, name: " Касса " }, { id: 4, name: "", deleted: true }, { name: "Без id" }]), [
+    { external_id: 3, title: "Касса", deleted: false },
+    { external_id: 4, title: "Счёт №4", deleted: true },
+  ]);
 });

@@ -67,6 +67,11 @@ export type QrPort = {
     document: QrDocHeader,
     reason: { id: number; description: string; raw: unknown },
   ): Promise<void>;
+  /**
+   * Отметить накладную оплаченной или снять отметку (null); `document` — свежий `read`. Только у
+   * накладной. Запись подтверждает повторное чтение (`supply-payment.ts`).
+   */
+  setPayment(document: QrDocHeader, payment: { paidAt: number; accountId: number } | null): Promise<void>;
   process(documentId: number): Promise<void>;
   unprocess(documentId: number): Promise<void>;
   /** `document` — свежий `read`. */

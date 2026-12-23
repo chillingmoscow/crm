@@ -232,7 +232,7 @@ export function TimelineView() {
                   "absolute top-2.5 -translate-x-1/2 text-xs tabular-nums text-muted-foreground",
                   // Подпись часа под отметкой «сейчас» закрыта ею — убираем, чтобы не торчала по краям.
                   // Левый край оси не подписываем: подпись легла бы на колонку столов.
-                  (h === range.from || (nowVisible && Math.abs(h - nowMin) < 25)) && "invisible",
+                  (h === range.from || (nowVisible && Math.abs(h - nowMin) < 45)) && "invisible",
                 )}
                 style={{ left: `${pct(h, range)}%` }}
               >
@@ -409,8 +409,10 @@ const TimelineRow = memo(function TimelineRow({
       >
         {/* Надпись — только на пустой полосе: закрыли после завершённых броней — их плашки важнее. */}
         {closed && bars.length === 0 && (
-          <span className="pointer-events-none absolute inset-y-0 left-3 right-3 flex items-center truncate text-[13px] text-muted-foreground">
-            {table.closedReason ? `Не используется · ${table.closedReason}` : "Не используется"}
+          <span className="pointer-events-none absolute inset-y-0 left-3 right-3 flex items-center text-[13px] text-muted-foreground">
+            <span className="min-w-0 truncate max-lg:sticky max-lg:left-[calc(var(--tl-label)+12px)]">
+              {table.closedReason ? `Не используется · ${table.closedReason}` : "Не используется"}
+            </span>
           </span>
         )}
         {cashierFrom !== null && cashierLabel && nowMin > cashierFrom && (
@@ -506,7 +508,7 @@ function Bar({
     kind === "late" ? "опаздывают" : null,
   ].filter(Boolean).join(" · ");
   const className = cn(
-    "chart-bar-grow-x absolute inset-y-2 z-[1] flex items-center overflow-hidden whitespace-nowrap rounded-md border border-transparent px-2.5 text-xs font-medium tabular-nums",
+    "chart-bar-grow-x absolute inset-y-2 z-[1] flex items-center overflow-clip whitespace-nowrap rounded-md border border-transparent px-2.5 text-xs font-medium tabular-nums",
     "transition-[filter,box-shadow] duration-200 ease-[var(--ease-soft)]",
     BAR_KIND[kind],
     interactive && "cursor-pointer outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring",
@@ -526,8 +528,11 @@ function Bar({
   const icon = barIcon(bar);
   const content = (
     <>
-      {icon && <span className="relative z-[1] mr-1 inline-flex shrink-0 [&_svg]:size-3">{icon}</span>}
-      <span className="relative z-[1] min-w-0 truncate">{label}</span>
+      {/* Таймлайн открыт на «сейчас», а начало плашки ушло за номер стола — имя едет следом. */}
+      <span className="relative z-[1] inline-flex min-w-0 items-center max-lg:sticky max-lg:left-[calc(var(--tl-label)+10px)]">
+        {icon && <span className="mr-1 inline-flex shrink-0 [&_svg]:size-3">{icon}</span>}
+        <span className="min-w-0 truncate">{label}</span>
+      </span>
       {/* Мероприятие — на каждом его столе. */}
       {/* Без своей подсказки (у плашки — своя, там и «Мероприятие»); ужимается первой — имя гостя
           остаётся читаемым, на короткой плашке от пометки остаётся значок. */}

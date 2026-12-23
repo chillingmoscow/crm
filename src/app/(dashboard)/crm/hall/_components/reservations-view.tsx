@@ -528,8 +528,8 @@ export function ReservationsView() {
                 <span className="text-amber-700 dark:text-amber-400">часто опаздывает</span>
               ) : null,
               r.deposit && r.deposit.final > 0 ? `депозит ${formatRub(r.deposit.final)}` : null,
-              r.wishes,
             ],
+            note: r.wishes,
             status: <StatusCell r={r} />,
           }),
         }}

@@ -58,7 +58,10 @@ function changeList(details: Record<string, unknown>): FieldChange[] {
 }
 
 export function ChangeLines({ details }: { details: Record<string, unknown> }) {
-  const changes = changeList(details);
+  // «5 сен → 5 сен»: сменилось то, чего в записи не видно (время, формат) — строка ничего не говорит.
+  const changes = changeList(details).filter(
+    (c) => formatFieldValue(c.field, c.old) !== formatFieldValue(c.field, c.new),
+  );
   if (changes.length === 0) return null;
   return (
     <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">

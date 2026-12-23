@@ -640,13 +640,13 @@ function CardBody({
           href={`/people/candidates/${candidate.id}`}
           data-candidate-link={lifted ? undefined : candidate.id}
           onClick={(e) => e.stopPropagation()}
-          className="truncate text-[13px] font-medium leading-5 transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
+          className="line-clamp-2 break-words text-[13px] font-medium leading-5 transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
           data-tip={candidate.full_name}
           data-tip-overflow
         >
           {candidate.full_name}
         </Link>
-        <span className="truncate text-[11px] leading-4 text-muted-foreground">
+        <span className="line-clamp-2 break-words text-[11px] leading-4 text-muted-foreground">
           {candidate.desired_position || "Должность не указана"}
         </span>
         {age && (

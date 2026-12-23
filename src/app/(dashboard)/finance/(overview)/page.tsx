@@ -603,7 +603,7 @@ function AccountList({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block break-words text-sm">{account.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="block break-words text-xs text-muted-foreground">
                   {le ? `${type.label} · ${le}` : type.label}
                 </span>
               </span>
@@ -695,7 +695,7 @@ function RecentRow({
           <span className="line-clamp-2 break-words text-sm" data-tip={title} data-tip-overflow>
             {title}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block break-words text-xs text-muted-foreground">
             {before}
             {showCategory ? (
               <>

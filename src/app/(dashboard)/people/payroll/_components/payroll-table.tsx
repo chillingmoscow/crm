@@ -151,7 +151,7 @@ export function PayrollTable<T>({
     () =>
       Object.keys(labels).map((id) => ({
         id,
-        defaultSize: id === "employee" ? 220 : 130,
+        defaultSize: id === "employee" ? 240 : 130,
         defaultVisible: !hiddenColumns.includes(id),
       })),
     [labels, hiddenColumns],
@@ -457,7 +457,7 @@ export function PayrollTable<T>({
     />
   );
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 [&>.motion-expand:first-child:not([data-open=true])+*]:!mt-0">
       {toolbarTargetId
         ? toolbarTarget
           ? createPortal(controls, toolbarTarget)

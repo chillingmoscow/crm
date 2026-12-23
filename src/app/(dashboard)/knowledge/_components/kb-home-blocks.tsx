@@ -41,7 +41,7 @@ function PageRow({
           <KbPageIcon icon={icon} color={iconColor} size={16} />
         </span>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="line-clamp-2 min-w-0 break-words text-sm transition-colors group-hover/title:text-brand">
+          <span className="line-clamp-3 min-w-0 break-words text-sm transition-colors group-hover/title:text-brand">
             {title.trim() || "Без названия"}
           </span>
           {badge}
@@ -135,7 +135,7 @@ export function KbHomeSections({ sections }: { sections: KbHomeSection[] }) {
                 <KbPageIcon icon={section.icon} color={section.iconColor} size={20} />
               </span>
               <span className="flex min-w-0 flex-col">
-                <span className="line-clamp-2 break-words text-sm font-medium transition-colors group-hover/title:text-brand">
+                <span className="line-clamp-3 break-words text-sm font-medium transition-colors group-hover/title:text-brand">
                   {section.title.trim() || "Без названия"}
                 </span>
                 <span className="text-[13px] text-muted-foreground">

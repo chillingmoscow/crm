@@ -27,5 +27,5 @@ export async function loadClosedShiftLine(): Promise<string | null> {
     })),
     ctx.businessDay,
   );
-  return shift && closedShiftText(shift, ctx.businessDay);
+  return shift && closedShiftText(shift, ctx.businessDay, ctx.calendarDay);
 }

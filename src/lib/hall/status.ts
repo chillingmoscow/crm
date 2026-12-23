@@ -1,4 +1,5 @@
 import { tableBounds } from "./table-period.ts";
+import { formatDuration } from "./time.ts";
 import type {
   DisplayStatus, HallReservation, HallTable, StatusTone,
 } from "./types.ts";
@@ -83,8 +84,8 @@ export function statusLabel(s: DisplayStatus, minutes: number): string {
     case "soon": return "Скоро придут";
     case "due": return "Ждём сейчас";
     case "late":
-    case "late_red": return `Опаздывают ${minutes} мин`;
-    case "noshow_prompt": return `Не пришли? · ${minutes} мин`;
+    case "late_red": return `Опаздывают ${formatDuration(minutes)}`;
+    case "noshow_prompt": return `Не пришли? · ${formatDuration(minutes)}`;
     case "seated": return "Сидят";
     case "ending": return "Заканчивают";
     case "over": return "Время вышло";

@@ -5,7 +5,7 @@ import type {
 
 const SOON_MIN = 30; // за сколько минут до начала бронь «скоро придёт»
 const LATE_MIN = 5; // опоздание: жёлтое
-const LATE_RED_MIN = 15; // опоздание: красное
+const LATE_RED_MIN = 15; // опоздание больше обычного (метка всё ещё жёлтая)
 const NOSHOW_MIN = 30; // опоздание: спросить «не пришли?»
 const ENDING_MIN = 15; // до конца столько — «заканчивают» (если дальше есть бронь)
 
@@ -54,16 +54,25 @@ export function tableState(
   return { status: "free", current: null, seated, next: null, freeUntilMin: null };
 }
 
-export function statusTone(s: DisplayStatus): StatusTone {
+/** За столько минут до следующего резерва засидевшиеся гости уже мешают: стол нужен сейчас. */
+export const OVER_URGENT_MIN = 15;
+
+/**
+ * Тон статуса. Красный — только когда нужно действие сейчас: «Не пришли?» ждёт решения, а у
+ * засидевшихся стол нужен следующим гостям (`nextStartMin` — их время). Просто опоздание и
+ * просто «Время вышло» — жёлтые: к вечеру таких столов много, и красный перестаёт звать.
+ */
+export function statusTone(s: DisplayStatus, wait?: { nextStartMin: number | null; nowMin: number }): StatusTone {
   switch (s) {
     case "free": return "success";
     case "soon":
     case "due": return "info";
     case "late":
-    case "ending": return "warning";
     case "late_red":
-    case "noshow_prompt":
-    case "over": return "danger";
+    case "ending": return "warning";
+    case "over":
+      return wait && wait.nextStartMin !== null && wait.nextStartMin - wait.nowMin <= OVER_URGENT_MIN ? "danger" : "warning";
+    case "noshow_prompt": return "danger";
     default: return "neutral"; // seated, closed
   }
 }
@@ -86,8 +95,8 @@ export function statusLabel(s: DisplayStatus, minutes: number): string {
 /**
  * Столько минут стол держат за гостем: такое опоздание не опоздание. Единственное
  * место порога на клиенте; зеркало — `private.crm_recorded_late` (432), общие
- * примеры — `lateness.vectors.json`. Статусы карточки («Опаздывают» с 5 минут,
- * красным с 15) от него не зависят.
+ * примеры — `lateness.vectors.json`. Статусы карточки («Опаздывают» с 5 минут)
+ * от него не зависят.
  */
 export const LATE_GRACE_MIN = 15;
 

@@ -12,7 +12,8 @@ import {
   type Candidate,
 } from "@/lib/candidates/types";
 import { overdueHint, stageAge } from "@/lib/candidates/stage-age";
-import { dateCell } from "./fields";
+import { ZONE } from "./fields";
+import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import {
   CandidateStatusCell,
@@ -94,8 +95,7 @@ export function candidateColumns(
         if (id === "full_name")
           return (
             <Link
-              className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={c.full_name} data-tip-overflow
+              className="block break-words font-medium transition-colors duration-200 hover:text-brand"
               href={`/people/candidates/${c.id}`}
             >
               {c.full_name}
@@ -121,8 +121,8 @@ export function candidateColumns(
           const age = stageAge(c.status, c.stage_changed_at);
           if (!age) return <span className="text-muted-foreground">—</span>;
           if (age.overdueAfter === null)
-            return <span className="tabular-nums">{age.label}</span>;
-          // Залежавшаяся анкета: цвет предупреждения, значок и подсказка,
+            return <span className="tabular-nums text-muted-foreground">{age.label}</span>;
+          // Застрявшая анкета: цвет предупреждения, значок и подсказка,
           // чтобы срок читался не только цветом.
           const hint = overdueHint(age.overdueAfter, STATUSES[c.status]);
           return (
@@ -138,7 +138,7 @@ export function candidateColumns(
         }
         const value =
           id === "submitted_at"
-            ? dateCell(c.submitted_at)
+            ? formatDateCell(c.submitted_at, ZONE)
             : id === "phone"
               ? formatPhoneDisplay(c.phone)
               : id === "age"

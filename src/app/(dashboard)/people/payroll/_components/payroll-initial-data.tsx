@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { EditDrawer } from "@/components/ui/edit-drawer";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SettingsRow } from "@/components/shared/settings-list";
 import type { PayrollData } from "@/lib/payroll/types";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
@@ -52,8 +53,13 @@ export function PayrollInitialData({ venueId }: { venueId: string }) {
         description="Выплаты, сделанные до начала работы в Sheerly. Выберите счёт и статью расхода, затем подтвердите записи."
       >
           {error && <p className="text-sm text-muted-foreground">{error}</p>}
-          {loading && (
-            <p className="text-sm text-muted-foreground">Загружаем выплаты…</p>
+          {loading && !data && (
+            <div role="status" aria-label="Загружаем выплаты" className="space-y-4">
+              <Skeleton className="h-9 w-44 rounded-lg" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}
+            </div>
           )}
           {data && month && (
             <>

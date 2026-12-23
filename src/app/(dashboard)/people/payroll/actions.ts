@@ -274,7 +274,8 @@ async function loadPayrollData(
     s.admin.from<{ day_start_hour: number }>("sales_settings")
       .select("day_start_hour").eq("account_id", s.accountId).eq("venue_id", s.venueId).maybeSingle(),
     s.client.from("venues").select("timezone,name").eq("id", s.venueId).single(),
-    s.client.from("roles").select("id,name").eq("venue_id", s.venueId).is("archived_at", null),
+    // Цвет подразделения — для аватара без фото; без права видеть подразделения приходит пусто.
+    s.client.from("roles").select("id,name,departments!roles_department_id_fkey(icon_color)").eq("venue_id", s.venueId).is("archived_at", null),
   ]);
   const managerRequest = manager
     ? loadPayrollManagerData(s, overview || single, !single)
@@ -387,7 +388,7 @@ async function loadPayrollData(
     accountingStartsOn = policy.data?.starts_on ?? null;
   }
   return {
-    roles: roleRows.data ?? [],
+    roles: (roleRows.data ?? []).map((r) => ({ id: r.id, name: r.name })),
     experienceStartsOn,
     accountingStartsOn,
     asOfDate: businessDate(new Date(), venue.data?.timezone ?? "Europe/Moscow", hours.data?.day_start_hour ?? 9),
@@ -398,7 +399,10 @@ async function loadPayrollData(
     dayStartHour: hours.data?.day_start_hour ?? 9,
     permissions: s.permissions,
     settings,
-    employees: employees.map(e => ({ ...e, role_name: roleRows.data?.find(r => r.id === e.role_id)?.name ?? e.role_name })),
+    employees: employees.map(e => {
+      const role = roleRows.data?.find(r => r.id === e.role_id);
+      return { ...e, role_name: role?.name ?? e.role_name, department_color: role?.departments?.icon_color ?? null };
+    }),
     ...result,
     roleMarkRules,
     officialExpected,

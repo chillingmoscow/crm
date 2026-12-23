@@ -20,7 +20,7 @@ import {
 import { Money, formatRub } from "@/components/shared/money";
 import { formatDayMonth } from "@/lib/format/date";
 import { personalConsumptionPlan } from "@/lib/stock/writeoffs";
-import { lineAmounts, type JournalRow } from "@/lib/stock/writeoff-acts";
+import { lineAmounts, writeoffNumber, type JournalRow } from "@/lib/stock/writeoff-acts";
 import type { WriteoffPoolAssignment } from "@/lib/stock/writeoff-pools";
 import { PoolSection, useWriteoffPoolForm } from "./pool-section";
 import {
@@ -144,7 +144,7 @@ export function WriteoffDrawer({
   return (
     <EditDrawer
       open={open}
-      title={row.name}
+      title={`Акт ${writeoffNumber(row.name)}`}
       description={[
         formatDayMonth(row.date),
         row.store,

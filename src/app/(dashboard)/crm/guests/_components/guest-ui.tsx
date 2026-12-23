@@ -17,25 +17,3 @@ export function showValue(v: unknown): string {
   if (typeof v === "boolean") return v ? "Да" : "Нет";
   return v == null || v === "" ? "—" : String(v);
 }
-
-export const dateTime = (v: string) =>
-  new Date(v).toLocaleString("ru-RU", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-
-/**
- * «26 ноября» или «26 ноября 2025», если год не нынешний. Рабочая дата
- * (YYYY-MM-DD) — как есть; момент времени — по часам браузера, как журнал.
- */
-export function shortDate(date: string, thisYear = new Date().getFullYear()) {
-  const dateOnly = date.length === 10;
-  const t = new Date(dateOnly ? `${date}T12:00:00Z` : date);
-  const year = dateOnly ? t.getUTCFullYear() : t.getFullYear();
-  return t.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "long",
-    ...(year !== thisYear ? { year: "numeric" } : {}),
-    ...(dateOnly ? { timeZone: "UTC" } : {}),
-  });
-}

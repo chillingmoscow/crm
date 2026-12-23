@@ -1,3 +1,4 @@
+import { formatDateCell } from "../format/date.ts";
 import type { GuestConfiguration } from "./types.ts";
 
 type QrStats = NonNullable<GuestConfiguration["qrStats"]>;
@@ -30,13 +31,18 @@ function format(d: Date, opts: Intl.DateTimeFormatOptions, timeZone?: string | n
   }
 }
 
-/** Дата в поясе заведения: «30.11». */
+/** Дата в поясе заведения: «30 ноя». */
 export function venueDay(iso: string, timeZone?: string | null): string {
   const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "" : format(at, { day: "2-digit", month: "2-digit" }, timeZone);
+  if (Number.isNaN(at.getTime())) return "";
+  try {
+    return formatDateCell(at, timeZone ?? undefined) ?? "";
+  } catch {
+    return formatDateCell(at) ?? "";
+  }
 }
 
-/** Время в поясе заведения: «21:46», а не сегодня — «30.11, 21:46». */
+/** Время в поясе заведения: «21:46», а не сегодня — «30 ноя, 21:46». */
 export function venueTime(iso: string, timeZone?: string | null, now: Date = new Date()): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";

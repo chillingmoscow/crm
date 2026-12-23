@@ -80,8 +80,8 @@ test("сообщение называет и строки, и обе суммы"
   // Intl подставляет неразрывные пробелы — нормализуем перед сравнением.
   const text = describeResultDrift(compareResultLines(before, after)).replace(/\s/g, " ");
   assert.match(text, /изменилась 1 строка/);
-  assert.match(text, /Итог был -1 750,00 ₽/);
-  assert.match(text, /стал 2 600,00 ₽/);
+  assert.match(text, /Итог был −1 750 ₽/);
+  assert.match(text, /стал \+2 600 ₽/);
   assert.match(text, /ещё раз/);
 });
 

@@ -1,8 +1,5 @@
-/* eslint-disable @next/next/no-img-element */
-import Link from "next/link";
-import { AlertCircle, Check } from "lucide-react";
-
 import { createAdminClient } from "@/lib/supabase/admin";
+import { EmailChangeResult } from "../_components/email-change-result";
 
 interface PageProps {
   searchParams: Promise<{ token?: string }>;
@@ -29,8 +26,8 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
   if (!token || token.length < 8) {
     return (
       <Failure
-        title="Ссылка некорректна"
-        message="Token не передан или повреждён."
+        title="Ссылка неполная"
+        message="Откройте её из письма целиком: нажмите кнопку в письме, а не копируйте адрес."
       />
     );
   }
@@ -73,10 +70,11 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     .maybeSingle();
 
   if (lookupError) {
+    console.error("[revoke-email-change] lookup failed:", lookupError);
     return (
       <Failure
-        title="Ошибка"
-        message={`Не удалось проверить ссылку: ${lookupError.message}`}
+        title="Не удалось проверить ссылку"
+        message="Попробуйте открыть её ещё раз через минуту."
       />
     );
   }
@@ -84,7 +82,7 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     return (
       <Failure
         title="Ссылка не найдена"
-        message="Возможно, запрос уже отозван или заменён новым."
+        message="Возможно, запрос уже отменён или заменён новым."
       />
     );
   }
@@ -95,7 +93,7 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     return (
       <Failure
         title="Слишком поздно"
-        message="Смена email уже подтверждена. Если это были не вы, обратитесь в поддержку и поменяйте пароль."
+        message="Смена почты уже подтверждена. Если это были не вы, смените пароль через «Забыли пароль?» и напишите в поддержку."
       />
     );
   }
@@ -124,10 +122,11 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     .select("id");
 
   if (updateError) {
+    console.error("[revoke-email-change] update failed:", updateError);
     return (
       <Failure
-        title="Не удалось отозвать"
-        message={updateError.message}
+        title="Не удалось отменить"
+        message="Попробуйте открыть ссылку ещё раз через минуту."
       />
     );
   }
@@ -138,7 +137,7 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
     return (
       <Failure
         title="Слишком поздно"
-        message="Смена email уже подтверждена параллельно. Если это были не вы — обратитесь в поддержку и поменяйте пароль."
+        message="Смена почты уже подтверждена. Если это были не вы, смените пароль через «Забыли пароль?» и напишите в поддержку."
       />
     );
   }
@@ -146,69 +145,25 @@ export default async function RevokeEmailChangePage({ searchParams }: PageProps)
   return <Success newEmail={row.new_email} />;
 }
 
-// ── Layouts ──────────────────────────────────────────────────────
-
 function Success({ newEmail, expired }: { newEmail: string; expired?: boolean }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
-
-      <div className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center mb-6">
-        <Check className="w-8 h-8 text-green-600" strokeWidth={2.5} />
-      </div>
-
-      <h1 className="text-[32px] leading-[40px] font-semibold text-gray-900 text-center mb-3">
-        {expired ? "Запрос уже истёк" : "Запрос отозван"}
-      </h1>
-
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-2">
-        {expired
-          ? "Смена на этот адрес не произошла:"
-          : "Смена адреса для входа на"}
-      </p>
-      <p className="text-[16px] leading-[24px] font-medium text-gray-900 text-center max-w-sm mb-2 break-all">
-        {newEmail}
-      </p>
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-10">
-        {expired ? "ничего делать не нужно." : "не состоится."}
-      </p>
-
-      <p className="text-[13px] leading-[20px] text-gray-500 text-center max-w-sm mb-10">
-        Если вы не запрашивали смену сами — рекомендуем поменять пароль
-        в профиле, чтобы исключить несанкционированный доступ.
-      </p>
-
-      <Link href="/login">
-        <button className="h-[50px] px-10 bg-blue-600 hover:bg-blue-700 text-white text-base font-medium rounded-xl transition-colors duration-200">
-          Войти
-        </button>
-      </Link>
-    </div>
+    <EmailChangeResult
+      ok
+      title={expired ? "Запрос уже устарел" : "Запрос отменён"}
+      href="/login"
+      action="Войти"
+    >
+      Почта для входа не изменится на{" "}
+      <span className="break-all font-medium text-foreground">{newEmail}</span>. Если смену
+      запрашивали не вы, смените пароль: «Забыли пароль?» на странице входа.
+    </EmailChangeResult>
   );
 }
 
 function Failure({ title, message }: { title: string; message: string }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
-
-      <div className="w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-6">
-        <AlertCircle className="w-8 h-8 text-red-600" />
-      </div>
-
-      <h1 className="text-[28px] leading-[36px] font-semibold text-gray-900 text-center mb-3">
-        {title}
-      </h1>
-
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-10">
-        {message}
-      </p>
-
-      <Link href="/login">
-        <button className="h-[50px] px-10 bg-blue-600 hover:bg-blue-700 text-white text-base font-medium rounded-xl transition-colors duration-200">
-          Войти
-        </button>
-      </Link>
-    </div>
+    <EmailChangeResult title={title} href="/login" action="Войти">
+      {message}
+    </EmailChangeResult>
   );
 }

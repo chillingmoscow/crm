@@ -83,10 +83,10 @@ function ShareSummary({
             >
               <Link
                 href={`/people/departments/${d.id}`}
-                className="min-w-0 truncate transition-colors duration-200 hover:text-brand"
+                className="min-w-0 break-words transition-colors duration-200 hover:text-brand"
               >
                 {d.name}
-                {d.archived_at ? " · в архиве" : ""}
+                {d.archived_at ? " (в архиве)" : ""}
               </Link>
               <span className="w-14 text-right tabular-nums">
                 {shares[i].participates

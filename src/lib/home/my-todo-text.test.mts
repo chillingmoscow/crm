@@ -22,7 +22,7 @@ test("медкнижка: нет — пункт первым и без ссыл�
 
 test("медкнижка: просрочена и скоро истекает", () => {
   assert.equal(run({ required: true, present: true, validUntil: "2026-12-09" })[0].title, "Медкнижка просрочена");
-  assert.equal(run({ required: true, present: true, validUntil: "2026-12-10" })[0].title, "Медкнижка действует до 10.12.2026");
+  assert.equal(run({ required: true, present: true, validUntil: "2026-12-10" })[0].title, "Медкнижка действует до 10 декабря");
 });
 
 test("всё заполнено или медкнижка не нужна — пунктов нет", () => {

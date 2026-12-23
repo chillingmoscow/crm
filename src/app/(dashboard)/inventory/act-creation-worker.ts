@@ -14,6 +14,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { LeaseLostError, leasedUpdate } from "@/lib/people/job-lease";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import { addActItems, quickRestoProductKey, type ActItemPlan } from "@/lib/inventory/act-create";
 import {
@@ -374,7 +375,7 @@ async function announceReady(admin: LooseDb, job: Job) {
     venueId: document.venue_id,
     documentId: job.document_id,
     type: "inventory.document.assigned",
-    title: `Вам назначен акт инвентаризации № ${number}`,
+    title: `Вам назначен акт инвентаризации ${docNumber(number)}`,
     body: "Откройте акт, проверьте позиции и заполните фактические остатки.",
   });
   await notifyInventoryDocumentEvent({
@@ -384,13 +385,13 @@ async function announceReady(admin: LooseDb, job: Job) {
     venueId: document.venue_id,
     documentId: job.document_id,
     type: "inventory.document.review_assigned",
-    title: `Вы назначены проверяющим по акту № ${number}`,
+    title: `Вы назначены проверяющим по акту ${docNumber(number)}`,
     body: "Когда исполнитель завершит акт, проверьте итоги и при необходимости верните на пересчёт.",
   });
   const skipped = job.details.skipped_items ?? [];
   await notifyCreator(admin, job, document, {
     type: "inventory.document.creation_done",
-    title: `Акт № ${number} готов`,
+    title: `Акт ${docNumber(number)} готов`,
     body:
       `Все ${countRu(job.total, "позиция добавлена", "позиции добавлены", "позиций добавлены")} в Quick Resto.` +
       (skipped.length > 0 ? ` Не попали без данных Quick Resto: ${skipped.slice(0, 3).join(", ")}.` : ""),
@@ -403,7 +404,7 @@ async function announceStuck(admin: LooseDb, job: Job, reason: string) {
   if (!document) return;
   await notifyCreator(admin, job, document, {
     type: "inventory.document.creation_failed",
-    title: `Акт № ${document.document_number ?? ""} собран не полностью`,
+    title: `Акт ${docNumber(document.document_number)} собран не полностью`,
     body: `${reason} Откройте список актов и нажмите «Повторить» у этого акта или удалите его.`,
   });
 }

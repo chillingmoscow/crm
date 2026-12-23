@@ -1,3 +1,4 @@
+import { isRecordId } from "./change-ids";
 import { auditFieldLabel, auditFieldValueLabel, formatAuditDate as formatDate } from "./labels";
 
 /** Строки «Поле: было → стало» под событием. Источник — `details.changes`
@@ -30,7 +31,8 @@ function formatFieldValue(field: string, value: unknown): string {
     if (label !== null) return label;
     // Длинный текст усекаем, чтобы строка не разрослась на полстраницы.
     if (value.length > 60) return value.slice(0, 60) + "…";
-    return value;
+    // Поле-ссылка, для которого название не подобрано: код записи человеку ничего не говорит.
+    return isRecordId(value) ? "Запись без названия" : value;
   }
   if (typeof value === "boolean") return value ? "Да" : "Нет";
   return String(value);

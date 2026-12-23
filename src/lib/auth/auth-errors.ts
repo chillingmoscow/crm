@@ -14,3 +14,27 @@ export function isRateLimited(
   if (error.code && /^over_.*rate_limit$/.test(error.code)) return true;
   return /rate limit|only request this after/i.test(error.message ?? "");
 }
+
+/**
+ * Почему ссылка из письма не сработала: `retry` — её не удалось проверить
+ * (нет связи, сервер не ответил, слишком много попыток) и она ещё может быть
+ * живой; `expired` — устарела, уже использована или повреждена.
+ */
+export function linkFailure(
+  error: { name?: string; status?: number; code?: string; message?: string },
+): "retry" | "expired" {
+  if (isRateLimited(error)) return "retry";
+  if (error.name === "AuthRetryableFetchError") return "retry";
+  return error.status !== undefined && error.status >= 500 ? "retry" : "expired";
+}
+
+/**
+ * Страница, которая объяснит, что делать с неработающей ссылкой из письма.
+ * `null` — своей страницы нет, на вход.
+ */
+export function expiredLinkPath(type: string | null, next: string): string | null {
+  if (type === "invite" || type === "magiclink") return "/set-password?error=expired";
+  if (type === "recovery" || next.startsWith("/reset-password")) return "/reset-password?error=expired";
+  if (type === "signup" || next.startsWith("/email-confirmed")) return "/email-confirmed?error=expired";
+  return null;
+}

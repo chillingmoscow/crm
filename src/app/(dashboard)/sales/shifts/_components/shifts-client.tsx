@@ -61,8 +61,7 @@ import { businessDate } from "@/lib/sales/time";
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
 import { formatCount, weekdayLabel } from "@/lib/sales/format";
-import { formatDateCell, formatDateFull, formatDayMonthTime, formatShortWeekdayDayMonth } from "@/lib/format/date";
-import { capitalize } from "@/lib/home/attention-text";
+import { formatDateCell, formatDateFull, formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import {
   exportSalesRows,
@@ -313,6 +312,8 @@ export function ShiftsClient({
           matchesStatus(d, status) &&
           (!query ||
             `${formatDateCell(d.business_date)} ${weekdayLabel(d.business_date)} ${d.note}`
+              // В дате неразрывный пробел: в поиске его набирают обычным.
+              .replaceAll("\u00a0", " ")
               .toLowerCase()
               .includes(query)),
       ),
@@ -377,7 +378,7 @@ export function ShiftsClient({
                 className="flex items-center gap-1.5 text-left font-medium tabular-nums transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
                 onClick={() => setDrawer({ day: d, tab: "values" })}
               >
-                {formatDateCell(d.business_date)}
+                {formatDateCell(d.business_date, data.timezone, { weekday: true })}
                 {(current || job) && (
                   <span
                     data-tip={state}
@@ -395,10 +396,11 @@ export function ShiftsClient({
                   </span>
                 )}
               </button>
-              <span className="block truncate text-xs text-muted-foreground first-letter:uppercase">
-                {weekdayLabel(d.business_date)}
-                {d.note ? ` · ${d.note}` : ""}
-              </span>
+              {d.note ? (
+                <span className="block truncate text-xs text-muted-foreground" data-tip={d.note} data-tip-overflow>
+                  {d.note}
+                </span>
+              ) : null}
             </div>
           );
         },
@@ -873,6 +875,7 @@ export function ShiftsClient({
               plan={monthLoading || isFiltered ? undefined : data.plan}
               month={month}
               today={today}
+              venueId={data.venueId}
               days={monthDays}
               canConfigure={data.permissions.includes("sales.plan")}
             />
@@ -934,7 +937,7 @@ export function ShiftsClient({
                 const status = salesDayStatus(d);
                 const job = activeJobs.get(d.business_date);
                 return {
-                  title: capitalize(formatShortWeekdayDayMonth(d.business_date, new Date(), data.timezone) ?? "—"),
+                  title: formatDateCell(d.business_date, data.timezone, { weekday: true }) ?? "—",
                   value: <Money value={metrics.turnover} />,
                   meta: [
                     metrics.checks == null ? null : countRu(metrics.checks, "чек", "чека", "чеков"),

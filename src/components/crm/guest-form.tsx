@@ -66,8 +66,10 @@ function birthdayIso(d: Draft): string {
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
-function Field({ label, hint, error, id, className, children }: {
+function Field({ label, labelHidden = false, hint, error, id, className, children }: {
   label: string;
+  /** Подпись не рисуется: её повторил бы заголовок раздела. Имя поля для чтения с экрана — у самого поля. */
+  labelHidden?: boolean;
   hint?: string;
   /** Ошибка у поля — красной строкой вместо подсказки. */
   error?: string | null;
@@ -79,7 +81,7 @@ function Field({ label, hint, error, id, className, children }: {
 }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-2 text-sm", className)}>
-      {id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
+      {labelHidden ? null : id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
       {children}
       {error ? (
         <span role="alert" className="text-xs text-destructive">{error}</span>
@@ -149,8 +151,9 @@ function OneOf({ label, value, options, onChange }: {
   );
 }
 
-function ManyOf({ label, value, options, onChange, disabled, hint }: {
+function ManyOf({ label, labelHidden, value, options, onChange, disabled, hint }: {
   label: string;
+  labelHidden?: boolean;
   value: string[] | undefined;
   options: readonly string[];
   onChange: (v: string[]) => void;
@@ -159,7 +162,7 @@ function ManyOf({ label, value, options, onChange, disabled, hint }: {
 }) {
   const all = withCurrent(options, value);
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} labelHidden={labelHidden} hint={hint}>
       <MultiOptionPicker
         label={label}
         options={all.map((o) => ({ id: o, label: o }))}
@@ -613,6 +616,7 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
         <Section title="Исключения из правил">
           <ManyOf
             label="Исключения из правил"
+            labelHidden
             value={draft.benefits}
             options={GUEST_BENEFITS}
             onChange={(v) => set("benefits", v)}

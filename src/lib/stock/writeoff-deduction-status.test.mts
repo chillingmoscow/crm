@@ -149,7 +149,7 @@ test("плательщик в журнале: с именем из новых с
 
 test("номера актов массового разнесения", () => {
   const list = Array.from({ length: 7 }, (_, i) => ({ number: String(i + 1) }));
-  assert.equal(writeoffJournalNumbers(list), "№ 1, № 2, № 3, № 4, № 5 и ещё 2");
-  assert.equal(writeoffJournalNumbers([{ number: "12" }, {}]), "№ 12, без номера");
+  assert.equal(writeoffJournalNumbers(list), "№\u00a01, №\u00a02, №\u00a03, №\u00a04, №\u00a05 и ещё 2");
+  assert.equal(writeoffJournalNumbers([{ number: "12" }, {}]), "№\u00a012, без номера");
   assert.equal(writeoffJournalNumbers([]), null);
 });

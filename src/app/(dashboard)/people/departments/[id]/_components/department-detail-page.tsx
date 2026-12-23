@@ -537,7 +537,7 @@ export function DepartmentDetailPage({
                             disabled={isPending}
                             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50"
                           >
-                            <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                            <span className="min-w-0 flex-1 break-words">{r.name}</span>
                           </button>
                         ))}
                       </div>
@@ -560,23 +560,24 @@ export function DepartmentDetailPage({
                         className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-2"
                       >
                         <RoleTile role={r} />
-                        <Link
-                          href={`/people/roles/${r.id}`}
-                          className="min-w-0 flex-1 truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
-                          data-tip={r.name}
-                        >
-                          {r.name}
-                        </Link>
-                        {isHead && (
-                          <StatusBadge tone="warning" icon={<Crown />} className="shrink-0">
-                            Руководитель
-                          </StatusBadge>
-                        )}
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                          <Link
+                            href={`/people/roles/${r.id}`}
+                            className="min-w-0 max-w-full break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
+                          >
+                            {r.name}
+                          </Link>
+                          {isHead && (
+                            <StatusBadge icon={<Crown />} className="shrink-0">
+                              Руководитель
+                            </StatusBadge>
+                          )}
+                        </div>
                         {canManage && (
                           <Button
                             size="icon"
                             variant="ghost"
-                            className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                            className="touch-target size-8 shrink-0 text-muted-foreground hover:text-destructive"
                             onClick={() => detachRole(r.id)}
                             disabled={isPending}
                             aria-label={`Открепить должность «${r.name}»`}

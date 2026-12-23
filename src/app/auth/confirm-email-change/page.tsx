@@ -1,8 +1,5 @@
-/* eslint-disable @next/next/no-img-element */
-import Link from "next/link";
-import { AlertCircle, Check } from "lucide-react";
-
 import { createAdminClient } from "@/lib/supabase/admin";
+import { EmailChangeResult } from "../_components/email-change-result";
 import { translateError } from "@/lib/i18n/translate-error";
 
 interface PageProps {
@@ -21,8 +18,7 @@ interface PageProps {
  *      настроен).
  *   4. Помечаем consumed_at.
  *
- * Стиль страницы — как у `/email-confirmed`: full-screen, логотип,
- * крупный success-circle, кнопка переход. Кнопка ведёт на
+ * Кнопка ведёт на
  * `/auth/sign-out?next=/login` чтобы юзер перезалогинился под новым
  * email (а не остался в session со старым).
  */
@@ -32,8 +28,8 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
   if (!token || token.length < 8) {
     return (
       <Failure
-        title="Ссылка некорректна"
-        message="Token не передан или повреждён."
+        title="Ссылка неполная"
+        message="Откройте её из письма целиком: нажмите кнопку в письме, а не копируйте адрес."
       />
     );
   }
@@ -76,10 +72,11 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
     .maybeSingle();
 
   if (lookupError) {
+    console.error("[confirm-email-change] lookup failed:", lookupError);
     return (
       <Failure
-        title="Ошибка"
-        message={`Не удалось проверить ссылку: ${lookupError.message}`}
+        title="Не удалось проверить ссылку"
+        message="Попробуйте открыть её ещё раз через минуту."
       />
     );
   }
@@ -87,7 +84,7 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
     return (
       <Failure
         title="Ссылка не найдена"
-        message="Возможно, она уже использована или заменена новым запросом."
+        message="Возможно, она уже использована или заменена новой. Запросите смену почты ещё раз в профиле."
       />
     );
   }
@@ -95,7 +92,7 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
     return (
       <Failure
         title="Ссылка уже использована"
-        message="Email уже был изменён ранее по этой ссылке."
+        message="Почта по этой ссылке уже изменена. Входите с новой."
       />
     );
   }
@@ -103,7 +100,7 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
     return (
       <Failure
         title="Ссылка устарела"
-        message="Срок действия 1 час. Откройте профиль и запросите смену email заново."
+        message="Она работает 1 час. Откройте профиль и запросите смену почты ещё раз."
       />
     );
   }
@@ -119,7 +116,7 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
   if (updateError) {
     return (
       <Failure
-        title="Не удалось сменить email"
+        title="Не удалось сменить почту"
         message={translateError(updateError.message)}
       />
     );
@@ -157,63 +154,21 @@ export default async function ConfirmEmailChangePage({ searchParams }: PageProps
   return <Success newEmail={row.new_email} />;
 }
 
-// ── Layouts ──────────────────────────────────────────────────────
-
 function Success({ newEmail }: { newEmail: string }) {
+  // Кнопка ведёт через /auth/sign-out: иначе middleware видит старую сессию и
+  // со входа сразу отправляет на главную.
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
-
-      <div className="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center mb-6">
-        <Check className="w-8 h-8 text-green-600" strokeWidth={2.5} />
-      </div>
-
-      <h1 className="text-[32px] leading-[40px] font-semibold text-gray-900 text-center mb-3">
-        Email изменён
-      </h1>
-
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-2">
-        Теперь для входа используйте
-      </p>
-      <p className="text-[16px] leading-[24px] font-medium text-gray-900 text-center max-w-sm mb-10 break-all">
-        {newEmail}
-      </p>
-
-      {/* Кнопка ведёт через /auth/sign-out чтобы выкинуть юзера из старой
-          сессии и заставить залогиниться под новым email. Без этого
-          middleware видит активную session и из /login сразу
-          редиректит в /dashboard. */}
-      <Link href="/auth/sign-out?next=/login">
-        <button className="h-[50px] px-10 bg-blue-600 hover:bg-blue-700 text-white text-base font-medium rounded-xl transition-colors duration-200">
-          Войти
-        </button>
-      </Link>
-    </div>
+    <EmailChangeResult ok title="Почта изменена" href="/auth/sign-out?next=/login" action="Войти">
+      Теперь входите с адресом{" "}
+      <span className="break-all font-medium text-foreground">{newEmail}</span>
+    </EmailChangeResult>
   );
 }
 
 function Failure({ title, message }: { title: string; message: string }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
-
-      <div className="w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-6">
-        <AlertCircle className="w-8 h-8 text-red-600" />
-      </div>
-
-      <h1 className="text-[28px] leading-[36px] font-semibold text-gray-900 text-center mb-3">
-        {title}
-      </h1>
-
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-10">
-        {message}
-      </p>
-
-      <Link href="/profile">
-        <button className="h-[50px] px-10 bg-blue-600 hover:bg-blue-700 text-white text-base font-medium rounded-xl transition-colors duration-200">
-          Вернуться в профиль
-        </button>
-      </Link>
-    </div>
+    <EmailChangeResult title={title} href="/profile" action="Открыть профиль">
+      {message}
+    </EmailChangeResult>
   );
 }

@@ -75,6 +75,7 @@ import {
   type AmountRoundingScale,
 } from "@/lib/format/amount";
 import { formatDayMonth } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu, pluralRu } from "@/lib/format/plural";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -910,7 +911,7 @@ export function InventoryResultsTable({
             {resortItem ? (
               <Repeat2 className="h-4 w-4 shrink-0 text-brand" />
             ) : isExcluded ? (
-              <XCircle className="h-4 w-4 shrink-0 text-destructive" />
+              <XCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
             ) : (
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
             )}
@@ -1444,9 +1445,10 @@ export function InventoryResultsTable({
         </div>
       ) : null}
 
+      {/* Здесь ждут исполнителя, проверяющему делать нечего — поэтому не красный. */}
       {isRecountPending ? (
-        <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          <RotateCcw className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+          <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <div className="min-w-0">
             <div className="font-medium">Акт на пересчёте у исполнителя</div>
             <p className="mt-0.5">
@@ -1652,7 +1654,7 @@ export function InventoryResultsTable({
                 href={`/documents/inventory/${split.documentId}/results`}
                 className="font-medium text-brand underline-offset-2 hover:underline"
               >
-                акт пересчёта № {split.documentNumber}
+                акт пересчёта {docNumber(split.documentNumber)}
               </Link>
               {split.invoiceDate && formatDayMonth(split.invoiceDate) ? (
                 <span>от {formatDayMonth(split.invoiceDate)}</span>
@@ -2146,7 +2148,7 @@ export function InventoryResultsTable({
           setConfirmFinalize(open);
           if (!open) setFinalizeError(null);
         }}
-        title={`Подвести итоги акта № ${documentNumber}?`}
+        title={`Подвести итоги акта ${docNumber(documentNumber)}?`}
         description="Акт будет проведён в Quick Resto, а итоги зафиксированы."
         confirmLabel="Подвести итоги"
         pendingLabel="Подводим итоги…"
@@ -2213,8 +2215,8 @@ export function InventoryResultsTable({
         }}
         title={
           isFinalized && documentStatus !== "processed"
-            ? `Открыть итоги акта № ${documentNumber} для редактирования?`
-            : `Разблокировать акт № ${documentNumber}?`
+            ? `Открыть итоги акта ${docNumber(documentNumber)} для редактирования?`
+            : `Разблокировать акт ${docNumber(documentNumber)}?`
         }
         description={
           documentStatus === "processed"

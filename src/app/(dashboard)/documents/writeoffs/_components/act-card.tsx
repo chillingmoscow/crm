@@ -520,6 +520,7 @@ export function ActCard({
                       url={line.catalogPhotoUrl}
                       fullUrl={line.catalogPhotoFullUrl}
                       name={line.name}
+                      kind={line.productKind}
                       className="size-12"
                       onOpen={setViewer}
                     />

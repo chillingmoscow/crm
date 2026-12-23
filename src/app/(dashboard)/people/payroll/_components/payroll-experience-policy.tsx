@@ -6,6 +6,7 @@ import { SettingsRow } from "@/components/shared/settings-list";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDayMonth } from "@/lib/format/date";
 import type { PaySettings } from "@/lib/payroll/types";
 import { saveExperienceStart } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
@@ -41,7 +42,7 @@ export function PayrollExperiencePolicy({ settings, onChange }: {
     <SettingsRow
       title="Надбавка за стаж"
       value={starts
-        ? `Начисляем с ${starts.split("-").reverse().join(".")}, размер задаётся в должности`
+        ? `Начисляем с ${formatDayMonth(starts.slice(0, 10))}, размер задаётся в должности`
         : "Дата начала не указана, надбавка не начисляется"}
       action={starts ? "Изменить" : "Назначить"}
       disabled={!settings}

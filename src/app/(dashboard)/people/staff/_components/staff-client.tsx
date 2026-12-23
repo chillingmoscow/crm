@@ -12,6 +12,8 @@ import { toast } from "sonner";
 import { UserPlus, Calendar, FileCheck2, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatPhoneDisplay } from "@/lib/format/phone";
+import { formatDateCell, formatDayMonth } from "@/lib/format/date";
+import { countRu } from "@/lib/format/plural";
 import { badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { restoreStaff, cancelInvitation } from "../actions";
@@ -75,7 +77,7 @@ function CellChip({
 
 type Role = { id: string; name: string; code: string };
 
-type DepartmentLite = { id: string; name: string };
+type DepartmentLite = { id: string; name: string; icon_color: string | null };
 
 type Props = {
   staff: StaffMember[];
@@ -108,6 +110,8 @@ type Props = {
   initialOverviewData?: PeopleOverviewData;
   /** Сегодня в поясе заведения, «2026-11-27»: отметки медкнижки и дня рождения. */
   today: string;
+  /** Пояс заведения: даты в таблице одинаковы на сервере и в браузере. */
+  timezone: string;
   /** Медкнижка по зарплатной карточке, по user_id; пусто без права на детали. */
   medicalStatuses?: Record<string, StaffMedicalStatus>;
   /** Должности заведения (и архивные), которым нужна медкнижка. */
@@ -117,15 +121,6 @@ type Props = {
   /** Сейчас на смене: зарплатные карточки (разовые). */
   onShiftEmployeeIds?: string[];
 };
-
-function formatDate(iso: string | null | undefined) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
 
 function displayName(m: {
   first_name: string | null;
@@ -189,7 +184,7 @@ function birthdayStatus(
   const diffDays = Math.round(
     (next.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
   );
-  const dateStr = `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}`;
+  const dateStr = formatDayMonth(next, next);
   if (diffDays === 0) {
     return {
       kind: "today",
@@ -201,7 +196,7 @@ function birthdayStatus(
     return {
       kind: "soon",
       label: `ДР через ${diffDays} дн.`,
-      title: `День рождения ${dateStr} — через ${diffDays} дн.`,
+      title: `День рождения ${dateStr}, через ${countRu(diffDays, "день", "дня", "дней")}.`,
     };
   }
   return null;
@@ -213,6 +208,7 @@ function StaffAvatar({
   onShift,
   noAccount,
   flightId,
+  tone,
 }: {
   member: {
     avatar_url: string | null;
@@ -224,6 +220,8 @@ function StaffAvatar({
   onShift?: boolean;
   noAccount?: boolean;
   flightId?: string;
+  /** Цвет подразделения под инициалами. */
+  tone?: string | null;
 }) {
   return (
     <PersonAvatar
@@ -233,6 +231,7 @@ function StaffAvatar({
       onShift={onShift}
       noAccount={noAccount}
       flightId={flightId}
+      tone={tone}
     />
   );
 }
@@ -289,6 +288,7 @@ export function StaffClient({
   initialOverviewOpen,
   initialOverviewData,
   today: serverToday,
+  timezone,
   medicalStatuses = {},
   medicalRoleIds: medicalRoleIdList = [],
   onShiftUserIds = [],
@@ -300,6 +300,10 @@ export function StaffClient({
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const today = mounted ? localIsoDate(new Date()) : serverToday;
+  const formatDate = (iso: string | null | undefined) =>
+    formatDateCell(iso, timezone) ?? "—";
+  // Без фото круг красит цвет подразделения, как в расписании и зарплате.
+  const departmentTone = new Map(departments.map((d) => [d.id, d.icon_color]));
   const onShiftUsers = new Set(onShiftUserIds);
   const onShiftEmployees = new Set(onShiftEmployeeIds);
   const [staff, setStaff] = useState(initialStaff);
@@ -538,6 +542,7 @@ export function StaffClient({
             <StaffAvatar
               member={member}
               onShift={onShiftUsers.has(member.user_id)}
+              tone={departmentTone.get(member.department_id ?? "")}
               // Признак строится на email, который приходит только с правом на детали.
               noAccount={canSeeStaffDetails && isStaffPlaceholderEmail(member.email)}
               flightId={canSeeStaffDetails ? member.user_id : undefined}
@@ -560,11 +565,7 @@ export function StaffClient({
         if (!canSeeStaffDetails)
           return (
             <div className="min-w-0 flex items-center gap-2">
-              <span
-                data-tip={displayName(member)}
-                data-tip-overflow
-                className="font-medium text-sm truncate min-w-0"
-              >
+              <span className="min-w-0 break-words text-sm font-medium">
                 {nameLabel}
               </span>
             </div>
@@ -681,8 +682,8 @@ export function StaffClient({
         );
       case "name":
         return (
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="text-sm truncate text-foreground/70">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 max-w-full break-words text-sm text-foreground/70">
               {inv.email}
             </span>
             <StatusBadge tone="warning" icon={<Clock />} className="shrink-0">
@@ -725,16 +726,12 @@ export function StaffClient({
         return canSeeStaffDetails ? (
           <StaffCardLink
             member={member}
-            className="block truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
+            className="block break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
           >
             {displayName(member)}
           </StaffCardLink>
         ) : (
-          <span
-            data-tip={displayName(member)}
-            data-tip-overflow
-            className="block truncate text-sm font-medium"
-          >
+          <span className="block break-words text-sm font-medium">
             {displayName(member)}
           </span>
         );
@@ -800,25 +797,27 @@ export function StaffClient({
       case "avatar":
         return (
           <div className="flex items-center justify-center">
-            <PersonAvatar name={c.name} onShift={onShiftEmployees.has(c.id)} />
+            <PersonAvatar
+              name={c.name}
+              onShift={onShiftEmployees.has(c.id)}
+              tone={departmentTone.get(c.departmentId ?? "")}
+            />
           </div>
         );
       case "name":
         return (
-          <div className="min-w-0 flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {/* Расчёт разового открывается в «Зарплате» — только с её правом,
                 иначе там «не найдено». */}
             {canViewPayroll ? (
               <Link
                 href={`/people/payroll/${c.id}`}
-                data-tip={c.name}
-                data-tip-overflow
-                className="min-w-0 truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
+                className="min-w-0 max-w-full break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
               >
                 {c.name}
               </Link>
             ) : (
-              <span data-tip={c.name} data-tip-overflow className="min-w-0 truncate text-sm font-medium">
+              <span className="min-w-0 max-w-full break-words text-sm font-medium">
                 {c.name}
               </span>
             )}
@@ -942,6 +941,7 @@ export function StaffClient({
         fired={fired}
         showFired={firedOpen}
         invitations={invitations}
+        timezone={timezone}
         roles={roles}
         departments={departments}
         renderCell={renderCell}

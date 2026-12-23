@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { collectChangeIds, resolveChangeIds } from "./change-ids.ts";
+import { collectChangeIds, collectChangeRefs, resolveChangeIds, resolveChangeRefs } from "./change-ids.ts";
 
 const details = {
   changes: [
@@ -35,4 +35,39 @@ test("resolveChangeIds: названия вместо id, удалённая —
 test("resolveChangeIds: без поля — тот же объект", () => {
   const plain = { changes: [{ field: "name", old: "А", new: "Б" }] };
   assert.equal(resolveChangeIds(plain, "group_id", new Map(), "—"), plain);
+});
+
+const LE = "11111111-1111-4111-8111-111111111111";
+const GONE = "22222222-2222-4222-8222-222222222222";
+
+test("collectChangeRefs: id по таблицам, готовые названия пропускаются", () => {
+  const refs = collectChangeRefs([
+    { changes: [{ field: "default_legal_entity_id", old: GONE, new: LE }] },
+    { changes: [{ field: "to_legal_entity_id", old: null, new: LE }, { field: "bank_account_id", old: "Касса", new: "Сейф" }] },
+    null,
+  ]);
+  assert.deepEqual([...refs], [["legal_entities", [GONE, LE]]]);
+});
+
+test("resolveChangeRefs: название юрлица, удалённое — «Удалённое юрлицо»", () => {
+  const out = resolveChangeRefs(
+    {
+      changes: [
+        { field: "default_legal_entity_id", old: GONE, new: LE },
+        { field: "category_id", old: null, new: "Аренда" },
+        { field: "name", old: "А", new: "Б" },
+      ],
+    },
+    new Map([["legal_entities", new Map([[LE, "ООО «Ромашка»"]])]]),
+  );
+  assert.deepEqual(out.changes, [
+    { field: "default_legal_entity_id", old: "Удалённое юрлицо", new: "ООО «Ромашка»" },
+    { field: "category_id", old: null, new: "Аренда" },
+    { field: "name", old: "А", new: "Б" },
+  ]);
+});
+
+test("resolveChangeRefs: названия не прочитались — удалённым не называем", () => {
+  const plain = { changes: [{ field: "default_legal_entity_id", old: null, new: LE }] };
+  assert.deepEqual(resolveChangeRefs(plain, new Map()), plain);
 });

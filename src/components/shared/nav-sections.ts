@@ -3,7 +3,6 @@ import {
   Banknote,
   BookOpen,
   Boxes,
-  BriefcaseBusiness,
   Building2,
   CalendarClock,
   CalendarDays,
@@ -190,12 +189,6 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Организация",
     icon: Building2,
     items: [
-      {
-        title: "Аккаунт",
-        href: "/org/account",
-        icon: BriefcaseBusiness,
-        permission: "org.view_account",
-      },
       {
         title: "Юридические лица",
         href: "/org/legal-entities",

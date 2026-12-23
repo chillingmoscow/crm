@@ -3,6 +3,7 @@ import "server-only";
 import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 import { dayWindow } from "@/lib/sales/time";
+import { loadFirstShiftIds } from "@/lib/schedule/first-shift-server";
 import { effectiveMetrics, type DayStatus, type SalesDay } from "@/lib/sales/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
@@ -28,6 +29,8 @@ export type ShiftPerson = {
    * отметки или данные за день ещё не пришли).
    */
   checkedIn: boolean | null;
+  /** Первая смена человека в заведении (`loadFirstShiftIds`). */
+  first: boolean;
 };
 
 export type ShiftNow = {
@@ -213,6 +216,13 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
 
   let people: ShiftPerson[] | null = null;
   if (team) {
+    const firstShifts = new Set(await loadFirstShiftIds({
+      accountId: ctx.accountId,
+      venueId: ctx.venueId,
+      userIds: (team.data ?? []).flatMap((s) => (s.user_id ? [s.user_id] : [])),
+      today: ctx.businessDay,
+      timezone: ctx.timezone,
+    }));
     const byUser = new Map((staff?.data ?? []).map((s) => [s.user_id, s]));
     // Приход — строка табеля или отметка станции, по одному правилу с
     // зарплатой (`markCountsForShift`): своя смена или отметка без смены того
@@ -276,6 +286,7 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           endsAt: s.ends_at,
           checkedIn:
             !seeMarks || !started || (s.user_id && untracked.has(s.user_id)) ? null : checked ? true : synced ? false : null,
+          first: firstShifts.has(s.id),
         };
       })
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.name.localeCompare(b.name, "ru"));

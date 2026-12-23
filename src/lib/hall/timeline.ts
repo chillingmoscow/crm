@@ -1,5 +1,6 @@
 import { chartHours } from "./overview.ts";
-import { displaySpans, fitsTable, reservationStatus } from "./status.ts";
+import { nextOnTables } from "./reservations.ts";
+import { displaySpans, fitsTable, reservationStatus, statusTone } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -43,6 +44,25 @@ export function pct(min: number, range: TimelineRange): number {
   return Math.min(100, Math.max(0, ((min - range.from) / span) * 100));
 }
 
+/** Сколько прошлого видно слева от «сейчас», когда таймлайн открывают. */
+export const OPEN_PAST_MIN = 60;
+/** Отступ перед первым резервом другого дня. */
+const OPEN_LEAD_MIN = 30;
+
+/**
+ * Прокрутка вбок при открытии таймлайна (телефон, планшет): сегодня — к «сейчас» с часом
+ * прошлого слева, в другой день — к первому резерву, без резервов — к началу оси. `trackWidth` —
+ * ширина дорожки без колонки столов: та закреплена и прокрутке не мешает.
+ */
+export function openScrollLeft(
+  bars: readonly { from: number }[], nowMin: number, isToday: boolean, range: TimelineRange, trackWidth: number,
+): number {
+  const target = isToday && nowMin >= range.from && nowMin <= range.to
+    ? nowMin - OPEN_PAST_MIN
+    : bars.length ? Math.min(...bars.map((b) => b.from)) - OPEN_LEAD_MIN : range.from;
+  return Math.round((pct(target, range) / 100) * Math.max(0, trackWidth));
+}
+
 /** Минута под указателем: `x` — от левого края дорожки шириной `width`. */
 export function minuteAtX(x: number, width: number, range: TimelineRange): number {
   if (width <= 0) return range.from;
@@ -64,6 +84,8 @@ export type TimelineBar<R extends HallReservation = HallReservation> = {
   kind: BarKind;
   /** Сидят (или сидели, если ушли) сверх брони: с этой минуты плашка заштрихована; иначе null. */
   overFrom: number | null;
+  /** Засиделись, а стол уже нужен следующим: хвост красный (иначе жёлтый). */
+  urgent: boolean;
   /** Прежний стол брони: гостей пересадили, отрезок — до пересадки (серая плашка). */
   moved: boolean;
   /** Штриховой хвост обрезан по началу следующей брони на этом столе: рисуем метку обреза. */
@@ -98,6 +120,7 @@ export function tableBars<R extends HallReservation>(
         kind,
         overFrom: span.current && ((r.state === "seated" && isToday && span.overstay) || (r.state === "finished" && span.to > end))
           ? Math.max(span.from, end) : null,
+        urgent: false,
         moved: !span.current,
         cut: false,
       });
@@ -114,6 +137,8 @@ export function tableBars<R extends HallReservation>(
       bar.to = next.from;
       bar.cut = true;
     }
+    bar.urgent = bar.kind === "seated"
+      && statusTone("over", { nextStartMin: nextOnTables(bar.r, rs)?.startMin ?? null, nowMin }) === "danger";
   }
   return bars;
 }

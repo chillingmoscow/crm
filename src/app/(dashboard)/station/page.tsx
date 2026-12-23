@@ -199,14 +199,16 @@ export default async function StationHomePage() {
         <EmptyState
           icon={LayoutDashboard}
           title="На главной пока нет блоков"
-          description="Блоки выбирает управляющий в карточке заведения, во вкладке «Рабочие станции»"
+          description="Блоки выбирает управляющий в карточке заведения, во вкладке «Станции»"
         />
       ) : (
         // Пульс заведения: блоки перечитываются сразу, как поменялись данные их раздела.
         <StationPulseProvider venueId={state.context.venueId}>
           {/* Без связи: плашка «Нет интернета — данные на HH:MM», блоки — из снимков. */}
           <StationOfflineProvider venueId={state.context.venueId} timeZone={day?.timezone}>
-            <div className="grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-12">
+            {/* lg:mb-8 — место под строку «Наберите свой ПИН» в углу (`StationCorner`):
+                на дне страницы она не закрывает низ карточек. */}
+            <div className="grid grid-cols-2 gap-4 sm:gap-6 lg:mb-8 lg:grid-cols-12">
               {visible.map((block) => {
                 const entry = BLOCKS[block];
                 const place = placeOf(block);

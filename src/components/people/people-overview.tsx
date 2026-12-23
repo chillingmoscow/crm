@@ -26,6 +26,7 @@ import {
   type OverviewKind,
   type PeopleOverviewData,
 } from "@/lib/people/overview";
+import { formatDayMonth } from "@/lib/format/date";
 import { cn } from "@/lib/utils";
 import styles from "./people-overview.module.css";
 import { unwrapAction } from "@/lib/actions/result";
@@ -273,7 +274,7 @@ function OverviewBody({ data }: { data: PeopleOverviewData }) {
                 overviewTenure(data.average_days)
               )
             }
-            hint={`Среднее время с даты трудоустройства у действующих сотрудников на ${new Date(`${data.today}T12:00:00Z`).toLocaleDateString("ru-RU", { timeZone: "UTC" })}. В расчёте: ${data.dated_staff} из ${data.working}. Записи без даты трудоустройства и с будущей датой не учитываются.`}
+            hint={`Среднее время с даты трудоустройства у действующих сотрудников на ${formatDayMonth(data.today, new Date(), "UTC")}. В расчёте: ${data.dated_staff} из ${data.working}. Записи без даты трудоустройства и с будущей датой не учитываются.`}
           />
         </dl>
         <section>

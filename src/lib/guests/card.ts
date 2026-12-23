@@ -1,6 +1,15 @@
 /**
  * Подписи шапки страницы гостя, без React (проверяется `card.test.mts`).
  */
+import { formatDateCell } from "../format/date.ts";
+
+/** «5 июн 1990», без года — «5 июн». */
+export function formatGuestBirthday(g: { day: number | null; month: number | null; year: number | null }): string {
+  if (!g.day || !g.month) return "—";
+  // Год не записан — високосный 2000-й, иначе 29 февраля стало бы 1 марта.
+  const iso = `${g.year ?? 2000}-${String(g.month).padStart(2, "0")}-${String(g.day).padStart(2, "0")}`;
+  return formatDateCell(iso, undefined, g.year ? {} : { now: new Date("2000-06-15T12:00:00") }) ?? "—";
+}
 
 /**
  * Сколько дней до ближайшего дня рождения от `today` (YYYY-MM-DD): 0 — сегодня.

@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AmountInput } from "@/components/finance/amount-input";
 import { SettingsRow } from "@/components/shared/settings-list";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import { formatDayMonthTime } from "@/lib/format/date";
 import {
@@ -310,7 +311,7 @@ function Form({
                     <div key={i} className="space-y-3 py-4 first:pt-0">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium">
-                          Операция {o.sourceId ? `#${o.sourceId}` : ""}
+                          {o.sourceId ? `Операция ${docNumber(o.sourceId)}` : "Новое решение"}
                         </span>
                         <Button
                           type="button"

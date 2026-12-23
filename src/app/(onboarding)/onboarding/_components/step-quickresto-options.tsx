@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, ListChecks } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ListChecks } from "lucide-react";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { loadQuickRestoOptions } from "../actions";
+import { QuickRestoStep, QuickRestoStepWarning } from "./quickresto-step";
 
 interface Props {
   accountId: string | null;
@@ -90,7 +93,7 @@ export function StepQuickRestoOptions({
 
     const load = async () => {
       if (!accountId && !connectionId) {
-        setLoadError("Сначала сохраните креды Quick Resto");
+        setLoadError("Сначала сохраните данные доступа Quick Resto");
         setLoading(false);
         return;
       }
@@ -164,7 +167,7 @@ export function StepQuickRestoOptions({
   const stageTitle = (() => {
     switch (stage) {
       case "entities":
-        return "Сущности для импорта";
+        return "Что загрузить";
       case "venues":
         return "Заведения";
       case "roles":
@@ -183,7 +186,7 @@ export function StepQuickRestoOptions({
       case "venues":
         return "Выберите заведения из Quick Resto, которые нужно создать в системе.";
       case "roles":
-        return "Выберите должности. Обычно импортируют только пользовательские (Custom).";
+        return "Выберите должности. Обычно нужны только созданные вами, без системных.";
       case "employees":
         return "Выберите сотрудников для переноса.";
       default:
@@ -247,7 +250,7 @@ export function StepQuickRestoOptions({
         !importIngredientGroups &&
         !importIngredients
       ) {
-        toast.error("Выберите хотя бы одну сущность");
+        toast.error("Выберите, что загрузить");
         return;
       }
 
@@ -301,213 +304,180 @@ export function StepQuickRestoOptions({
   };
 
   return (
-    <div className="bg-card rounded-2xl border border-border shadow-sm">
-      <div className="px-8 pt-8 pb-6 border-b border-border">
-        <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
-            <ListChecks className="w-6 h-6 text-brand" />
-          </div>
-          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">{stepLabel}</span>
-        </div>
-        <h1 className="text-2xl font-semibold text-foreground mb-1">{stageTitle}</h1>
-        <p className="text-sm text-muted-foreground">{stageHint}</p>
-      </div>
-
-      <div className="px-8 py-6">
-        {!loading && loadError ? (
-          <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-400">
-            <p>{loadError}</p>
-            <button
-              type="button"
-              className="mt-2 underline underline-offset-2"
-              onClick={() => setReloadToken((v) => v + 1)}
-            >
-              Повторить загрузку
-            </button>
-          </div>
-        ) : null}
-
-        {loading ? (
-          <div className="h-32 flex items-center justify-center text-muted-foreground text-sm">
-            <Loader2 className="w-4 h-4 animate-spin mr-2" /> Загружаем...
-          </div>
-        ) : null}
-
-        {!loading && stage === "entities" ? (
-          <div className="space-y-3">
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox checked={importVenues} onCheckedChange={(v) => onUpdate({ importVenues: Boolean(v) })} />
-              <span className="text-sm text-foreground">Заведения</span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox
-                checked={importRoles}
-                onCheckedChange={(v) => onUpdate({ importRoles: Boolean(v) })}
-              />
-              <span className="text-sm text-foreground">Должности</span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox
-                checked={importEmployees}
-                onCheckedChange={(v) => onUpdate({ importEmployees: Boolean(v) })}
-              />
-              <span className="text-sm text-foreground">Сотрудники</span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox
-                checked={importStores}
-                onCheckedChange={(v) => onUpdate({ importStores: Boolean(v) })}
-              />
-              <span className="text-sm text-foreground">Склады</span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox
-                checked={importIngredientGroups}
-                onCheckedChange={(v) => onUpdate({ importIngredientGroups: Boolean(v) })}
-              />
-              <span className="text-sm text-foreground">Группы ингредиентов</span>
-            </label>
-
-            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-              <Checkbox
-                checked={importIngredients}
-                onCheckedChange={(v) => onUpdate({ importIngredients: Boolean(v) })}
-              />
-              <span className="text-sm text-foreground">Ингредиенты</span>
-            </label>
-          </div>
-        ) : null}
-
-        {!loading && stage === "venues" ? (
-          <div className="space-y-3">
-            {venues.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-foreground/20 px-4 py-6 text-sm text-muted-foreground">
-                В Quick Resto не найдено заведений для импорта. Нажмите «Далее», чтобы продолжить без них.
-              </div>
-            ) : null}
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Выбрано: {selectedVenueExternalIds.length} из {venues.length}</span>
-              <div className="flex items-center gap-3">
-                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedVenueExternalIds", venues.map((v) => v.id))}>Выбрать все</button>
-                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedVenueExternalIds", [])}>Очистить</button>
-              </div>
-            </div>
-
-            <div className="max-h-72 overflow-auto space-y-2 pr-1">
-              {venues.map((venue) => (
-                <label key={venue.id} className="flex items-start gap-3 rounded-xl border border-border px-3 py-2">
-                  <Checkbox
-                    checked={selectedVenueExternalIds.includes(venue.id)}
-                    onCheckedChange={(v) => toggle(selectedVenueExternalIds, venue.id, Boolean(v), "selectedVenueExternalIds")}
-                  />
-                  <span className="text-sm text-foreground">
-                    <strong className="font-medium">{venue.name}</strong>
-                    {venue.address ? <span className="block text-muted-foreground">{venue.address}</span> : null}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {!loading && stage === "roles" ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Выбрано: {selectedRoleExternalIds.length} из {roles.length}</span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  className="hover:text-foreground"
-                  onClick={() => setAll("selectedRoleExternalIds", roles.filter((r) => r.systemRole === "Custom").map((r) => r.id))}
-                >
-                  Выбрать Custom
-                </button>
-                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedRoleExternalIds", [])}>Очистить</button>
-              </div>
-            </div>
-
-            <div className="max-h-72 overflow-auto space-y-2 pr-1">
-              {roles.map((role) => (
-                <label key={role.id} className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-                  <Checkbox
-                    checked={selectedRoleExternalIds.includes(role.id)}
-                    onCheckedChange={(v) => toggle(selectedRoleExternalIds, role.id, Boolean(v), "selectedRoleExternalIds")}
-                  />
-                  <span className="text-sm text-foreground flex-1">{role.title}</span>
-                  {role.systemRole ? (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">{role.systemRole}</span>
-                  ) : null}
-                </label>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {!loading && stage === "employees" ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Выбрано: {selectedEmployeeExternalIds.length} из {employees.length}</span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  className="hover:text-foreground"
-                  onClick={() => setAll("selectedEmployeeExternalIds", employees.filter((e) => !e.blocked).map((e) => e.id))}
-                >
-                  Выбрать активных
-                </button>
-                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedEmployeeExternalIds", [])}>Очистить</button>
-              </div>
-            </div>
-
-            <div className="max-h-72 overflow-auto space-y-2 pr-1">
-              {employees.map((employee) => (
-                <label key={employee.id} className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-                  <Checkbox
-                    checked={selectedEmployeeExternalIds.includes(employee.id)}
-                    onCheckedChange={(v) => toggle(selectedEmployeeExternalIds, employee.id, Boolean(v), "selectedEmployeeExternalIds")}
-                  />
-                  <span className="text-sm text-foreground flex-1">{employee.fullName}</span>
-                  {employee.blocked ? (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-destructive/10 text-destructive">blocked</span>
-                  ) : null}
-                </label>
-              ))}
-            </div>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="px-8 pb-8 flex gap-3">
-        <button
-          type="button"
-          onClick={goBackStage}
-          className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50 text-foreground text-sm font-medium transition-colors"
-        >
-          Назад
-        </button>
-        <button
-          type="button"
-          onClick={goNextStage}
-          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm font-medium transition-colors"
-        >
-          {stage === "entities" ? "Продолжить" : flow.indexOf(stage) === flow.length - 1 ? "К импорту" : "Далее"}
-        </button>
-      </div>
-      {onSkipIntegration ? (
-        <div className="px-8 pb-8 -mt-4">
+    <QuickRestoStep
+      icon={<ListChecks />}
+      title={stageTitle}
+      description={stageHint}
+      stepLabel={stepLabel}
+      onBack={goBackStage}
+      nextLabel={
+        stage === "entities" ? "Продолжить" : flow.indexOf(stage) === flow.length - 1 ? "К загрузке" : "Далее"
+      }
+      onNext={goNextStage}
+      onSkipIntegration={onSkipIntegration}
+    >
+      {!loading && loadError ? (
+        <QuickRestoStepWarning>
+          <p>{loadError}</p>
           <button
             type="button"
-            onClick={onSkipIntegration}
-            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
+            className="touch-target self-start font-medium underline underline-offset-2"
+            onClick={() => setReloadToken((v) => v + 1)}
           >
-            Пропустить интеграцию и заполнить вручную
+            Повторить загрузку
           </button>
+        </QuickRestoStepWarning>
+      ) : null}
+
+      {loading ? (
+        <div aria-busy="true" aria-label="Загружаем данные из Quick Resto" className="flex flex-col gap-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-11 rounded-lg" />
+          ))}
         </div>
       ) : null}
+
+      {!loading && stage === "entities" ? (
+        <div className="flex flex-col gap-2">
+          <OptionRow checked={importVenues} onChange={(v) => onUpdate({ importVenues: v })}>Заведения</OptionRow>
+          <OptionRow checked={importRoles} onChange={(v) => onUpdate({ importRoles: v })}>Должности</OptionRow>
+          <OptionRow checked={importEmployees} onChange={(v) => onUpdate({ importEmployees: v })}>Сотрудники</OptionRow>
+          <OptionRow checked={importStores} onChange={(v) => onUpdate({ importStores: v })}>Склады</OptionRow>
+          <OptionRow checked={importIngredientGroups} onChange={(v) => onUpdate({ importIngredientGroups: v })}>
+            Группы ингредиентов
+          </OptionRow>
+          <OptionRow checked={importIngredients} onChange={(v) => onUpdate({ importIngredients: v })}>Ингредиенты</OptionRow>
+        </div>
+      ) : null}
+
+      {!loading && stage === "venues" ? (
+        venues.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            В Quick Resto не найдено заведений. Нажмите «Далее», чтобы продолжить без них.
+          </p>
+        ) : (
+          <OptionPicker
+            selected={selectedVenueExternalIds.length}
+            total={venues.length}
+            allLabel="Выбрать все"
+            onAll={() => setAll("selectedVenueExternalIds", venues.map((v) => v.id))}
+            onClear={() => setAll("selectedVenueExternalIds", [])}
+          >
+            {venues.map((venue) => (
+              <OptionRow
+                key={venue.id}
+                checked={selectedVenueExternalIds.includes(venue.id)}
+                onChange={(v) => toggle(selectedVenueExternalIds, venue.id, v, "selectedVenueExternalIds")}
+              >
+                {venue.name}
+                {venue.address ? <span className="block text-[13px] text-muted-foreground">{venue.address}</span> : null}
+              </OptionRow>
+            ))}
+          </OptionPicker>
+        )
+      ) : null}
+
+      {!loading && stage === "roles" ? (
+        <OptionPicker
+          selected={selectedRoleExternalIds.length}
+          total={roles.length}
+          allLabel="Выбрать созданные вами"
+          onAll={() =>
+            setAll("selectedRoleExternalIds", roles.filter((r) => r.systemRole === "Custom").map((r) => r.id))
+          }
+          onClear={() => setAll("selectedRoleExternalIds", [])}
+        >
+          {roles.map((role) => (
+            <OptionRow
+              key={role.id}
+              checked={selectedRoleExternalIds.includes(role.id)}
+              onChange={(v) => toggle(selectedRoleExternalIds, role.id, v, "selectedRoleExternalIds")}
+              badge={
+                role.systemRole && role.systemRole !== "Custom" ? <StatusBadge tone="neutral">Системная</StatusBadge> : null
+              }
+            >
+              {role.title}
+            </OptionRow>
+          ))}
+        </OptionPicker>
+      ) : null}
+
+      {!loading && stage === "employees" ? (
+        <OptionPicker
+          selected={selectedEmployeeExternalIds.length}
+          total={employees.length}
+          allLabel="Выбрать активных"
+          onAll={() =>
+            setAll("selectedEmployeeExternalIds", employees.filter((e) => !e.blocked).map((e) => e.id))
+          }
+          onClear={() => setAll("selectedEmployeeExternalIds", [])}
+        >
+          {employees.map((employee) => (
+            <OptionRow
+              key={employee.id}
+              checked={selectedEmployeeExternalIds.includes(employee.id)}
+              onChange={(v) => toggle(selectedEmployeeExternalIds, employee.id, v, "selectedEmployeeExternalIds")}
+              badge={employee.blocked ? <StatusBadge tone="neutral">Заблокирован</StatusBadge> : null}
+            >
+              {employee.fullName}
+            </OptionRow>
+          ))}
+        </OptionPicker>
+      ) : null}
+    </QuickRestoStep>
+  );
+}
+
+/** Строка выбора: нажимается целиком; бейдж переносится под длинное имя. */
+function OptionRow({
+  checked,
+  onChange,
+  badge,
+  children,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  badge?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-sm">
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="min-w-0 break-words">{children}</span>
+        {badge}
+      </span>
+    </label>
+  );
+}
+
+/** Список с «Выбрано: 3 из 8» и кнопками выбора сверху. */
+function OptionPicker({
+  selected,
+  total,
+  allLabel,
+  onAll,
+  onClear,
+  children,
+}: {
+  selected: number;
+  total: number;
+  allLabel: string;
+  onAll: () => void;
+  onClear: () => void;
+  children: ReactNode;
+}) {
+  const link = "touch-target font-medium text-brand hover:underline";
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px]">
+        <span className="text-muted-foreground">Выбрано: {selected} из {total}</span>
+        <span className="flex items-center gap-4">
+          <button type="button" className={link} onClick={onAll}>{allLabel}</button>
+          <button type="button" className={link} onClick={onClear}>Очистить</button>
+        </span>
+      </div>
+      <div className="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto">{children}</div>
     </div>
   );
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { unwrapAction } from "@/lib/actions/result";
 import {
   loadTransactionHistory,
@@ -9,6 +8,7 @@ import {
 } from "@/lib/finance/transaction-history";
 import { EntityAuditTab } from "./entity-audit-tab";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export function TransactionHistory({
   transactionId,
@@ -52,12 +52,10 @@ export function TransactionHistory({
     );
   if (!result)
     return (
-      <div
-        className="flex items-center gap-2 py-5 text-sm text-muted-foreground"
-        role="status"
-      >
-        <Loader2 size={15} className="animate-spin" />
-        Загружаем историю…
+      <div aria-busy="true" aria-label="Загружаем историю" className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-16 rounded-[14px]" />
+        <Skeleton className="h-16 rounded-[14px]" />
       </div>
     );
   if (!result.canView)

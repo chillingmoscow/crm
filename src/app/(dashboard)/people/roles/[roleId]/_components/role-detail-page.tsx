@@ -278,7 +278,7 @@ export function RoleDetailPage({
                     className="flex min-w-0 items-center gap-2.5 text-sm transition-colors duration-200 hover:text-brand"
                   >
                     <PersonAvatar src={person.avatarUrl} name={person.name} size="md" interactive={false} />
-                    <span className="truncate">{person.name}</span>
+                    <span className="min-w-0 break-words">{person.name}</span>
                   </Link>
                 </li>
               ))}

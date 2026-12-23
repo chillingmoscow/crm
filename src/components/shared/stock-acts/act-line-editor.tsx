@@ -79,6 +79,7 @@ export function ActLineEditor({
             url={line.product?.photoUrl ?? null}
             fullUrl={line.product?.photoFullUrl}
             name={name}
+            kind={line.product?.kind}
             className="size-12"
             onOpen={onOpenPhoto}
           />

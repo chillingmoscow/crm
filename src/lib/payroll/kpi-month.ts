@@ -16,11 +16,15 @@ import type { PayAssignment, PayEmployee, PayModel } from "./types";
 
 export type KpiVenue = { admin: LooseDb; accountId: string; venueId: string };
 
+type KpiRole = { id: string; name: string; departments: { icon_color: string | null } | null };
+
 export type KpiMonthPerson = {
   employeeId: string;
   name: string;
   /** Фото профиля сотрудника (если он связан с пользователем). */
   avatarUrl: string | null;
+  /** Цвет подразделения должности: круг под инициалами. */
+  tone: string | null;
   roleName: string;
   since: string | null;
   termsId: string;
@@ -220,8 +224,8 @@ export async function loadKpiMonthView(
     : new Map<string, string | null>();
   const roleIds = [...new Set(base.people.map((p) => p.roleId))];
   const roles = roleIds.length
-    ? new Map((check(await admin.from<{ id: string; name: string }[]>("roles").select("id,name").in("id", roleIds)) ?? []).map((r) => [r.id, r.name]))
-    : new Map<string, string>();
+    ? new Map((check(await admin.from<KpiRole[]>("roles").select("id,name,departments!roles_department_id_fkey(icon_color)").in("id", roleIds)) ?? []).map((r) => [r.id, r]))
+    : new Map<string, KpiRole>();
 
   const people: KpiMonthPerson[] = base.people.flatMap((p) => {
     const employee = base.employees.get(p.employeeId);
@@ -233,13 +237,15 @@ export async function loadKpiMonthView(
     } catch {
       return [];
     }
-    const roleName = roles.get(p.roleId) ?? employee.role_name;
+    const role = roles.get(p.roleId);
+    const roleName = role?.name ?? employee.role_name;
     const review = base.reviews.get(p.employeeId);
     const needle = roleName.toLowerCase();
     return [{
       employeeId: p.employeeId,
       name: employee.name,
       avatarUrl: employee.local_user_id ? avatars.get(employee.local_user_id) ?? null : null,
+      tone: role?.departments?.icon_color ?? null,
       roleName,
       since: p.since,
       termsId: p.termsId,

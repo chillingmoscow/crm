@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
+import { formatDateCell } from "@/lib/format/date";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { TableFilterChip } from "@/components/shared/table/table-filter-chip";
 import { TableBulkBar, TableIconButton } from "@/components/shared/table";
@@ -67,7 +68,7 @@ const labels = {
 type Row = AttendanceReviewRow;
 type Pending = { rows: Row[]; decision: AttendanceDecision };
 const search = (r: Row) => `${r.employee} ${r.role} ${r.date}`;
-const formatDay = (date: string) => date.split("-").reverse().join(".");
+const formatDay = (date: string) => formatDateCell(date, undefined, { weekday: true }) ?? date;
 
 const decisionLabel: Record<AttendanceDecision, string> = {
   confirm: "Подтвердить",
@@ -280,7 +281,7 @@ export function AttendanceReview({
         accessorKey: "employee",
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-3">
-            <PersonAvatar name={row.original.employee} src={row.original.avatar} />
+            <PersonAvatar name={row.original.employee} src={row.original.avatar} tone={row.original.tone} />
             <span className="min-w-0 break-words text-left">
               <span className="block font-medium">{row.original.employee}</span>
               <span className="block text-xs text-muted-foreground">

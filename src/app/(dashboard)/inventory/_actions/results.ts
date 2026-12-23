@@ -3,6 +3,7 @@
 // Итоги акта: пересчёт, комментарий, фиксация и распроведение.
 
 import { revalidatePath } from "next/cache";
+import { docNumber } from "@/lib/format/number";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getCachedPermissionChecker } from "@/lib/supabase/server";
@@ -668,7 +669,7 @@ export async function finalizeInventoryResults(input: {
       venueId: document.venue_id,
       documentId: document.id,
       type: "inventory.document.finalized",
-      title: `Итоги акта № ${document.document_number} приняты`,
+      title: `Итоги акта ${docNumber(document.document_number)} приняты`,
       body: "Проверяющий финализировал итоги инвентаризации.",
     });
 
@@ -758,7 +759,7 @@ export async function reopenInventoryResults(input: {
     try {
       const reverted = await reverseInventoryDeductionForDocument({
         documentId: document.id,
-        reason: `Итоги акта № ${document.document_number} переоткрыты: ${reason}`,
+        reason: `Итоги акта ${docNumber(document.document_number)} переоткрыты: ${reason}`,
       });
       if (reverted.error)
         notice = `Итоги переоткрыты, но удержание по недостаче не сторнировано: ${reverted.error}`;

@@ -28,6 +28,11 @@ test("сразу открывают главную страницу только
   }
 });
 
+test("пустого раздела «Аккаунт» в меню и палитре нет", () => {
+  const hrefs = NAV_SECTIONS.flatMap((s) => s.items).map((i) => i.href);
+  assert.ok(!hrefs.includes("/org/account"));
+});
+
 const navItem = (title: string) => {
   const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.title === title);
   assert.ok(item, `нет пункта «${title}»`);

@@ -104,19 +104,19 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   "kb.mention_in_page": {
     category: "kb",
     icon: AtSign,
-    verb: "упомянул(а) вас в",
+    verb: "упоминает вас в",
     stack: ["упоминание", "упоминания", "упоминаний"],
   },
   "kb.mention_in_comment": {
     category: "kb",
     icon: AtSign,
-    verb: "упомянул(а) вас в комментарии в",
+    verb: "упоминает вас в комментарии в",
     stack: ["упоминание в комментарии", "упоминания в комментариях", "упоминаний в комментариях"],
   },
   "kb.required_reading_assigned": {
     category: "kb",
     icon: BookOpen,
-    verb: "отметил(а) обязательной к прочтению",
+    verb: "просит прочитать",
   },
   "kb.reread_requested": {
     category: "kb",
@@ -132,7 +132,7 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   "kb.comment_replied": {
     category: "kb",
     icon: MessageCircle,
-    verb: "ответил(а) в треде",
+    verb: "отвечает в треде",
     stack: ["ответ в треде", "ответа в треде", "ответов в треде"],
   },
 
@@ -187,13 +187,13 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   "inventory.document.assigned": {
     category: "inventory",
     icon: ClipboardList,
-    verb: "назначил(а) вам акт",
+    verb: "назначает вам акт",
     stack: ["назначенный акт", "назначенных акта", "назначенных актов"],
   },
   "inventory.document.review_assigned": {
     category: "inventory",
     icon: UserCheck,
-    verb: "назначил(а) вас проверяющим по акту",
+    verb: "назначает вас проверяющим по акту",
   },
   "inventory.document.ready_for_review": {
     category: "inventory",
@@ -221,7 +221,7 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   invite: {
     category: "staff",
     icon: UserPlus,
-    verb: "пригласил(а) вас",
+    verb: "приглашает вас",
   },
   warning: {
     category: "system",

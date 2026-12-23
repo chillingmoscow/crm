@@ -15,8 +15,9 @@ import { useExitValue } from "@/hooks/use-exit-value";
 import { GuestDetails } from "./guest-details";
 import { GuestForm } from "./guest-form";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { personInitials } from "@/lib/format/initials";
-import { formatGuestBirthday } from "@/lib/guests/source";
+import { formatGuestBirthday } from "@/lib/guests/card";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable, type GuestNote } from "@/lib/guests/types";
 import { randomUuid } from "@/lib/hall/uuid";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
@@ -129,11 +130,6 @@ const groupLine = (group: string | null | undefined, discount: number | null | u
 
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
-const dateTime = (v: string) =>
-  new Date(v).toLocaleString("ru-RU", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
 export function guestBirthday(g: Guest) {
   return formatGuestBirthday({
     day: g.data.day ?? null,
@@ -783,7 +779,7 @@ export function useGuestCard({
                   last={index === timeline.length - 1}
                   avatar={<DrawerAvatar name={item.note.author} />}
                   title={item.note.reservationId ? "Заметка о визите" : "Заметка о госте"}
-                  meta={`${item.note.author} · ${dateTime(item.note.createdAt)}`}
+                  meta={`${item.note.author} · ${formatDayMonthTime(item.note.createdAt)}`}
                 >
                   <p className="whitespace-pre-wrap break-words text-muted-foreground">{item.note.body}</p>
                 </DrawerTimelineItem>
@@ -793,7 +789,7 @@ export function useGuestCard({
                 last={index === timeline.length - 1}
                 avatar={<DrawerAvatar name={item.h.actor_name} />}
                 title={guestHistoryActions[item.h.action] ?? "Карточка обновлена"}
-                meta={`${item.h.actor_name} · ${dateTime(item.h.created_at)}`}
+                meta={`${item.h.actor_name} · ${formatDayMonthTime(item.h.created_at)}`}
               >
                 {item.h.reason && !SYSTEM_REASONS.has(item.h.reason) && <p className="text-muted-foreground">{item.h.reason}</p>}
                 {item.h.before_data && (

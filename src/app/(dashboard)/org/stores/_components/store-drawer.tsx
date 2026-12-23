@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/drawer-blocks";
 import { TableRowMenu, type TableRowMenuAction } from "@/components/shared/table";
 import { countRu } from "@/lib/format/plural";
+import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import {
   STORE_SETUP_STATUS_HINT,
   STORE_SETUP_STATUS_LABEL,
@@ -31,7 +32,9 @@ import {
 
 const HISTORY_PAGE = 10;
 
-const SCOPE_LABEL = { unset: "Не задано", shared: "Общий склад" } as const;
+/** Склад ещё не настроен: неизвестно, кто платит за недостачу. Не путать с «Общий склад». */
+export const STORE_PAYER_UNSET = "Плательщик не выбран";
+const SCOPE_LABEL = { unset: STORE_PAYER_UNSET, shared: "Общий склад" } as const;
 
 function bindingLabel(scope: StoreDepartmentScope, departmentName: string | null) {
   if (scope === "department") return departmentName ?? "подразделение удалено";
@@ -64,22 +67,6 @@ function changeLine(change: StoreHistoryChange): string | null {
     default:
       return null;
   }
-}
-
-const when = new Intl.DateTimeFormat("ru", {
-  day: "numeric",
-  month: "long",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-const dayThisYear = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long" });
-const dayWithYear = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", year: "numeric" });
-/** «20 ноября», а для прошлых лет — «20 ноября 2025» (без «г.», как в лентах). */
-function formatDay(iso: string): string {
-  const date = new Date(iso);
-  return date.getFullYear() === new Date().getFullYear()
-    ? dayThisYear.format(date)
-    : dayWithYear.format(date).replace(/\s*г\.$/, "");
 }
 
 export type StoreDrawerData = {
@@ -190,7 +177,7 @@ export function StoreDrawer({
             </DrawerSummaryItem>
             <DrawerSummaryItem icon={<CalendarClock />} label="Последний акт">
               {store.stats?.lastActAt
-                ? `${formatDay(store.stats.lastActAt)} · ${countRu(store.stats.count, "акт", "акта", "актов")}`
+                ? `${formatDayMonth(store.stats.lastActAt)} · ${countRu(store.stats.count, "акт", "акта", "актов")}`
                 : "Актов пока не было"}
             </DrawerSummaryItem>
             {store.code ? (
@@ -202,7 +189,7 @@ export function StoreDrawer({
 
           {store.archivedAt ? (
             <p className="text-sm text-muted-foreground">
-              В архиве с {formatDay(store.archivedAt)}. Склада нет в списке, акты и расчёт недостачи по
+              В архиве с {formatDayMonth(store.archivedAt)}. Склада нет в списке, акты и расчёт недостачи по
               нему не изменились.
             </p>
           ) : store.status !== "ready" ? (
@@ -225,7 +212,7 @@ export function StoreDrawer({
 
           <DrawerSection title="История изменений">
             {!current ? (
-              <div className="space-y-3" aria-label="Загрузка истории">
+              <div className="space-y-3" aria-busy="true" aria-label="Загружаем историю">
                 {[0, 1].map((i) => (
                   <div key={i} className="h-12 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
                 ))}
@@ -253,7 +240,7 @@ export function StoreDrawer({
                         last={index === shown.length - 1}
                         avatar={<DrawerAvatar name={entry.actor?.name ?? "Система"} src={entry.actor?.avatarUrl} />}
                         title={entryTitle(entry.changes[0])}
-                        meta={`${name} · ${when.format(new Date(entry.changedAt))}`}
+                        meta={`${name} · ${formatDayMonthTime(entry.changedAt)}`}
                       >
                         {lines.length > 0 ? (
                           <>

@@ -23,7 +23,7 @@ test("rows: seated, then waiting, then finished and cancelled; by start inside a
 });
 
 test("badge: booked today follows the card statuses, later ones show confirmation", () => {
-  assert.deepEqual(reservationBadge(res({ startMin: 1200 }), [], 1215, true), { label: "Опаздывают 15 мин", tone: "danger" });
+  assert.deepEqual(reservationBadge(res({ startMin: 1200 }), [], 1215, true), { label: "Опаздывают 15 мин", tone: "warning" });
   assert.deepEqual(reservationBadge(res({ startMin: 1230 }), [], 1215, true), { label: "Скоро придут", tone: "info" });
   assert.deepEqual(reservationBadge(res({ startMin: 1400 }), [], 1215, true), { label: "Подтверждена", tone: "info" });
   assert.deepEqual(reservationBadge(res({ startMin: 1400, confirmed: false }), [], 1215, true), { label: "Ждёт подтверждения", tone: "neutral" });
@@ -36,7 +36,10 @@ test("badge: seated ending only with a next booking on one of its tables", () =>
   assert.equal(reservationBadge(seated, [seated], 1210, true).label, "Сидят");
   const next = res({ id: "n", startMin: 1240, tableIds: ["t2"] });
   assert.deepEqual(reservationBadge(seated, [seated, next], 1210, true), { label: "Заканчивают", tone: "warning" });
-  assert.deepEqual(reservationBadge(seated, [seated], 1250, true), { label: "Время вышло", tone: "danger" });
+  // Время вышло: красным — только когда стол уже нужен следующим.
+  assert.deepEqual(reservationBadge(seated, [seated], 1250, true), { label: "Время вышло", tone: "warning" });
+  assert.deepEqual(reservationBadge(seated, [seated, next], 1224, true), { label: "Время вышло", tone: "warning" });
+  assert.deepEqual(reservationBadge(seated, [seated, next], 1225, true), { label: "Время вышло", tone: "danger" });
   assert.equal(reservationBadge(seated, [seated], 1250, false).label, "Сидят");
 });
 

@@ -27,6 +27,7 @@ import { deleteInventoryDocument } from "@/app/(dashboard)/inventory/_actions/do
 import type { DocumentListRow } from "@/lib/inventory/list-documents-shared";
 
 import { formatDayMonth } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   formatSignedMoney,
@@ -202,7 +203,7 @@ export function DeleteActDialog({
           setError(result.error);
           return;
         }
-        toast.success(`Акт № ${doc.document_number} удалён`, {
+        toast.success(`Акт ${docNumber(doc.document_number)} удалён`, {
           description: result.notice ?? (processed ? "Проведение в Quick Resto отменено, остатки пересчитаны." : undefined),
         });
         onOpenChange(false);
@@ -220,7 +221,7 @@ export function DeleteActDialog({
         if (!next) setError(null);
         onOpenChange(next);
       }}
-      title={processed ? `Отменить проведение и удалить акт № ${doc.document_number}?` : `Удалить акт № ${doc.document_number}?`}
+      title={processed ? `Отменить проведение и удалить акт ${docNumber(doc.document_number)}?` : `Удалить акт ${docNumber(doc.document_number)}?`}
       consequences={[
         ...(processed
           ? [

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { loadEmployeePayroll, loadPayroll, reconcileTips } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
 import type { PayrollData } from "@/lib/payroll/types";
-import { Money } from "@/components/shared/money";
+import { Money, formatRub } from "@/components/shared/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { selectClass } from "./select-class";
 import { StaffPaySheet } from "./staff-pay-sheet";
@@ -16,7 +16,8 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { DayTeamSkeleton } from "@/app/(dashboard)/sales/_components/day-team";
 import { memberTotal, nativeDayMembers } from "@/lib/sales/day-context";
 import { toast } from "sonner";
-import { EmployeeIdentity } from "@/components/shared/employee-identity";
+import { docNumber } from "@/lib/format/number";
+import { PayrollEmployeeCell } from "./payroll-employee-cell";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { AnimatedMoney } from "@/components/shared/animated-money";
 import { Field } from "@/components/ui/field";
@@ -331,7 +332,7 @@ export function PayrollDayPanel({
           Предупреждение
         </StatusBadge>
       ) : (
-        <StatusBadge key={m.id} tone="danger" tip={m.reason || undefined}>
+        <StatusBadge key={m.id} tone="warning" tip={m.reason || undefined}>
           Штраф <Money value={Number(m.amount)} />
         </StatusBadge>
       ),
@@ -414,10 +415,11 @@ export function PayrollDayPanel({
                 label: "Сотрудник",
                 title: true,
                 cell: (r) => (
-                  <EmployeeIdentity
+                  <PayrollEmployeeCell
                     name={r.name}
                     role={r.role}
                     avatarUrl={r.avatarUrl}
+                    tone={r.employeeId ? employees.get(r.employeeId)?.department_color : null}
                     href={r.userId ? `/people/staff/${r.userId}` : undefined}
                   />
                 ),
@@ -500,7 +502,7 @@ export function PayrollDayPanel({
               <h2 className="text-base font-semibold">Выдача чаевых</h2>
               <p className="text-sm text-muted-foreground">
                 {cash
-                  .map((c) => `Изъятие №${c.external_id} · ${new Intl.NumberFormat("ru-RU").format(Number(c.amount))} ₽`)
+                  .map((c) => `Изъятие ${docNumber(c.external_id)} · ${formatRub(Number(c.amount), { fraction: "auto" })}`)
                   .join(", ")}
                 {categoryName ? ` · расход «${categoryName}»` : ""}
                 {bankName ? ` · ${bankName}` : ""}

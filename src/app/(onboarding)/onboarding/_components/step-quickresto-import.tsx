@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Loader2, PlayCircle } from "lucide-react";
+import { CheckCircle2, PlayCircle } from "lucide-react";
 import { toast } from "sonner";
 import { runQuickRestoImport } from "../actions";
+import { QuickRestoInstruction, QuickRestoStep, QuickRestoStepWarning } from "./quickresto-step";
 
 interface ImportSummary {
   venuesCreated: number;
@@ -61,23 +62,6 @@ export function StepQuickRestoImport({
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
-  const summaryView: ImportSummary = summary ?? {
-    venuesCreated: 0,
-    venuesUpdated: 0,
-    rolesCreated: 0,
-    rolesUpdated: 0,
-    inventoryStoresSynced: 0,
-    inventoryGroupsSynced: 0,
-    inventoryProductsSynced: 0,
-    employeeInvitationsSent: 0,
-    employeesAutoCreated: 0,
-    employeesAutoUpdated: 0,
-    skippedBlockedEmployees: 0,
-    skippedNoEmailEmployees: 0,
-    skippedMissingRoleEmployees: 0,
-    skippedNoVenueEmployees: 0,
-    errors: [],
-  };
   const selectedAny =
     (importVenues && selectedVenueExternalIds.length > 0) ||
     (importRoles && selectedRoleExternalIds.length > 0) ||
@@ -89,11 +73,10 @@ export function StepQuickRestoImport({
   const needsVenueSetup =
     summary !== null && summary.venuesCreated + summary.venuesUpdated === 0;
   const nothingSelected = !selectedAny;
-  const canFinish = summary !== null;
 
   const handleRun = async () => {
     if (!accountId) {
-      toast.error("Не найден аккаунт для импорта");
+      toast.error("Не найден аккаунт для загрузки");
       return;
     }
 
@@ -114,103 +97,72 @@ export function StepQuickRestoImport({
     setLoading(false);
 
     if (result.error || !result.summary) {
-      toast.error(result.error ?? "Импорт завершился ошибкой");
+      toast.error(result.error ?? "Не удалось загрузить данные");
       return;
     }
 
     setSummary(result.summary as ImportSummary);
-    if (result.status === "success") toast.success("Импорт завершен успешно");
-    else toast.warning("Импорт завершен частично");
+    if (result.status === "success") toast.success("Данные загружены");
+    else toast.warning("Загрузилось не всё");
   };
 
   return (
-    <div className="bg-card rounded-2xl border border-border shadow-sm">
-      <div className="px-8 pt-8 pb-6 border-b border-border">
-        <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
-            <PlayCircle className="w-6 h-6 text-brand" />
-          </div>
-          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">{stepLabel}</span>
-        </div>
-        <h1 className="text-2xl font-semibold text-foreground mb-1">Импорт данных</h1>
-        <p className="text-sm text-muted-foreground">Запустите импорт и дождитесь результата.</p>
-      </div>
-
-      <div className="px-8 py-6 space-y-4">
-        {!summary && nothingSelected ? (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
-            Для импорта не выбрано ни одной сущности.
-          </div>
-        ) : summary ? (
-          <div className="rounded-xl border border-border bg-muted/50 p-4 space-y-2 text-sm text-foreground">
-            <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
-              <CheckCircle2 className="w-4 h-4" /> Итог импорта
-            </div>
-            <p>Заведения: создано {summaryView.venuesCreated}, обновлено {summaryView.venuesUpdated}</p>
-            <p>Должности: создано {summaryView.rolesCreated}, уже были {summaryView.rolesUpdated}</p>
-            <p>Сотрудники: создано {summaryView.employeesAutoCreated}, обновлено {summaryView.employeesAutoUpdated}</p>
-            <p>Склады: синхронизировано {summaryView.inventoryStoresSynced}</p>
-            <p>Группы ингредиентов: синхронизировано {summaryView.inventoryGroupsSynced}</p>
-            <p>Ингредиенты: синхронизировано {summaryView.inventoryProductsSynced}</p>
-            {summaryView.warnings && summaryView.warnings.length > 0 ? (
-              <div>
-                <p className="font-medium text-amber-700 dark:text-amber-400">Предупреждения:</p>
-                <ul className="list-disc pl-5">
-                  {summaryView.warnings.slice(0, 8).map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-                {summaryView.warnings.length > 8 ? <p>и ещё {summaryView.warnings.length - 8}</p> : null}
-              </div>
-            ) : null}
-            {summaryView.errors.length > 0 ? (
-              <div>
-                <p className="font-medium text-destructive">Ошибки:</p>
-                <ul className="list-disc pl-5">
-                  {summaryView.errors.slice(0, 8).map((err) => (
-                    <li key={err}>{err}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      <div className="px-8 pb-8 flex gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={loading}
-          className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50 text-foreground text-sm font-medium transition-colors disabled:opacity-50"
-        >
-          Назад
-        </button>
-        <button
-          type="button"
-          onClick={summary ? () => onDone({ needsVenueSetup }) : handleRun}
-          disabled={summary ? (!canFinish || loading) : (nothingSelected || loading)}
-          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center"
-        >
-          {summary ? "Завершить" : (
-            <>
-              {loading && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
-              Запустить импорт
-            </>
-          )}
-        </button>
-      </div>
-      {onSkipIntegration ? (
-        <div className="px-8 pb-8 -mt-4">
-          <button
-            type="button"
-            onClick={onSkipIntegration}
-            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
-          >
-            Пропустить интеграцию и заполнить вручную
-          </button>
-        </div>
+    <QuickRestoStep
+      icon={<PlayCircle />}
+      title="Загрузка данных"
+      description="Запустите загрузку и дождитесь результата."
+      stepLabel={stepLabel}
+      onBack={onBack}
+      nextLabel={summary ? "Завершить" : "Запустить загрузку"}
+      onNext={summary ? () => onDone({ needsVenueSetup }) : handleRun}
+      loading={loading}
+      nextDisabled={!summary && nothingSelected}
+      onSkipIntegration={onSkipIntegration}
+    >
+      {!summary && nothingSelected ? (
+        <QuickRestoStepWarning>
+          <p>Ничего не выбрано. Вернитесь назад и отметьте, что загрузить.</p>
+        </QuickRestoStepWarning>
       ) : null}
-    </div>
+      {summary ? (
+        <>
+          <QuickRestoInstruction>
+            <p className="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="size-4 shrink-0" aria-hidden /> Загрузка закончена
+            </p>
+            <ul className="flex flex-col gap-1">
+              <li>Заведения: создано {summary.venuesCreated}, обновлено {summary.venuesUpdated}</li>
+              <li>Должности: создано {summary.rolesCreated}, уже были {summary.rolesUpdated}</li>
+              <li>Сотрудники: создано {summary.employeesAutoCreated}, обновлено {summary.employeesAutoUpdated}</li>
+              <li>Склады: загружено {summary.inventoryStoresSynced}</li>
+              <li>Группы ингредиентов: загружено {summary.inventoryGroupsSynced}</li>
+              <li>Ингредиенты: загружено {summary.inventoryProductsSynced}</li>
+            </ul>
+          </QuickRestoInstruction>
+          {summary.warnings && summary.warnings.length > 0 ? (
+            <QuickRestoStepWarning>
+              <p className="font-medium">Обратите внимание</p>
+              <ul className="list-disc break-words pl-5">
+                {summary.warnings.slice(0, 8).map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+              {summary.warnings.length > 8 ? <p>и ещё {summary.warnings.length - 8}</p> : null}
+            </QuickRestoStepWarning>
+          ) : null}
+          {summary.errors.length > 0 ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm">
+              <p className="font-medium text-destructive">Не загрузилось</p>
+              <ul className="mt-1 list-disc break-words pl-5">
+                {summary.errors.slice(0, 8).map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+              {summary.errors.length > 8 ? <p>и ещё {summary.errors.length - 8}</p> : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </QuickRestoStep>
   );
 }

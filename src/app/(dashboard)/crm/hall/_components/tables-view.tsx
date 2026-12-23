@@ -11,7 +11,7 @@ import { hookahCardFor } from "@/lib/hall/hookah";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { HALL_CARD_AUTO_PX, HALL_CARD_MIN_PX } from "@/lib/hall/view-prefs";
+import { hallColumnsFit, hallGridColumns } from "@/lib/hall/view-prefs";
 import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
 import { errorText } from "@/lib/actions/error-text";
 import { setTableClosedToday } from "./hall-actions";
@@ -76,7 +76,7 @@ export function TablesView() {
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const measure = () => setFitColumns(Math.max(1, Math.floor((el.clientWidth + 16) / (HALL_CARD_MIN_PX + 16))));
+    const measure = () => setFitColumns(hallColumnsFit(el.clientWidth));
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -177,12 +177,8 @@ export function TablesView() {
             key={hall.hallIds?.join(",") ?? "all"}
             className="-mb-4 grid gap-x-4"
             // «Авто» — сколько влезает карточек комфортной ширины; выбранное число — потолок,
-            // уже `HALL_CARD_MIN_PX` карточка не сжимается (ряд тогда короче).
-            style={{
-              gridTemplateColumns: hall.columns
-                ? `repeat(auto-fill, minmax(max(min(100%, ${HALL_CARD_MIN_PX}px), calc((100% - ${hall.columns - 1} * 1rem) / ${hall.columns})), 1fr))`
-                : `repeat(auto-fill, minmax(min(100%, ${HALL_CARD_AUTO_PX}px), 1fr))`,
-            }}
+            // на планшете вертикально — два в ряд (`hallGridColumns`).
+            style={{ gridTemplateColumns: hallGridColumns(hall.columns) }}
           >
             {g.tables.map((t, i) => {
               const model = models.get(t.id)!;

@@ -9,7 +9,8 @@ import type { JournalRow } from "@/lib/stock/writeoff-acts";
 /** Тон статуса акта или записи: один для таблицы, карточек и панели. */
 export function writeoffStatusTone(status: string): StatusTone {
   if (status === "Проведён") return "success";
-  if (status.startsWith("Удал") || status === "Нет в источнике") return "danger";
+  // Пропал в Quick Resto — стоит проверить, но срочного действия нет; удалённый никого не ждёт.
+  if (status === "Нет в источнике") return "warning";
   return "neutral";
 }
 

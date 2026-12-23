@@ -107,7 +107,7 @@ export function MultiCombobox({
                   >
                     <Check className={cn("mr-2 h-4 w-4 shrink-0", checked ? "opacity-100" : "opacity-0")} />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate">{option.label}</div>
+                      <div className="break-words">{option.label}</div>
                       {option.hint ? (
                         <div className="truncate text-xs text-muted-foreground">{option.hint}</div>
                       ) : null}

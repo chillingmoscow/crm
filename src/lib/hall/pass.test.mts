@@ -44,6 +44,6 @@ test("text", () => {
 test("stamp: time today, date and time otherwise (venue clock)", () => {
   const mark = { orderedAt: "2026-11-30T18:40:00Z", by: "Аня" }; // 21:40 МСК
   assert.equal(passStamp(mark, new Date("2026-11-30T20:00:00Z"), "Europe/Moscow"), "Аня · 21:40");
-  assert.equal(passStamp(mark, new Date("2026-11-30T21:30:00Z"), "Europe/Moscow"), "Аня · 30.11, 21:40"); // уже 1 декабря
+  assert.equal(passStamp(mark, new Date("2026-11-30T21:30:00Z"), "Europe/Moscow"), "Аня · 30\u00a0ноя, 21:40"); // уже 1 декабря
   assert.equal(passStamp({ ...mark, by: "" }, new Date("2026-11-30T20:00:00Z"), "Europe/Moscow"), "21:40");
 });

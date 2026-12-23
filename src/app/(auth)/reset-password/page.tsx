@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
-import { isRateLimited, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
+import { isRateLimited, linkFailure, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
 import { Button } from "@/components/ui/button";
-import { AuthHeader, AuthLoading, BackToLogin } from "../_components/auth-ui";
+import {
+  AuthHeader,
+  AuthLoading,
+  BackToLogin,
+  LinkCheckFailed,
+  LinkExpired,
+} from "../_components/auth-ui";
 import { NewPasswordForm } from "../_components/new-password-form";
-
-const LINK_EXPIRED = "Ссылка для восстановления недействительна или устарела.";
 
 function mapSupabaseResetError(error: { message: string; status?: number; code?: string }) {
   if (isRateLimited(error)) return RATE_LIMIT_MESSAGE;
@@ -21,60 +25,54 @@ function mapSupabaseResetError(error: { message: string; status?: number; code?:
   return "Не удалось обновить пароль. Попробуйте ещё раз.";
 }
 
+type LinkState = "checking" | "ready" | "expired" | "retry";
+
 export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [tokenReady, setTokenReady] = useState(false);
-  const [tokenLoading, setTokenLoading] = useState(true);
+  const [link, setLink] = useState<LinkState>("checking");
   const [email, setEmail] = useState<string | null>(null);
+  const started = useRef(false);
 
   useEffect(() => {
-    let isMounted = true;
+    // Ссылка одноразовая: повторная проверка (двойной эффект в разработке)
+    // назвала бы живую ссылку устаревшей.
+    if (started.current) return;
+    started.current = true;
 
     const prepareRecoverySession = async () => {
       const supabase = createClient();
       const params = new URLSearchParams(window.location.search);
       const tokenHash = params.get("token_hash");
-      const type = params.get("type");
 
-      // Уже есть сессия — пароль можно менять сразу.
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (sessionData.session) {
-        if (isMounted) {
-          setEmail(sessionData.session.user.email ?? null);
-          setTokenReady(true);
-          setTokenLoading(false);
-        }
+      if (params.get("error")) {
+        setLink("expired");
         return;
       }
 
-      if (!tokenHash || type !== "recovery") {
-        if (isMounted) {
-          setLinkError(LINK_EXPIRED);
-          setTokenLoading(false);
+      // Сначала ссылка, потом открытый вход: иначе по устаревшей ссылке
+      // пароль поменялся бы у того, кто сейчас вошёл в этом браузере.
+      if (tokenHash && params.get("type") === "recovery") {
+        const { data, error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "recovery",
+        });
+        if (error) {
+          setLink(linkFailure(error));
+          return;
         }
+        // Обновление страницы не должно проверять использованную ссылку ещё раз.
+        window.history.replaceState(null, "", window.location.pathname);
+        setEmail(data.user?.email ?? null);
+        setLink("ready");
         return;
       }
 
-      const { data: verified, error: verifyError } = await supabase.auth.verifyOtp({
-        token_hash: tokenHash,
-        type: "recovery",
-      });
-
-      if (isMounted) {
-        if (verifyError) setLinkError(LINK_EXPIRED);
-        else {
-          setEmail(verified.user?.email ?? null);
-          setTokenReady(true);
-        }
-        setTokenLoading(false);
-      }
+      const { data } = await supabase.auth.getSession();
+      setEmail(data.session?.user.email ?? null);
+      setLink(data.session ? "ready" : "expired");
     };
 
-    void prepareRecoverySession();
-    return () => {
-      isMounted = false;
-    };
+    void prepareRecoverySession().catch(() => setLink("retry"));
   }, []);
 
   const save = async (password: string) => {
@@ -85,7 +83,20 @@ export default function ResetPasswordPage() {
     return null;
   };
 
-  if (tokenLoading) return <AuthLoading label="Проверяем ссылку" />;
+  if (link === "checking") return <AuthLoading label="Проверяем ссылку" />;
+  if (link === "retry") return <LinkCheckFailed />;
+  if (link === "expired") {
+    return (
+      <>
+        <LinkExpired description="Ссылка для нового пароля устарела или уже использована. Запросите новую: она придёт на почту.">
+          <Button asChild className="w-full">
+            <Link href="/forgot-password">Прислать новую</Link>
+          </Button>
+        </LinkExpired>
+        <BackToLogin />
+      </>
+    );
+  }
 
   if (done) {
     return (
@@ -109,8 +120,6 @@ export default function ResetPasswordPage() {
         title="Новый пароль"
         description="Придумайте пароль, которого не было раньше."
         submitLabel="Сохранить"
-        ready={tokenReady}
-        error={linkError}
         email={email}
         onSave={save}
       />

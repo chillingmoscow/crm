@@ -15,7 +15,7 @@ export function IntegrationStatus({ children, tone = "neutral" }: { children: Re
 }
 
 /**
- * Integration screen as an entity card (DS «Карточка сущности»): 720px column,
+ * Integration screen as an entity card (DS «Карточка сущности»): settings column of `ProfilePageFrame`,
  * breadcrumbs «Настройки / Интеграции / Name», logo 56px, name 28px (wraps, never cut), status and context in the grey line.
  */
 export function IntegrationLayout({ title, provider, status, context, children, actions }: {

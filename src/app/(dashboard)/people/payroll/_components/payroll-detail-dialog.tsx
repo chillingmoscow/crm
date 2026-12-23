@@ -17,7 +17,7 @@ export function PayrollDetailDialog({open, onOpenChange, title, description, emp
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
-  employee?: { name: string; role?: string | null; avatarUrl?: string | null };
+  employee?: { name: string; role?: string | null; avatarUrl?: string | null; tone?: string | null };
   amount?: ReactNode;
   amountLabel?: string;
   status?: ReactNode;

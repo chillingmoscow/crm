@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { ChevronRight, Package } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
 import { ProfileSection } from "@/components/shared/profile-section";
+import { ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import { Skeleton } from "@/components/ui/skeleton";
 import { loadComposition, type Composition } from "@/lib/inventory/composition";
 import { formatComponentQuantity } from "@/lib/stock/acts/form";
@@ -74,7 +75,7 @@ export async function NomenclatureComposition({
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={line.product.imageUrl} alt="" loading="lazy" className="size-full object-cover" />
                 ) : (
-                  <Package className="size-4" aria-hidden />
+                  <ProductKindIcon kind={line.product?.kind} className="size-4" />
                 )}
               </span>
               <span className="min-w-0 flex-1 break-words text-sm">{line.name}</span>

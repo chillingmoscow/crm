@@ -12,8 +12,10 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
 import { PeriodStepper } from "@/components/shared/period-stepper";
 import { TablePageHeader } from "@/components/shared/table";
+import { postedTodayText } from "@/lib/finance/posted-today";
+import { getPostedToday } from "@/lib/finance/recurring";
 import { notifyInboxChanged } from "@/lib/finance/use-inbox-count";
-import type { AmountRoundingScale } from "@/lib/format/amount";
+import { formatMoney, type AmountRoundingScale } from "@/lib/format/amount";
 import { formatDayMonth } from "@/lib/format/date";
 import type { OfficialInbox } from "@/lib/finance/official-inbox-data";
 import type { PayoutAlertItem } from "@/lib/finance/payout-inbox-data";
@@ -133,6 +135,24 @@ export function InboxPage({
   const index = found === -1 ? 0 : found;
   const current = queue[index] ?? null;
 
+  // Очередь опустела — итог дня. Читаем каждый раз заново: последние платежи
+  // могли провести только что. Не прочитался — остаётся обычный текст.
+  const done = !current && !loadError;
+  const [summary, setSummary] = useState<string | null>(null);
+  useEffect(() => {
+    if (!done) return;
+    let stale = false;
+    getPostedToday()
+      .then((rows) => {
+        if (!stale)
+          setSummary(postedTodayText(rows, (amount, code) => formatMoney(amount, code, amountRoundingScale)));
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [done, amountRoundingScale]);
+
   const accountById = useMemo(() => new Map(bankAccounts.map((b) => [b.id, b])), [bankAccounts]);
   const counterpartyById = useMemo(
     () => new Map(counterparties.map((c) => [c.id, c.name])),
@@ -212,7 +232,6 @@ export function InboxPage({
         item={item}
         canResolve={canResolvePayout}
         onResolved={(result) => resolvePayout(item, result)}
-        today={today}
       />
     );
   } else if (current?.type === "official") {
@@ -264,7 +283,11 @@ export function InboxPage({
       <EmptyState
         icon={CheckCheck}
         title="Всё разобрано"
-        description="Здесь появляются повторяющиеся платежи, когда наступает их срок, официальные выплаты, которые не провелись сами, и всё, что требует внимания в выплатах зарплаты"
+        description={
+          summary
+            ? `${summary}. Новые платежи появятся здесь, когда наступит их срок`
+            : "Здесь появляются повторяющиеся платежи, когда наступает их срок, официальные выплаты, которые не провелись сами, и всё, что требует внимания в выплатах зарплаты"
+        }
         action={
           <Button asChild variant="outline">
             <Link href="/finance/recurring">Открыть повторяющиеся платежи</Link>

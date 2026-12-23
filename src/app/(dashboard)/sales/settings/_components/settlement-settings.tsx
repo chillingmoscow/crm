@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "@/components/shared/settings-list";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   loadSettlementConfiguration,
@@ -205,12 +206,12 @@ function Form({
                   <div className="flex items-center justify-between gap-3">
                     <h4 className="min-w-0 text-sm font-medium">
                       {data.methods.find((x) => x.id === m.paymentTypeId)?.title ??
-                        `Способ №${m.paymentTypeId}`}
+                        `Способ ${docNumber(m.paymentTypeId)}`}
                     </h4>
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={`Убрать способ №${m.paymentTypeId}`}
+                      aria-label={`Убрать способ ${docNumber(m.paymentTypeId)}`}
                       data-tip="Убрать способ оплаты"
                       onClick={() =>
                         setConfig((c) => ({
@@ -238,8 +239,8 @@ function Form({
                       }
                       items={[
                         ...data.banks,
-                        { id: "bonus", name: "Бонусы · без поступления" },
-                        { id: "no_payment", name: "Без оплаты · без поступления" },
+                        { id: "bonus", name: "Бонусы, без поступления" },
+                        { id: "no_payment", name: "Без оплаты, без поступления" },
                       ]}
                       placeholder="Выберите счёт или исключение"
                     />

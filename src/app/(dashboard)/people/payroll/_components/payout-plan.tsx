@@ -193,6 +193,7 @@ export function PayoutPlan({
           : id === "official" ? row.breakdown.official
           : id === "amount" ? row.amount
           : id === "left" ? (row.leftAfter ?? 0)
+          // «~» на экран не попадает: ключ сортировки, ставит «Вне плана» после дат.
           : (row.outside ? "~" : row.pay_date ?? ""),
         cell: ({ row }) => {
           const r = row.original;
@@ -203,6 +204,7 @@ export function PayoutPlan({
                 name={r.name}
                 role={r.role}
                 avatarUrl={r.avatarUrl}
+                tone={r.tone}
                 onShift={r.onShift}
                 href={`/people/payroll/${r.employee_id}${plan || view?.window ? `?month=${(plan?.month ?? view?.window?.month ?? "").slice(0, 7)}` : ""}`}
               />
@@ -380,7 +382,7 @@ export function PayoutPlan({
           searchText={(r) => `${r.name} ${r.role}`}
           onRow={(r) => { if (!r.outside) setOpenRow(r); }}
           mobileRow={(r) => ({
-            media: <PersonAvatar src={r.avatarUrl} name={r.name} onShift={r.onShift} />,
+            media: <PersonAvatar src={r.avatarUrl} name={r.name} tone={r.tone} onShift={r.onShift} />,
             title: r.name,
             value: r.outside ? null : <Money value={r.amount} />,
             meta: [r.role, r.leftAfter ? <span key="left">останется <Money value={r.leftAfter} /></span> : null],

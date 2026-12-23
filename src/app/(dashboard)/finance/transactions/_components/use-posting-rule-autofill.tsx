@@ -10,6 +10,7 @@ import {
   resetFormRuleState,
   type FormRuleState,
 } from "@/lib/finance/posting-rules/form-apply";
+import { docNumber } from "@/lib/format/number";
 import type { PostingRule, PostingRuleActionField } from "@/lib/finance/posting-rules/types";
 
 type Meta = Omit<FormRuleState, "values">;
@@ -152,7 +153,7 @@ export function usePostingRuleAutofill({
     const id = meta.sources[field] === "rule" ? meta.ruleIds[field] : undefined;
     const found = id ? rulesById.get(id) : undefined;
     if (!found) return null;
-    const name = found.rule.name ? `«${found.rule.name}»` : `№ ${found.number}`;
+    const name = found.rule.name ? `«${found.rule.name}»` : docNumber(found.number);
     return (
       <>
         По{" "}

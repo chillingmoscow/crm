@@ -76,7 +76,7 @@ export function VenueDangerZone({
           { label: "Приглашения", count: impact.invitations },
           { label: "Залы", count: impact.halls },
           { label: "Столы", count: impact.tables },
-          { label: "Брони", count: impact.reservations },
+          { label: "Резервы", count: impact.reservations },
           { label: "Склады", count: impact.stores },
         ]}
         description="Это не удаление: заведение пропадёт из списков и переключателя, сотрудники не смогут в него переключиться, а документы, операции и склады сохранятся. Вернуть можно из архива заведений в любой момент"

@@ -1,3 +1,4 @@
+import { formatDateCell } from "../format/date.ts";
 import type { ReservationState } from "./types.ts";
 
 /**
@@ -44,13 +45,13 @@ export function passText(plates: string[], ordered: boolean): string {
 
 /**
  * Кто и когда отметил «Пропуск заказан»: «Аня · 21:40», а не сегодня (по часам
- * заведения) — с датой: «Аня · 29.11, 21:40».
+ * заведения) — с датой: «Аня · 29 ноя, 21:40».
  */
 export function passStamp(mark: PassMark, now: Date, timezone: string): string {
   const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("ru-RU", { timeZone: timezone, ...o }).format(d);
   const at = new Date(mark.orderedAt);
   const day = (d: Date) => fmt(d, { year: "numeric", month: "2-digit", day: "2-digit" });
   const time = fmt(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const when = day(at) === day(now) ? time : `${fmt(at, { day: "2-digit", month: "2-digit" })}, ${time}`;
+  const when = day(at) === day(now) ? time : `${formatDateCell(at, timezone, { now })}, ${time}`;
   return [mark.by, when].filter(Boolean).join(" · ");
 }

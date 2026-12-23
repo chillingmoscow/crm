@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { Banknote, CalendarClock, Loader2, SkipForward } from "lucide-react";
 import { ru } from "date-fns/locale/ru";
 
@@ -17,6 +17,8 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { postOccurrence, postponeOccurrence, skipOccurrence } from "@/lib/finance/recurring";
 import { overdueDays } from "@/lib/finance/recurring-schedule";
 import { formatAmount, type AmountRoundingScale } from "@/lib/format/amount";
+import { formatDateCell, formatDayMonth } from "@/lib/format/date";
+import { countRu } from "@/lib/format/plural";
 import type { AccountVenueRow } from "@/lib/org/legal-entities";
 import type { FinanceCategoryRow, RecurringOccurrenceRow } from "@/types/finance";
 
@@ -77,8 +79,8 @@ type Props = {
 type Busy = "post" | "skip" | "postpone" | null;
 
 /**
- * Карточка ожидаемого платежа в очереди «На разбор»: название и факты одной
- * строкой (тип, срок, просрочка, счёт, контрагент), поля проведения из
+ * Карточка ожидаемого платежа в очереди «На разбор»: название и факты строками
+ * (тип и срок с просрочкой, счёт, контрагент), поля проведения из
  * снимка шаблона и три решения — провести, пропустить этот раз, перенести.
  */
 export function OccurrenceCard({
@@ -106,17 +108,6 @@ export function OccurrenceCard({
   const overdue = overdueDays(occurrence.due_date, today);
   const typeLabel = occurrence.type === "income" ? "Доход" : "Расход";
   const hintAmount = formatAmount(Number(occurrence.amount), amountRoundingScale);
-
-  // Факты одной строкой: «Расход · срок 05.12 · просрочено 2 дн. · Т-Банк · ООО «Арендодатель»».
-  const meta: ReactNode[] = [
-    typeLabel,
-    `срок ${formatDue(occurrence.due_date, today)}`,
-    overdue > 0 ? (
-      <span className="font-medium text-destructive">просрочено {overdue} дн.</span>
-    ) : null,
-    accountName ?? "Счёт недоступен",
-    counterpartyName,
-  ].filter(Boolean);
 
   // Выбранное заведение остаётся в списке, даже если его нельзя выбрать заново.
   const venueChoices = useMemo(() => {
@@ -224,14 +215,19 @@ export function OccurrenceCard({
     >
       <div className="min-w-0 space-y-1">
         <h2 className="break-words text-xl font-semibold tracking-normal">{occurrence.name}</h2>
-        <p className="text-[13px] text-muted-foreground">
-          {meta.map((part, i) => (
-            <span key={i}>
-              {i > 0 ? " · " : null}
-              {part}
-            </span>
-          ))}
-        </p>
+        <div className="space-y-0.5 break-words text-[13px] text-muted-foreground">
+          <p>
+            {typeLabel}, срок {formatDateCell(occurrence.due_date)}
+            {overdue > 0 ? (
+              <span className="font-medium text-destructive">
+                {" "}
+                (просрочен на {countRu(overdue, "день", "дня", "дней")})
+              </span>
+            ) : null}
+          </p>
+          <p>{accountName ? `Счёт: ${accountName}` : "Счёт недоступен"}</p>
+          {counterpartyName ? <p>Контрагент: {counterpartyName}</p> : null}
+        </div>
       </div>
 
       {!canResolve ? (
@@ -256,7 +252,7 @@ export function OccurrenceCard({
               value={draft.amount}
               onChange={(amount) => patch({ amount })}
               currency={currency}
-              placeholder={occurrence.amount_varies ? `~${hintAmount}` : "0"}
+              placeholder={occurrence.amount_varies ? `около ${hintAmount}` : "0"}
               inputClassName="text-xl font-semibold md:text-xl"
               disabled={locked}
             />
@@ -380,7 +376,7 @@ export function OccurrenceCard({
         }}
         title={`Пропустить платёж «${occurrence.name}»?`}
         consequences={[
-          { kind: "remove", text: `Платёж за ${formatDue(occurrence.due_date, today)} уйдёт из очереди, операция не появится` },
+          { kind: "remove", text: `Платёж за ${formatDayMonth(occurrence.due_date) ?? occurrence.due_date} уйдёт из очереди, операция не появится` },
           { kind: "keep", text: "Следующий платёж придёт в свой срок" },
         ]}
         destructive
@@ -395,12 +391,6 @@ export function OccurrenceCard({
 }
 
 // ─── Даты ───────────────────────────────────────────────────────────────────
-
-/** Срок `05.12`; год дописывается, только если он не текущий. */
-function formatDue(due: string, today: string): string {
-  const [y, m, d] = due.split("-");
-  return y === today.slice(0, 4) ? `${d}.${m}` : `${d}.${m}.${y}`;
-}
 
 function addDays(day: string, n: number): string {
   const [y, m, d] = day.split("-").map(Number);

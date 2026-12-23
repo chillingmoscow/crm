@@ -29,7 +29,7 @@ const SECTIONS: Array<{ label: string; hint?: string; match: (table: string) => 
     match: (t) =>
       t.startsWith("cash_") || t.startsWith("finance_settlement_") || t.startsWith("finance_execution_"),
   },
-  { label: "Брони", match: (t) => t === "reservations" },
+  { label: "Резервы", match: (t) => t === "reservations" },
   { label: "Гости", match: (t) => t.startsWith("crm_guest") },
   { label: "Задачи графика", match: (t) => t.startsWith("schedule_task_") },
   { label: "Чек-листы", match: (t) => t === "schedule_runs" },

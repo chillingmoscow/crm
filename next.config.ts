@@ -186,7 +186,9 @@ const nextConfig: NextConfig = {
       { source: "/settings/roles/:path*",    destination: "/people/roles/:path*",  permanent: true },
       { source: "/settings/venues",          destination: "/org/venues",    permanent: true },
       { source: "/settings/venues/:path*",   destination: "/org/venues/:path*",    permanent: true },
-      { source: "/settings/account",         destination: "/org/account",   permanent: true },
+      // Отдельной страницы аккаунта нет: название и часовой пояс — в «Общих настройках».
+      { source: "/settings/account",         destination: "/settings/general", permanent: false },
+      { source: "/org/account",              destination: "/settings/general", permanent: false },
       { source: "/settings/profile",         destination: "/profile",       permanent: true },
       // Этап 4 Pass 4.3: /inventory/* разведён на /catalog, /documents, /org.
       { source: "/inventory/products",          destination: "/catalog/ingredients",        permanent: true },

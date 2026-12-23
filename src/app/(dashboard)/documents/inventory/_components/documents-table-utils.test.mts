@@ -5,7 +5,6 @@ import { formatDateFull } from "../../../../../lib/format/date.ts";
 import {
   actTimeZones,
   combineSort,
-  formatDate,
   getDocHref,
   groupsByDate,
   netResultsTotal,
@@ -59,11 +58,6 @@ test("getDocHref: без права view_results → форма (fill-only не 
 test("getDocHref: не-results-состояние → форма", () => {
   const doc = { id: "d3", processed: false, results_has_line_amounts: false, status: "assigned" };
   assert.equal(getDocHref(doc, true), "/documents/inventory/d3");
-});
-
-test("formatDate: null → тире, валидная дата → ru-формат", () => {
-  assert.equal(formatDate(null), "—");
-  assert.match(formatDate("2026-05-22T00:00:00Z"), /^\d{2}\.\d{2}\.\d{4}$/);
 });
 
 test("toIsoDate: локальная дата → yyyy-mm-dd", () => {

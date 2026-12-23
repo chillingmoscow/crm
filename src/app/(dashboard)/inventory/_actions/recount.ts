@@ -3,6 +3,7 @@
 // Пересчёт: флаги строк, возврат акта и вынос позиций в отдельный акт.
 
 import { revalidatePath } from "next/cache";
+import { docNumber } from "@/lib/format/number";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { resolveReviewerFallback } from "@/lib/inventory/act-assignment";
@@ -302,7 +303,7 @@ export async function returnDocumentForRecount(input: {
       venueId: document.venue_id,
       documentId: document.id,
       type: "inventory.document.returned_for_recount",
-      title: `Акт № ${document.document_number} вернули на пересчёт`,
+      title: `Акт ${docNumber(document.document_number)} вернули на пересчёт`,
       body: `Перепроверьте отмеченные позиции (${flaggedIds.length}) и завершите пересчёт.`,
     });
 
@@ -740,7 +741,7 @@ export async function splitDocumentForRecount(input: {
       userId: ctx.user.id,
       documentId: targetLocalId,
       eventType: "recount_split",
-      message: `Акт пересчёта по акту № ${document.document_number}`,
+      message: `Акт пересчёта по акту ${docNumber(document.document_number)}`,
       payload: {
         parentDocumentId: document.id,
         itemCount: moved.length,
@@ -759,7 +760,7 @@ export async function splitDocumentForRecount(input: {
         documentId: targetLocalId,
         type: "inventory.document.assigned",
         title: "Назначен акт пересчёта",
-        body: `Позиции из акта № ${document.document_number} нужно пересчитать в новом акте на ${input.recountDate}.`,
+        body: `Позиции из акта ${docNumber(document.document_number)} нужно пересчитать в новом акте на ${input.recountDate}.`,
       });
     }
 

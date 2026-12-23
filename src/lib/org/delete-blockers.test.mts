@@ -26,7 +26,7 @@ test("таблицы сводятся в разделы с суммой запи
     { label: "Зарплата", count: 4 },
     { label: "Продажи", count: 2 },
     { label: "Касса и сверки", count: 2 },
-    { label: "Брони", count: 3 },
+    { label: "Резервы", count: 3 },
     { label: "Гости", count: 2 },
     { label: "Задачи графика", count: 4 },
     { label: "Чек-листы", count: 2 },
@@ -67,10 +67,10 @@ test("фраза отказа перечисляет разделы через �
 
 test("отказ в удалении заведения: ключ без каскада и проверки истории", () => {
   const sections = [
-    { label: "Брони", count: 1 },
+    { label: "Резервы", count: 1 },
     { label: "Продажи", count: 2 },
   ];
-  const want = "Заведение нельзя удалить навсегда: с ним связаны брони и продажи. Оно останется в архиве";
+  const want = "Заведение нельзя удалить навсегда: с ним связаны резервы и продажи. Оно останется в архиве";
   assert.equal(venueDeleteRefusal({ code: "23503", message: "update or delete violates…" }, sections), want);
   assert.equal(
     venueDeleteRefusal(

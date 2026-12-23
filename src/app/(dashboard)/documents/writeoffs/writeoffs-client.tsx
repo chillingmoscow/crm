@@ -49,6 +49,8 @@ import {
   actsViewOptions,
   actsViewRows,
   mergeActs,
+  NO_NUMBER,
+  writeoffNumber,
   type ActsView,
   type JournalRow,
 } from "@/lib/stock/writeoff-acts";
@@ -104,8 +106,8 @@ import { unwrapAction } from "@/lib/actions/result";
 import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 
 const definitions = [
-  { id: "date", label: "Дата", size: 120, min: 100, visible: true },
-  { id: "name", label: "Акт", size: 220, min: 160, visible: true },
+  { id: "date", label: "Дата", size: 108, min: 84, visible: true },
+  { id: "name", label: "Акт", size: 232, min: 160, visible: true },
   { id: "reason", label: "Причина", size: 200, min: 180, visible: true },
   { id: "pool", label: "Кто платит", size: 180, min: 110, visible: true },
   { id: "store", label: "Склад", size: 160, min: 90, visible: false },
@@ -445,10 +447,10 @@ export function WriteoffsClient({
                   >
                     <span
                       className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-                      data-tip={r.name}
+                      data-tip={writeoffNumber(r.name)}
                       data-tip-overflow
                     >
-                      {r.name}
+                      {r.name === NO_NUMBER ? r.name : writeoffNumber(r.name)}
                     </span>
                     {r.act && (
                       <span className="block whitespace-normal break-words text-xs text-muted-foreground">
@@ -523,7 +525,7 @@ export function WriteoffsClient({
             checked={row.getIsSelected()}
             disabled={!row.getCanSelect()}
             onCheckedChange={(checked) => row.toggleSelected(checked === true)}
-            aria-label={`Выбрать акт ${row.original.name}`}
+            aria-label={`Выбрать акт ${writeoffNumber(row.original.name)}`}
             className="align-middle"
           />
         ),
@@ -1192,14 +1194,14 @@ export function WriteoffsClient({
               nameColumn: "name",
               statusColumn: "status",
               row: (r) => ({
-                title: r.reason || r.name,
+                title: r.reason && r.reason !== "—" ? r.reason : `Акт ${writeoffNumber(r.name)}`,
                 value: <Money value={r.total} />,
                 meta: [
                   formatDayMonthShort(r.date),
                   r.poolState === "assigned" ? r.pool : null,
                   r.act?.author.name,
                 ],
-                status: <StatusBadge tone={r.statusTone ?? "neutral"}>{r.status}</StatusBadge>,
+                status: <StatusBadge tone={r.statusTone ?? writeoffStatusTone(r.status)}>{r.status}</StatusBadge>,
                 badges: r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null,
               }),
               selection: selectable ? (

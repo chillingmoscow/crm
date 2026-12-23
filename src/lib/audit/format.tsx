@@ -59,6 +59,8 @@ import { payrollPayoutAuditSpecs } from "./payroll-payout";
 import { checkInPhrase } from "./payroll-attendance-text";
 import { ChangeLines } from "./change-lines";
 import { countRu } from "@/lib/format/plural";
+import { formatMoney } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { monthLabel } from "@/lib/sales/format";
 
 /** Строки под событием «изменил(а) группы счетов». */
@@ -181,11 +183,7 @@ export interface AuditEventSpec {
 function formatAmount(value: unknown, currency: string = "RUB"): string {
   const num = typeof value === "number" ? value : Number(value);
   if (Number.isNaN(num)) return String(value);
-  return new Intl.NumberFormat("ru-RU", {
-    style: "currency",
-    currency: currency || "RUB",
-    maximumFractionDigits: 2,
-  }).format(num);
+  return formatMoney(num, currency || "RUB", 2);
 }
 
 function txTypeLabel(type: string | undefined): string {
@@ -605,7 +603,7 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildHeadline: () => <>записал(а) изменение цен</>,
     buildDetails: (e) => (
       <p className="text-xs text-muted-foreground">
-        С {String(e.details.date ?? "").split("-").reverse().join(".")} · {Number(e.details.percent) > 0 ? "+" : ""}{Number(e.details.percent).toLocaleString("ru-RU")}%
+        С {formatDate(e.details.date)} · {Number(e.details.percent) > 0 ? "+" : ""}{Number(e.details.percent).toLocaleString("ru-RU")}%
         {e.details.alcohol_percent != null ? <> · алкоголь {Number(e.details.alcohol_percent) > 0 ? "+" : ""}{Number(e.details.alcohol_percent).toLocaleString("ru-RU")}%</> : null}
         {e.details.note ? <> · {String(e.details.note)}</> : null}
       </p>
@@ -616,7 +614,7 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildHeadline: () => <>удалил(а) изменение цен</>,
     buildDetails: (e) => (
       <p className="text-xs text-muted-foreground">
-        С {String(e.details.date ?? "").split("-").reverse().join(".")} · {Number(e.details.percent).toLocaleString("ru-RU")}%
+        С {formatDate(e.details.date)} · {Number(e.details.percent).toLocaleString("ru-RU")}%
       </p>
     ),
   },
@@ -737,12 +735,12 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.position.assigned": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>назначил(а) должность «{String(e.details.role_name)}» · {String(e.details.employee_name)}</>,
-    buildDetails:e=><p className="text-xs text-muted-foreground">Действует с {String(e.details.valid_from)}</p>,
+    buildDetails:e=><p className="text-xs text-muted-foreground">Действует с {formatDate(e.details.valid_from)}</p>,
   },
   "payroll.rule.created": {
     icon: Pencil, iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>сохранил(а) условия оплаты · <Link className="font-medium hover:underline" href={`/people/roles/${String(e.details.role_id)}?tab=compensation`}>{String(e.details.role_name??"Должность")}</Link></>,
-    buildDetails:e=><div className="text-xs text-muted-foreground"><p>Действует с {String(e.details.valid_from)}</p><p>{String((e.details.after as Record<string,unknown>|undefined)?.change_reason??"")}</p></div>,
+    buildDetails:e=><div className="text-xs text-muted-foreground"><p>Действует с {formatDate(e.details.valid_from)}</p><p>{String((e.details.after as Record<string,unknown>|undefined)?.change_reason??"")}</p></div>,
   },
   "payroll.transfer.created": payrollTransferSpec("оформил(а)"),
   "payroll.automation_person.created": {
@@ -763,7 +761,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.uniform.expense_linked": {
     icon:FilePlus2,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>записал(а) расход на форму · {String(e.details.employee_name)}</>,
-    buildDetails:e=><p className="text-xs text-muted-foreground">{String(e.details.title)} · {Number(e.details.amount ?? 0).toLocaleString("ru-RU")} ₽</p>,
+    buildDetails:e=><p className="text-xs text-muted-foreground">{String(e.details.title)} · {formatAmount(e.details.amount ?? 0)}</p>,
   },
   "payroll.uniform.cancelled": {
     icon: Trash2, iconClass: "text-muted-foreground bg-muted",
@@ -877,6 +875,15 @@ const SPECS: Record<string, AuditEventSpec> = {
         </>
       );
     },
+  },
+  "staff.celebration.sent": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        поздравление в рабочем чате Telegram: <StaffName event={e} />
+      </>
+    ),
   },
   "staff.medbook_reminder.sent": {
     icon: Send,
@@ -1781,13 +1788,13 @@ function InventoryEventDetails({ event }: { event: AuditEvent }) {
   );
 }
 
-/** «№ 12 от 05.11.2026» — ссылка на акт, если он ещё доступен. */
+/** «№ 12 от 5 ноя» — ссылка на акт, если он ещё доступен. */
 function InventoryDocumentRef({ event }: { event: AuditEvent }) {
   const entity = event.entity;
   if (event.entity_type !== "inventory_document" || !entity) return null;
   if (entity.type !== "inventory_document") return null;
   const label = [
-    entity.number ? `№ ${entity.number}` : "без номера",
+    docNumber(entity.number),
     entity.date ? `от ${formatDate(entity.date.slice(0, 10))}` : null,
   ]
     .filter(Boolean)

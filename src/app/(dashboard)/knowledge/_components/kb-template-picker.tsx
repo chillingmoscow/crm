@@ -209,11 +209,11 @@ export function KbTemplatePicker({
                           disabled={pending === tmpl.id}
                           className="flex-1 text-left flex flex-col min-w-0 disabled:opacity-50"
                         >
-                          <span className="text-sm font-medium truncate">
+                          <span className="line-clamp-2 break-words text-sm font-medium">
                             {tmpl.name}
                           </span>
                           {tmpl.description && (
-                            <span className="truncate text-xs text-muted-foreground">
+                            <span className="line-clamp-2 break-words text-xs text-muted-foreground">
                               {tmpl.description}
                             </span>
                           )}

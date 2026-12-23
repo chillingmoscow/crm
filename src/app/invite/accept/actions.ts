@@ -2,6 +2,8 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isPasswordAcceptable, PASSWORD_RULE_TEXT } from "@/lib/auth/password";
+import { translateError } from "@/lib/i18n/translate-error";
 import { queueAcceptedInvitationChats } from "@/lib/people/chat-invites-queue";
 
 /**
@@ -27,9 +29,7 @@ export async function acceptInvitation(
   password: string,
 ): Promise<{ error: string | null; redirect?: string }> {
   if (!token || token.length < 8) return { error: "Ссылка некорректна" };
-  if (!password || password.length < 6) {
-    return { error: "Пароль должен быть не короче 6 символов" };
-  }
+  if (!password) return { error: "Введите пароль" };
 
   const admin = createAdminClient();
 
@@ -42,7 +42,7 @@ export async function acceptInvitation(
     .eq("token", token)
     .maybeSingle();
 
-  if (lookupError) return { error: `Не удалось проверить ссылку: ${lookupError.message}` };
+  if (lookupError) return { error: "Не удалось проверить приглашение. Попробуйте ещё раз через минуту." };
   if (!invitation) return { error: "Ссылка не найдена. Возможно, она уже использована или отозвана." };
   if (invitation.status !== "pending") {
     return { error: "Приглашение уже принято или отменено." };
@@ -87,14 +87,17 @@ export async function acceptInvitation(
     const meta =
       (existingAuthUser?.user?.user_metadata as Record<string, unknown> | undefined) ?? {};
     if (meta.needs_password_setup === true) {
+      if (!isPasswordAcceptable(password)) return { error: PASSWORD_RULE_TEXT };
       const { error: setPwError } = await admin.auth.admin.updateUserById(userId, {
         password,
         email_confirm: true,
         user_metadata: { ...meta, needs_password_setup: false },
       });
-      if (setPwError) return { error: setPwError.message };
+      if (setPwError) return { error: translateError(setPwError.message) };
     }
   } else {
+    // Правило — только для нового пароля: старый пароль входящего проверяет сам вход.
+    if (!isPasswordAcceptable(password)) return { error: PASSWORD_RULE_TEXT };
     // Создаём через admin API. email_confirm: true — чтобы GoTrue не
     // отправлял подтверждающее письмо через свой SMTP (у нас он не
     // настроен; этот же паттерн уже в /auth/confirm-email-change).
@@ -106,7 +109,7 @@ export async function acceptInvitation(
         user_metadata: { invited_via: "custom_flow" },
       });
     if (createError || !created?.user) {
-      return { error: createError?.message ?? "Не удалось создать пользователя" };
+      return { error: createError ? translateError(createError.message) : "Не удалось создать пользователя" };
     }
     userId = created.user.id;
   }
@@ -127,7 +130,7 @@ export async function acceptInvitation(
         error: "Этот email уже зарегистрирован. Если это вы — введите свой существующий пароль или восстановите его через «Забыли пароль?» на странице входа.",
       };
     }
-    return { error: signInError.message };
+    return { error: translateError(signInError.message) };
   }
 
   // 4. Принимаем ВСЕ pending-invitations этого email (multi-tenant

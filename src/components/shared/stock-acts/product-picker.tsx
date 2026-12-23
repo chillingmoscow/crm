@@ -160,7 +160,7 @@ export function ProductPicker({
                 <li key={p.id} className="flex min-w-0 items-center transition-colors hover:bg-accent">
                   {(!catalog || p.photoUrl) && (
                     <span className="shrink-0 py-2 pl-2">
-                      <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} onOpen={onOpenPhoto} />
+                      <PhotoButton url={p.photoUrl} fullUrl={p.photoFullUrl} name={p.name} kind={p.kind} onOpen={onOpenPhoto} />
                     </span>
                   )}
                   <button

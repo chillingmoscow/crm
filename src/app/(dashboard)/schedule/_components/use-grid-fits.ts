@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 
 /** Минимальная ширина недельной сетки: 7 дней по ~95px и колонка имён. */
-export const GRID_MIN_WIDTH = 900;
+export const GRID_MIN_WIDTH = 918;
 
 /**
  * Помещается ли недельная сетка в ширину контейнера.

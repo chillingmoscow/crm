@@ -41,6 +41,7 @@ import {
   type QrDoc,
   type QrPort,
 } from "./ports.ts";
+import { docNumber } from "../../format/number.ts";
 import { round5 } from "./cooking.ts";
 import { itemRole, loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
 import { madeProducts, withdrawals } from "./withdraw.ts";
@@ -183,7 +184,7 @@ async function shortagesOf(port: QrPort, act: ActSnapshot, doc: QrDoc, storeExte
 function spentOf(doc: QrDoc, label: string): QrDoc {
   const spent = doc.invoiceItems.filter((item) => itemRole(item) === "out");
   if (spent.length === 0 || spent.length === doc.invoiceItems.length)
-    throw new Error(`Акт ${label} в Quick Resto неполный — отмените проведение и сохраните акт ещё раз`);
+    throw new Error(`Акт ${docNumber(label)} в Quick Resto неполный — отмените проведение и сохраните акт ещё раз`);
   return { ...doc, invoiceItems: spent };
 }
 
@@ -273,7 +274,7 @@ export function postStockAct(
         const current = fresh.get(id) ?? (await port.read(id));
         const label = current.documentNumber || doc.qrNumber || String(id);
         if (current.deleted)
-          throw new Error(`Акт ${label} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
+          throw new Error(`Акт ${docNumber(label)} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
           const spent = act.kind === "processing" ? spentOf(current, label) : current;
           shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, spent, doc.storeExternalId)));
@@ -288,7 +289,7 @@ export function postStockAct(
           }
           await port.process(id);
           const after = await readUntil(() => port.read(id), (d) => d.processed === true, { ...WAIT, sleep });
-          if (after.processed !== true) throw new Error(`Quick Resto не провёл акт ${label} — попробуйте ещё раз`);
+          if (after.processed !== true) throw new Error(`Quick Resto не провёл акт ${docNumber(label)} — попробуйте ещё раз`);
         }
         await deps.db.markDocProcessed(doc.id);
       } catch (error) {
@@ -375,7 +376,7 @@ export function unpostStockAct(
         }
         if (!settled(current))
           throw new Error(
-            `Quick Resto ещё отменяет проведение акта ${current.documentNumber || doc.qrNumber || id} — обновите карточку через минуту`,
+            `Quick Resto ещё отменяет проведение акта ${docNumber(current.documentNumber || doc.qrNumber || id)} — обновите карточку через минуту`,
           );
       } catch (error) {
         const text = qrErrorText(error);

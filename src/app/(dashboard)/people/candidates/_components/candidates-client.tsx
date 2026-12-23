@@ -286,8 +286,10 @@ export function CandidatesClient({
         ),
       }));
       // Only a status-dependent filter/order needs a quiet server reconciliation.
+      // Отказ уходит из списка по умолчанию: он показывает только анкеты в работе.
       if (
         saved.status === "hired" ||
+        saved.status === "rejected" ||
         status.length > 0 ||
         st.sorting.some(
           (sort) => sort.id === "status" || sort.id === "stage_changed_at",
@@ -470,7 +472,8 @@ export function CandidatesClient({
               firstPage();
             }}
             options={[
-              { value: "", label: "Все статусы" },
+              // На доске видны все этапы, в таблице без выбора — без отказов.
+              { value: "", label: board ? "Все статусы" : "В работе" },
               ...Object.entries(CANDIDATE_STAGES).map(([value, label]) => ({
                 value,
                 label,
@@ -555,7 +558,7 @@ export function CandidatesClient({
           !loading
             ? query || hasFilters
               ? "По этим условиям анкет нет"
-              : "Новые анкеты появятся здесь после отправки формы на сайте"
+              : "Анкет в работе нет. Новые появятся здесь после отправки формы на сайте"
             : null
           }
           mobile={{
@@ -593,7 +596,7 @@ export function CandidatesClient({
                       options={options}
                     />
                     {age && age.overdueAfter !== null ? (
-                      <span className="text-[13px] text-amber-700 dark:text-amber-400">{`без движения ${age.label}`}</span>
+                      <span className="text-[13px] text-amber-700 dark:text-amber-400">{`на этапе ${age.label}`}</span>
                     ) : null}
                   </span>
                 ),
@@ -634,6 +637,21 @@ export function CandidatesClient({
             }}
           />
         </div>
+        {!status.length && !query.trim() ? (
+          <p className="text-[13px] text-muted-foreground">
+            Анкеты «Не подходит» в список не входят.{" "}
+            <button
+              type="button"
+              className="touch-target rounded-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                setStatus(["rejected"]);
+                firstPage();
+              }}
+            >
+              Показать их
+            </button>
+          </p>
+        ) : null}
       </div>
       )}
       {permissions.owner && !board ? (

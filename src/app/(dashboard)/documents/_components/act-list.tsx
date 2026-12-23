@@ -33,7 +33,7 @@ export function ActList({
         // У переработки важно, что получилось, — табаков в ней десятки, и фото у них нет.
         const previews = card.processing
           ? []
-          : card.lines.map((l) => ({ id: l.id, url: l.catalogPhotoUrl, name: l.name })).slice(0, 4);
+          : card.lines.map((l) => ({ id: l.id, url: l.catalogPhotoUrl, name: l.name, kind: l.productKind })).slice(0, 4);
         const names = card.processing
           ? card.processing.results.map((r) => `${r.name} — ${formatSmall(r.quantity, r.unitName)}`)
           : card.lines.map((l) => l.name);
@@ -74,7 +74,7 @@ export function ActList({
               <div className="flex shrink-0 items-center gap-3 pl-11 sm:pl-0">
                 <div className="flex -space-x-2">
                   {previews.map((p) => (
-                    <ProductPhoto key={p.id} url={p.url} name={p.name} className="size-9 rounded-md ring-2 ring-background" />
+                    <ProductPhoto key={p.id} url={p.url} name={p.name} kind={p.kind} className="size-9 rounded-md ring-2 ring-background" />
                   ))}
                 </div>
                 {view && (

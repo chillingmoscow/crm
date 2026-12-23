@@ -1,3 +1,4 @@
+import { formatDateCell } from "../format/date.ts";
 import type { TableOrders } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
@@ -91,6 +92,11 @@ export function formatTimer(min: number): string {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 }
 
+/** День забытых гостей: «28 ноя». Год не пишем — это всегда один из последних вечеров. */
+export function carriedDay(date: string): string {
+  return formatDateCell(date, undefined, { now: new Date(`${date}T12:00:00`) }) ?? date;
+}
+
 function isActive(r: HallReservation): boolean {
   return r.state === "booked" || r.state === "seated";
 }
@@ -120,7 +126,7 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * дне (`isPast`) стол, где осталась бронь «сидят» или «ждём», — незакрытый
  * (`unclosed`): гость брони и её статус, без таймера. Так же и сегодня стол, за
  * которым по базе ещё сидят гости прошлого дня (`carriedFrom`, `carryOver`):
- * «Сидят — стол не закрыт · с 28.11, 22:05»; закрывают его в том дне.
+ * «Сидят — стол не закрыт · с 28 ноя, 22:05»; закрывают его в том дне.
  * `cashier` — открытый заказ Quick Resto на столе (`tableOrders`): только у сегодняшнего
  * дня; свободный по резервам стол с заказом — «Занят по кассе» (`kind: "cashier"`).
  */
@@ -159,7 +165,6 @@ export function tableCard<R extends HallReservation>(
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
 
   if (current?.carriedFrom) {
-    const [, m, d] = current.carriedFrom.split("-");
     return {
       ...base,
       kind: "unclosed",
@@ -169,7 +174,7 @@ export function tableCard<R extends HallReservation>(
       main: current,
       others: others(current),
       following: next,
-      waitText: `с ${d}.${m}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
+      waitText: `с ${carriedDay(current.carriedFrom)}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
     };
   }
 
@@ -194,10 +199,11 @@ export function tableCard<R extends HallReservation>(
   if (current) {
     const minutes = current.startMin + current.durationMin - nowMin;
     const label = statusLabel(state.status, Math.abs(minutes));
+    const tone = statusTone(state.status, { nextStartMin: next?.startMin ?? null, nowMin });
     const timers = (state.seated as R[]).map((r) => seatedTimer(r, nowMin));
     const freesAt = timers.some((t) => t.over) ? null : timers.reduce((a, b) => (b.remainingMin > a.remainingMin ? b : a));
     return {
-      ...base, kind: "seated", label, alert: alertOf(base.tone),
+      ...base, kind: "seated", label, tone, alert: alertOf(tone),
       main: current, others: others(current), following: next, timer: seatedTimer(current, nowMin), freesAt,
     };
   }

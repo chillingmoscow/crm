@@ -242,9 +242,3 @@ export async function advanceGuestReader(
     verifiedGroups: payload.verifiedGroups!,
   };
 }
-export function formatGuestBirthday(
-  g: Pick<GuestFact, "day" | "month" | "year">,
-) {
-  if (!g.day || !g.month) return "—";
-  return `${String(g.day).padStart(2, "0")}.${String(g.month).padStart(2, "0")}${g.year ? `.${g.year}` : ""}`;
-}

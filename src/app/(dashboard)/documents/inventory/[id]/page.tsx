@@ -34,6 +34,7 @@ type InventoryDocumentItemRow = {
 
 type InventoryProductImageRow = {
   id: string;
+  kind: string;
   primary_image_file_id: string | null;
   group_id: string | null;
 };
@@ -207,7 +208,7 @@ export default async function InventoryDocumentPage({
   if (productIds.length > 0) {
     const { data: products } = await admin
       .from<InventoryProductImageRow[]>("ingredients")
-      .select("id, primary_image_file_id, group_id")
+      .select("id, kind, primary_image_file_id, group_id")
       .eq("account_id", accountId)
       .in("id", productIds);
     const productRows = products ?? [];
@@ -290,6 +291,7 @@ export default async function InventoryDocumentPage({
         needsRecount: Boolean(item.needs_recount),
         recountNote: item.recount_note ?? null,
         imageUrl: item.ingredient_id ? imageByProductId.get(item.ingredient_id) ?? null : null,
+        kind: item.ingredient_id ? productById.get(item.ingredient_id)?.kind ?? null : null,
         groupId: item.ingredient_id ? productById.get(item.ingredient_id)?.group_id ?? null : null,
         groupPath: item.ingredient_id
           ? groupPathById.get(productById.get(item.ingredient_id)?.group_id ?? "") ?? null

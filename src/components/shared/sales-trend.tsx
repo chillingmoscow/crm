@@ -14,18 +14,18 @@ import { formatChange, relativeChange } from "@/lib/finance/dashboard-compare";
 import { signedAmountClass } from "@/lib/format/amount";
 
 const shortMonths = [
-  "янв.",
-  "февр.",
+  "янв",
+  "фев",
   "март",
-  "апр.",
+  "апр",
   "май",
   "июнь",
   "июль",
-  "авг.",
-  "сент.",
-  "окт.",
-  "нояб.",
-  "дек.",
+  "авг",
+  "сен",
+  "окт",
+  "ноя",
+  "дек",
 ];
 // Три значащие цифры: близкие месяцы различимы («4,46 млн» и «4,29 млн»).
 const compact = new Intl.NumberFormat("ru-RU", {
@@ -91,7 +91,7 @@ function YearChange({
         {formatChange(change)}
       </span>{" "}
       к {label}
-      {point.yearAgoNote ? ` · ${point.yearAgoNote}` : ""}
+      {point.yearAgoNote ? `, ${point.yearAgoNote}` : ""}
     </span>
   );
 }

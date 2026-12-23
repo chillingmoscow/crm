@@ -1,3 +1,4 @@
+import { docNumber } from "../format/number.ts";
 import { countRu } from "../format/plural.ts";
 
 /**
@@ -64,7 +65,7 @@ export function writeoffJournalPayer(value: unknown): string | null {
 
 /** «№ 15» по номеру акта из журнала; у старых строк номера нет - `null`. */
 export function writeoffJournalNumber(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? `№ ${value.trim()}` : null;
+  return typeof value === "string" && value.trim() ? docNumber(value) : null;
 }
 
 /** Номера актов массового разнесения: «№ 1, № 2, № 3 и ещё 9». */

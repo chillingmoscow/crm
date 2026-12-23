@@ -28,6 +28,7 @@ import {
   ArrowLeftRight,
   ClipboardCheck,
   Archive,
+  Sprout,
   type LucideIcon,
 } from "lucide-react";
 import { TaskAssignDrawer } from "./task-assign-drawer";
@@ -116,12 +117,16 @@ import {
 } from "./shift-swap";
 import { canRequestSwap } from "@/lib/schedule/shift-swaps";
 import { DrawerAvatar, DrawerStatus } from "@/components/ui/drawer-blocks";
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { templateTimesFor } from "@/lib/schedule/template-times";
 import { CandidateTrialCard } from "./candidate-trial-card";
 import {
   DROP_OK_CELL_CLASS,
   DROP_REFUSED_CELL_CLASS,
   GridRowPerson,
+  NAME_COLUMN_CLASS,
   TODAY_CELL_CLASS,
   OWN_ROW_CLASS,
   OWN_SHIFT_CLASS,
@@ -132,6 +137,8 @@ import { TaskListView } from "./task-list-view";
 import { TemplateSortMenu, ViewMenu } from "./view-menu";
 import { DEFAULT_TEMPLATE_SORT, isTemplateSort, sortTemplates, type TemplateSort } from "@/lib/schedule/template-order";
 import { ScheduleImageMenu } from "./schedule-image-menu";
+import { PhoneToolsMenu } from "./phone-tools-menu";
+import { PersonName } from "./person-name";
 import { TemplateWeek } from "./template-week";
 import { gridScrollClass, useGridFits } from "./use-grid-fits";
 import { TemplateName } from "./template-name";
@@ -960,6 +967,16 @@ export function ScheduleClient({
       ? [s.first_name, s.last_name].filter(Boolean).join(" ") || s.role_name
       : "Без сотрудника";
   };
+  /** Цвет подразделения человека — под инициалами, когда фото нет. */
+  const personTone = (id: string | null) => {
+    const departmentId = roster.find((s) => s.user_id === id)?.department_id;
+    return data.departments.find((d) => d.id === departmentId)?.icon_color;
+  };
+  /** «Первая смена» — чтобы команда встретила нового человека; null — не первая. */
+  const firstShiftText = (s: Shift) =>
+    data.firstShiftIds.includes(s.id)
+      ? dateInZone(s.starts_at, data.timezone) === today ? "Сегодня первая смена" : "Первая смена"
+      : null;
   const personShifts = (id: string | null, day?: string) =>
     weekShifts.filter(
       (s) =>
@@ -1358,6 +1375,7 @@ export function ScheduleClient({
     const avatar = data.staff.find((p) => p.user_id === assignee)?.avatar_url;
     const person = assignee ? name(assignee) : "Без сотрудника";
     const hours = Math.round(shiftHours(s.starts_at, s.ends_at) * 10) / 10;
+    const firstShift = firstShiftText(s);
     return (
       <>
         <span className="w-11 shrink-0 text-right text-xs leading-snug tabular-nums">
@@ -1367,21 +1385,26 @@ export function ScheduleClient({
         <span aria-hidden className={cn("w-[3px] shrink-0 rounded-full", paletteDot(template?.color ?? s.color))} />
         <span className="min-w-0 flex-1">
           {/* Главное — кто работает: сотрудник жирным, ниже смена и часы. */}
-          <span className="flex min-w-0 items-center gap-1.5">
-            <DrawerAvatar name={person} src={avatar} size="sm" />
-            <span className={cn("truncate text-sm font-semibold", !assignee && "font-normal text-muted-foreground")}>
-              {person}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <PersonAvatar name={person} src={avatar} tone={personTone(assignee)} size="sm" interactive={false} />
+              <span className={cn("min-w-0 text-sm font-semibold", !assignee && "font-normal text-muted-foreground")}>
+                <PersonName name={person} />
+              </span>
+              {running && <LiveDot className={paletteText(template?.color ?? s.color)} />}
+              {swapMark(s)}
             </span>
-            {running && <LiveDot className={paletteText(template?.color ?? s.color)} />}
-            {swapMark(s)}
-            {/* На телефоне бейдж — в этой строке, справа он резал бы имя. */}
+            {firstShift && (
+              <StatusBadge tone="info" icon={<Sprout />}>{firstShift}</StatusBadge>
+            )}
+            {/* На телефоне бейдж — в этой строке; не хватает места — уходит под имя. */}
             {!s.published && (
               <span className="shrink-0 sm:hidden">
                 <DrawerStatus label="Черновик" tone="neutral" />
               </span>
             )}
           </span>
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+          <span className="mt-0.5 block break-words text-xs text-muted-foreground">
             {[title, subtitle, `${hours.toLocaleString("ru")} ч`].filter(Boolean).join(" · ")}
           </span>
         </span>
@@ -1411,6 +1434,7 @@ export function ScheduleClient({
     const startTime = timeInZone(s.starts_at, data.timezone);
     const endTime = timeInZone(s.ends_at, data.timezone);
     const person = assignee ? roster.find((p) => p.user_id === assignee) : undefined;
+    const firstShift = firstShiftText(s);
     return (
     <ContextMenu key={s.id} modal={false}>
     <ContextMenuTrigger asChild>
@@ -1427,6 +1451,7 @@ export function ScheduleClient({
         template: template ? { name: shiftTemplateLabel(template), color: template.color } : null,
         draft: !s.published,
         running,
+        firstShift,
         attendance: mark,
       }}
     >
@@ -1470,18 +1495,20 @@ export function ScheduleClient({
         <>
           {/* «По шаблонам» строка — уже смена, поэтому в карточке главное —
               кто работает: фото и имя крупно, время ниже и тише. */}
-          <span className={cn("flex min-w-0 items-center gap-1", mark && "pr-5")}>
+          {/* Аватар и слова имени — в одном потоке: длинная фамилия уходит
+              под аватар на всю ширину карточки и помещается целиком. */}
+          <span className={cn("block min-w-0 text-[13px] font-semibold leading-5", mark && "pr-5")}>
             {assignee && (
-              <DrawerAvatar
-                name={assigneeLabel}
-                src={data.staff.find((p) => p.user_id === assignee)?.avatar_url}
-                size="sm"
-              />
+              <span className="mr-1 inline-flex align-top">
+                <DrawerAvatar
+                  name={assigneeLabel}
+                  src={data.staff.find((p) => p.user_id === assignee)?.avatar_url}
+                  size="sm"
+                />
+              </span>
             )}
-            {/* Длинная фамилия в узкой колонке переносится по слогам с дефисом,
-                а не обрывается посреди слова. */}
-            <span className="min-w-0 hyphens-auto break-words text-[13px] font-semibold leading-tight">{assigneeLabel}</span>
-            {swapMark(s)}
+            <PersonName name={assigneeLabel} />
+            {swapMark(s) && <> {swapMark(s)}</>}
           </span>
           <span className="flex items-center gap-1 text-xs tabular-nums">
             {running && <LiveDot />}
@@ -1504,8 +1531,14 @@ export function ScheduleClient({
           {template
             ? <span className="text-xs"><TemplateName {...template} /></span>
             : <span className={cn("text-xs", mode === "shift" && "truncate")}>{s.title}</span>}
-          {mode === "full" && <span className="break-words text-xs">{assigneeLabel}</span>}
+          {mode === "full" && <span className="text-xs"><PersonName name={assigneeLabel} /></span>}
         </>
+      )}
+      {firstShift && (
+        <span className="flex items-start gap-1 text-xs font-medium">
+          <Sprout aria-hidden className="mt-0.5 size-3 shrink-0" />
+          Первая смена
+        </span>
       )}
       {!s.published && (
         <span className="flex gap-1 items-center text-xs">
@@ -1712,6 +1745,16 @@ export function ScheduleClient({
     }, 0);
     return () => clearTimeout(timer);
   }, [createParam]);
+  const imageParams = {
+    week,
+    department: department === "all" ? null : department,
+    sort: templateSort,
+    venueId: data.venueId,
+  };
+  // На телефоне рядом с «Опубликовать» от «Добавить» остаётся значок: вместе
+  // с заголовком две подписанные кнопки не помещаются.
+  const addButtonClass = cn("touch-target h-8 sm:h-9", canPublish && "max-sm:w-8 max-sm:px-0");
+  const addLabelClass = cn(canPublish && "max-sm:sr-only");
   // Период и «Сегодня» стоят в шапке слева, инструменты — в той же строке справа.
   const periodControls = (
     <>
@@ -1723,13 +1766,19 @@ export function ScheduleClient({
       >
         <Popover open={weekPickerOpen} onOpenChange={setWeekPickerOpen}>
           <PopoverTrigger asChild>
-            <button type="button" className={periodTriggerClass} aria-label="Выбрать неделю расписания">
-              <CalendarDays className="size-4 shrink-0" />
-              {/* Год на телефоне не пишем: с ним «Сегодня» уезжало одно на следующую строку. */}
-              <span className="whitespace-nowrap">
+            <button type="button" className={cn(periodTriggerClass, "max-sm:gap-1 max-sm:px-1.5")} aria-label="Выбрать неделю расписания">
+              <CalendarDays className="size-4 shrink-0 max-sm:hidden" />
+              {/* На телефоне — коротко, без значка и года: период, поиск, фильтры
+                  и «⋯» должны уместиться в один ряд. */}
+              <span className="whitespace-nowrap sm:hidden">
+                {days[0].slice(0, 7) === days[6].slice(0, 7)
+                  ? `${Number(days[0].slice(8))}–`
+                  : `${dayLabel(days[0], { day: "numeric", month: "short" })} – `}
+                {dayLabel(days[6], { day: "numeric", month: "short" })}
+              </span>
+              <span className="hidden whitespace-nowrap sm:inline">
                 {dayLabel(days[0], { day: "numeric", month: "short" })} –{" "}
-                <span className="sm:hidden">{dayLabel(days[6], { day: "numeric", month: "short" })}</span>
-                <span className="hidden sm:inline">{dayLabel(days[6], { day: "numeric", month: "short", year: "numeric" })}</span>
+                {dayLabel(days[6], { day: "numeric", month: "short", year: "numeric" })}
               </span>
               <ChevronDown className="size-3 shrink-0" />
             </button>
@@ -1748,12 +1797,26 @@ export function ScheduleClient({
                 setWeekPickerOpen(false);
               }}
             />
+            {/* На телефоне «Сегодня» — здесь: в ряду периода ей нет места. */}
+            <div className="border-t p-2 sm:hidden">
+              <Button
+                variant="ghost"
+                className="h-10 w-full"
+                onClick={() => {
+                  setWeek(weekStart(dateInZone(new Date(), data.timezone)));
+                  setWeekPickerOpen(false);
+                }}
+              >
+                Сегодня
+              </Button>
+            </div>
           </PopoverContent>
         </Popover>
       </PeriodStepper>
       <Button
         variant="ghost"
         size="sm"
+        className="max-sm:hidden"
         onClick={() =>
             setWeek(
               weekStart(dateInZone(new Date(), data.timezone)),
@@ -1818,6 +1881,19 @@ export function ScheduleClient({
                 } : undefined}
                 secondaryActions={
                   <>
+                    {canPlan && (
+                      <div className="sm:hidden">
+                        <PhoneToolsMenu
+                          view={isScheduleView(view) ? view : "week"}
+                          onViewChange={changeView}
+                          sort={templateView ? { value: templateSort, onChange: changeTemplateSort } : undefined}
+                          strip={can("shift_create") && !templateView ? { open: stripOpen, onChange: setStripOpen } : undefined}
+                          image={imageParams}
+                        />
+                      </div>
+                    )}
+                    {/* На телефоне эти инструменты — в «⋯», счётчики — в строке вкладок. */}
+                    <div className={canPlan ? "hidden sm:contents" : "flex items-center gap-1.5 sm:contents"}>
                     {/* Сортировка — сразу за фильтрами, как в тулбарах списков. */}
                     {templateView && (
                       <TemplateSortMenu value={templateSort} onChange={changeTemplateSort} />
@@ -1861,16 +1937,14 @@ export function ScheduleClient({
                       </Button>
                     )}
                     {canPlan && (
-                      <ScheduleImageMenu
-                        week={week}
-                        department={department === "all" ? null : department}
-                        sort={templateSort}
-                        venueId={data.venueId}
-                      />
+                      <ScheduleImageMenu {...imageParams} />
                     )}
                     {/* Входящие — иконками со счётчиком справа от столбцов, как архив. */}
-                    {can("shift_assign") && <SwapRequestsButton data={data} onOpen={setSelected} />}
-                    {pendingReports}
+                    <div className="hidden sm:contents">
+                      {can("shift_assign") && <SwapRequestsButton data={data} onOpen={setSelected} />}
+                      {pendingReports}
+                    </div>
+                    </div>
                   </>
                 }
                 primaryActions={
@@ -1879,9 +1953,9 @@ export function ScheduleClient({
                       // Кнопка открывает меню «Смена / Задача» — без шеврона (design-system, «Кнопки»).
                       <Popover open={addOpen} onOpenChange={setAddOpen}>
                         <PopoverTrigger asChild>
-                          <Button size="sm" className="h-8 sm:h-9" variant={canPublish ? "outline" : "default"}>
+                          <Button size="sm" className={addButtonClass} variant={canPublish ? "outline" : "default"}>
                             <Plus />
-                            Добавить
+                            <span className={addLabelClass}>Добавить</span>
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent align="end" className="w-60 p-1">
@@ -1911,20 +1985,29 @@ export function ScheduleClient({
                         </PopoverContent>
                       </Popover>
                     ) : can("shift_create") ? (
-                      <Button size="sm" className="h-8 sm:h-9" variant={canPublish ? "outline" : "default"} onClick={() => create(addDay)}>
+                      <Button size="sm" className={addButtonClass} variant={canPublish ? "outline" : "default"} onClick={() => create(addDay)}>
                         <Plus />
-                        Новая смена
+                        <span className={addLabelClass}>Новая смена</span>
                       </Button>
                     ) : can("checklist_edit") ? (
-                      <Button size="sm" className="h-8 sm:h-9" variant={canPublish ? "outline" : "default"} onClick={() => setTaskAssign({ day: addDay })}>
+                      <Button size="sm" className={addButtonClass} variant={canPublish ? "outline" : "default"} onClick={() => setTaskAssign({ day: addDay })}>
                         <Plus />
-                        Задача на день
+                        <span className={addLabelClass}>Задача на день</span>
                       </Button>
                     ) : null}
                     {canPublish && (
-                      <Button size="sm" className="h-8 sm:h-9" disabled={busy} onClick={publish}>
-                        <Send />
-                        Опубликовать · {draftShifts.length}
+                      // Сколько смен уйдёт, на телефоне видно в окне подтверждения.
+                      <Button
+                        size="sm"
+                        className="touch-target h-8 sm:h-9"
+                        disabled={busy}
+                        onClick={publish}
+                        aria-label={`Опубликовать черновики: ${draftShifts.length}`}
+                      >
+                        <Send className="max-sm:hidden" />
+                        <span>
+                          Опубликовать<span className="max-sm:hidden"> · {draftShifts.length}</span>
+                        </span>
                       </Button>
                     )}
                   </>
@@ -2006,10 +2089,11 @@ export function ScheduleClient({
             </TaskHeaderTarget.Provider>
           ) : (
             <>
+              <div className="flex items-center gap-2 md:hidden">
               <Tabs
                 value={mobileTasks ? "tasks" : "schedule"}
                 onValueChange={(value) => setMobileTasks(value === "tasks")}
-                className={cn(tabStyle.tabs, "md:hidden")}
+                className={cn(tabStyle.tabs, "min-w-0 flex-1")}
               >
                 <TabsList aria-label="Разделы графика">
                   <TabsTrigger value="schedule">График</TabsTrigger>
@@ -2018,6 +2102,12 @@ export function ScheduleClient({
                   </TabsTrigger>
                 </TabsList>
               </Tabs>
+              {/* Входящие со счётчиком: в шапке телефона им нет места. */}
+              <div className="flex shrink-0 gap-1.5 sm:hidden">
+                {can("shift_assign") && <SwapRequestsButton data={data} onOpen={setSelected} />}
+                {pendingReports}
+              </div>
+              </div>
               {mobileTasks && (
                 <div className="md:hidden">
                   <MyTasks
@@ -2132,7 +2222,7 @@ export function ScheduleClient({
                 />
               ) : showTasks ? (
                 // Вид «Задачи» — список по дням: смена, задача, ответственный,
-                // статус (Павел, 29.11.2026). Пока задачи недели грузятся — пусто.
+                // статус (Павел, 29.11.2026).
                 calendarTasks && calendarTasksWeek === week ? (
                   <TaskListView
                     days={days}
@@ -2155,7 +2245,13 @@ export function ScheduleClient({
                         : "Задачи появляются у сотрудника в день смены.",
                     )}
                   />
-                ) : null
+                ) : tasksError ? null : (
+                  <div aria-label="Загрузка задач" aria-busy className="space-y-3 rounded-lg border bg-card p-4">
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <Skeleton key={i} className="h-10 w-full" />
+                    ))}
+                  </div>
+                )
               ) : !staff.length &&
               !openShifts.length &&
               !weekTrials.length ? (
@@ -2179,10 +2275,10 @@ export function ScheduleClient({
                       view === "list" && "md:hidden",
                     )}
                   >
-                    <table aria-label="Расписание на неделю" className="w-full min-w-[900px] table-fixed border-separate border-spacing-0">
+                    <table aria-label="Расписание на неделю" className="w-full min-w-[918px] table-fixed border-separate border-spacing-0">
                       <thead className="sticky top-0 z-20">
                         <tr className="bg-muted text-muted-foreground">
-                          <th scope="col" className="sticky left-0 z-10 w-[214px] border-b bg-muted px-4 py-3 text-left text-xs font-medium">
+                          <th scope="col" className={cn("sticky left-0 z-10 border-b bg-muted py-3 text-left text-xs font-medium", NAME_COLUMN_CLASS)}>
                             {/* Сетка недели собрана вручную, поэтому подсказки у
                                 заголовков — через data-tip, как у иконок. */}
                             <span data-tip="Сотрудники в графике на этой неделе с учётом поиска и подразделения">
@@ -2233,11 +2329,12 @@ export function ScheduleClient({
                             aria-current={s.id === data.userId ? "true" : undefined}
                             className={cn("group hover:bg-muted/30", s.id === data.userId && OWN_ROW_CLASS)}
                           >
-                            <th scope="row" className="sticky left-0 z-10 border-b bg-card px-4 py-3 text-left font-normal group-hover:bg-muted">
+                            <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left font-normal group-hover:bg-muted">
                               <GridRowPerson
                                 name={s.label}
                                 subtitle={s.role}
                                 avatarSrc={s.avatar}
+                                tone={personTone(s.id)}
                                 icon={s.id ? undefined : <Users className="size-4" />}
                                 href={s.id && canOpenStaff ? `/people/staff/${s.id}?from=schedule` : null}
                               />
@@ -2341,7 +2438,7 @@ export function ScheduleClient({
                           <tr className="bg-muted/50">
                             <th
                               colSpan={9}
-                              className="border-b px-4 py-2 text-left text-xs font-medium text-muted-foreground"
+                              className="border-b px-3 py-2 text-left text-xs font-medium text-muted-foreground"
                             >
                               Стажировки · {trialCandidates.length}
                             </th>
@@ -2354,7 +2451,7 @@ export function ScheduleClient({
                               key={candidate.candidate_id}
                               className="group hover:bg-muted/30"
                             >
-                            <th scope="row" className="sticky left-0 z-10 border-b bg-card px-4 py-3 text-left font-normal group-hover:bg-muted">
+                            <th scope="row" className="sticky left-0 z-10 border-b bg-card px-3 py-3 text-left font-normal group-hover:bg-muted">
                               <GridRowPerson
                                 name={candidate.full_name}
                                 subtitle={`${candidate.hired_user_id ? "Принят на работу" : "Кандидат"}${candidate.desired_position ? ` · ${candidate.desired_position}` : ""}`}
@@ -2399,7 +2496,7 @@ export function ScheduleClient({
                           прокручиваются под ней (как под закреплённой шапкой). */}
                       <tfoot className="sticky bottom-0 z-20 [&_td]:shadow-[0_-1px_0_hsl(var(--border))] [&_th]:shadow-[0_-1px_0_hsl(var(--border))]">
                         <tr className="bg-muted">
-                          <th scope="row" className="sticky left-0 z-10 bg-muted px-4 py-3 text-left text-xs font-medium">
+                          <th scope="row" className="sticky left-0 z-10 bg-muted px-3 py-3 text-left text-xs font-medium">
                             Всего часов
                           </th>
                           {days.map((d) => (

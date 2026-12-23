@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/format/amount";
 import { formatDateCell } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import type {
   SupplyDetail,
   SupplyPaymentCandidate,
@@ -315,7 +316,7 @@ export function SupplyPaymentPanel({
                       rel="noopener noreferrer"
                       data-tip="Открыть расход в новой вкладке"
                     >
-                      №{p.publicId}
+                      {docNumber(p.publicId)}
                       <ArrowUpRight className="size-3.5" />
                     </Link>
                   </Button>
@@ -432,7 +433,7 @@ export function SupplyPaymentPanel({
                 >
                   <span className="flex justify-between gap-3 text-sm">
                     <span className="tabular-nums">
-                      №{c.publicId} · {date(c.date)}
+                      {docNumber(c.publicId)} · {date(c.date)}
                     </span>
                     <span className="shrink-0 font-medium tabular-nums">
                       {money(c.availableCents)}
@@ -490,7 +491,7 @@ export function SupplyPaymentPanel({
         >
           <p className="text-sm font-medium">
             {selection.publicId != null
-              ? `Расход №${selection.publicId}`
+              ? `Расход ${docNumber(selection.publicId)}`
               : "Недоступный расход"}
           </p>
           <Field
@@ -550,7 +551,7 @@ export function SupplyPaymentPanel({
         }}
         title={
           selection?.unlink && selection.publicId != null
-            ? `Убрать связь с расходом №${selection.publicId}?`
+            ? `Убрать связь с расходом ${docNumber(selection.publicId)}?`
             : "Убрать связь с расходом?"
         }
         consequences={[

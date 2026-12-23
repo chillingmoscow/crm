@@ -1,4 +1,5 @@
-import { VENUE_TYPES } from "../constants";
+import { TIMEZONES, VENUE_TYPES } from "../constants";
+import { formatDateCell } from "../format/date";
 
 /** Display labels only; stored audit codes and original values stay unchanged. */
 const FIELD_VALUES: Record<string, Record<string, string>> = {
@@ -24,6 +25,7 @@ const FIELD_VALUES: Record<string, Record<string, string>> = {
     income: "Доход", expense: "Расход", transfer: "Перевод",
     checking: "Расчётный счёт", debit_card: "Карта", cash: "Касса", fund: "Фонд", safe: "Сейф",
   },
+  timezone: Object.fromEntries(TIMEZONES.map(({ value, label }) => [value, label.split(" — ")[1] ?? label])),
   frequency: { weekly: "Каждую неделю", monthly: "Каждый месяц", quarterly: "Каждый квартал" },
   review_mode: { auto: "Без проверки", manager: "Проверяет управляющий" },
   legal_form: { IP: "ИП", OOO: "ООО", AO: "АО", PAO: "ПАО", NKO: "НКО", OTHER: "Иное" },
@@ -40,17 +42,11 @@ export function auditFieldValueLabel(field: string, value: string): string | nul
 
 export function formatAuditDate(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) return "—";
-  // SQL dates are calendar days, not instants. Never shift them to the viewer's zone.
-  const calendar = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (calendar) return `${calendar[3]}.${calendar[2]}.${calendar[1]}`;
-  // Местные часы заведения («2026-11-29 18:00», дата акта) — тоже без сдвига.
-  const wall = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
-  if (wall) return `${wall[3]}.${wall[2]}.${wall[1]}, ${wall[4]}:${wall[5]}`;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("ru-RU", {
-    day: "2-digit", month: "2-digit", year: "numeric",
-  });
+  // Местные часы заведения («2026-11-29 18:00», дата акта) — без сдвига, как и голая
+  // дата: её `formatDateCell` считает календарным днём, а не моментом времени.
+  const wall = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(value);
+  if (wall) return `${formatDateCell(wall[1]) ?? wall[1]}, ${wall[2]}`;
+  return formatDateCell(value) ?? value;
 }
 
 const ACTIONS: Record<string, string> = {

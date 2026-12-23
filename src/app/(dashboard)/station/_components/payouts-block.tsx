@@ -89,7 +89,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                     <span className={cn("line-clamp-2 break-words text-sm font-medium", planned && "text-muted-foreground")}>
                       {row.name}
                     </span>
-                    {planned ? <span className="block truncate text-xs text-muted-foreground">{view.note}</span> : null}
+                    {planned ? <span className="block break-words text-xs text-muted-foreground">{view.note}</span> : null}
                     {/* На телефоне «Отдано …» — под именем: справа ему с суммой не хватает места. */}
                     {view.kind === "done" ? (
                       <StatusBadge tone="success" className="mt-1 sm:hidden">

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { birthdayBadge, daysUntilBirthday, originGroups, plural, sinceLabel } from "./card.ts";
+import { birthdayBadge, daysUntilBirthday, formatGuestBirthday, originGroups, plural, sinceLabel } from "./card.ts";
 
 test("дни до дня рождения", () => {
   assert.equal(daysUntilBirthday(30, 11, "2026-11-30"), 0);
@@ -50,4 +50,11 @@ test("источники: одна строка на источник и дат�
     ],
   );
   assert.deepEqual(originGroups([]), []);
+});
+
+test("formatGuestBirthday: как даты таблиц, год — только если записан", () => {
+  assert.equal(formatGuestBirthday({ day: 5, month: 6, year: 1990 }), "5\u00a0июн\u00a01990");
+  assert.equal(formatGuestBirthday({ day: 5, month: 6, year: null }), "5\u00a0июн");
+  assert.equal(formatGuestBirthday({ day: 29, month: 2, year: null }), "29\u00a0фев");
+  assert.equal(formatGuestBirthday({ day: 5, month: null, year: 1990 }), "—");
 });

@@ -11,6 +11,7 @@ import type { ShiftAttendanceMark, ShiftAttendanceSnapshot } from "@/lib/payroll
 import { addDays, validDate } from "@/lib/sales/time";
 import { applyShiftReviews } from "@/lib/payroll/shift-attendance";
 import { dateInZone } from "@/lib/schedule/utils";
+import { loadFirstShiftIds } from "@/lib/schedule/first-shift-server";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { mediaUrl } from "@/lib/storage/media";
@@ -272,7 +273,7 @@ async function loadScheduleImpl(
     db.rpc("get_venue_staff", { p_venue_id: venueId }),
     db
       .from("departments")
-      .select("id,name")
+      .select("id,name,icon_color")
       .eq("venue_id", venueId)
       .order("name"),
     db
@@ -280,7 +281,7 @@ async function loadScheduleImpl(
       .select("id,name,department_id")
       .eq("venue_id", venueId)
       .order("name"),
-    db.from("venues").select("timezone").eq("id", venueId).single(),
+    db.from("venues").select("timezone,account_id").eq("id", venueId).single(),
     permissions.includes("schedule.view_all")
       ? asLooseDb(db).rpc("candidate_calendar_trials", {})
       : Promise.resolve({ data: [], error: null }),
@@ -344,15 +345,32 @@ async function loadScheduleImpl(
         role_name: row.casual_role_name ?? "",
         model_id: null,
       });
-  const departmentList = departments.data?.length ? departments.data : teamDepartments.data ?? [];
+  const departmentList: ScheduleData["departments"] = departments.data?.length
+    ? departments.data
+    : teamDepartments.data ?? [];
+  const timezone = venue.data?.timezone || "Europe/Moscow";
+  const allShifts = [...own, ...teamRows.map((row) => teamShift(row, venueId))].sort(
+    (a, b) => a.starts_at.localeCompare(b.starts_at) || a.id.localeCompare(b.id),
+  );
+  const today = dateInZone(new Date(), timezone);
+  const firstShifts = venue.data
+    ? await loadFirstShiftIds({
+        accountId: venue.data.account_id,
+        venueId,
+        userIds: allShifts.flatMap((s) =>
+          s.published && s.user_id && dateInZone(s.starts_at, timezone) >= today ? [s.user_id] : [],
+        ),
+        today,
+        timezone,
+      })
+    : [];
   return {
     venueId,
-    timezone: venue.data?.timezone || "Europe/Moscow",
+    timezone,
     userId: user.id,
     permissions,
-    shifts: [...own, ...teamRows.map((row) => teamShift(row, venueId))].sort(
-      (a, b) => a.starts_at.localeCompare(b.starts_at) || a.id.localeCompare(b.id),
-    ),
+    shifts: allShifts,
+    firstShiftIds: firstShifts,
     swaps: swaps.data ?? [],
     candidateTrials: (candidateTrials.data ?? []) as CandidateCalendarTrial[],
     templates: (templates.data?.length ? templates.data : null) ??

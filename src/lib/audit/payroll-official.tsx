@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import type { AuditEvent } from "@/lib/audit/list";
 import type { AuditEventSpec } from "./format";
+import { formatMoney } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { formatAuditDate as formatDate } from "./labels";
 
 // Официальное трудоустройство (карточка сотрудника): оформление, исправление
@@ -26,14 +28,14 @@ function employee(e: AuditEvent): ReactNode {
 function money(value: unknown): string {
   const n = Number(value);
   if (value == null || !Number.isFinite(n)) return "—";
-  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
+  return formatMoney(n, "RUB", 2);
 }
 
 function contract(e: AuditEvent): string | null {
   const number = typeof e.details.contract_number === "string" ? e.details.contract_number : null;
   const date = typeof e.details.contract_date === "string" ? e.details.contract_date : null;
   if (!number && !date) return null;
-  return ["Договор", number ? `№ ${number}` : null, date ? `от ${formatDate(date)}` : null].filter(Boolean).join(" ");
+  return ["Договор", number ? docNumber(number) : null, date ? `от ${formatDate(date)}` : null].filter(Boolean).join(" ");
 }
 
 const MONTHS = [

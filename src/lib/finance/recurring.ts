@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { cache } from "react";
 
 import { writeAuditEvent } from "@/lib/audit/write";
-import { calendarDateInZone } from "@/lib/format/zoned-day";
+import type { PostedToday } from "@/lib/finance/posted-today";
+import { calendarDateInZone, dayStartInZone } from "@/lib/format/zoned-day";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -582,6 +583,30 @@ const countInboxOnce = cache(async (): Promise<number> => {
   if (error) console.error(`[recurring] countInbox: ${error.message}`);
   return (count ?? 0) + official + payout;
 });
+
+/**
+ * Повторяющиеся платежи, проведённые сегодня (день — в поясе аккаунта), — для
+ * итога дня в пустой очереди. Сумма — из самой операции: при проведении её
+ * могли поправить. Операция, которую человек не видит, приходит без суммы.
+ */
+export async function getPostedToday(): Promise<PostedToday[]> {
+  const ctx = await getCtx();
+  if ("error" in ctx) return [];
+  const { data, error } = await ctx.supabase
+    .from("finance_recurring_occurrences")
+    .select("type, transaction:transactions!finance_recurring_occurrences_transaction_fk(amount, currency)")
+    .eq("status", "posted")
+    .gte("resolved_at", dayStartInZone(ctx.today, ctx.timeZone));
+  if (error) {
+    console.error(`[recurring] getPostedToday: ${error.message}`);
+    return [];
+  }
+  return (data ?? []).map((row) => ({
+    type: row.type,
+    amount: row.transaction ? Number(row.transaction.amount) : null,
+    currency: row.transaction?.currency ?? null,
+  }));
+}
 
 async function auditOccurrence(
   ctx: Ctx,

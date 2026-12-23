@@ -17,6 +17,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { formatMoney } from "../format/amount.ts";
 import { allocateMonthlyShortage, type MonthlyShortagePool } from "./monthly-shortage.ts";
 import type { MonthlySnapshot, SnapshotDataProblems } from "./monthly-snapshot.ts";
 import {
@@ -246,8 +247,7 @@ export async function postMonthlyDeduction(deps: PostDeps): Promise<PostOutcome>
 
 // ── Текст для человека ───────────────────────────────────────
 
-const rub = (n: number) =>
-  `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Math.abs(n))} ₽`;
+const rub = (n: number) => formatMoney(Math.abs(n), "RUB", 2);
 
 /** Чего не хватает месяцу, словами: по префиксу устойчивого ID источника. */
 export function describeUnresolved(refs: string[]): string {

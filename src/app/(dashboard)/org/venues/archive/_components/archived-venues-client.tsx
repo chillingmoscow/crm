@@ -56,7 +56,7 @@ import {
  */
 function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
   return [
-    { label: "Брони", count: impact.reservations, tone: "cascade" },
+    { label: "Резервы", count: impact.reservations, tone: "cascade" },
     { label: "Столы", count: impact.tables, tone: "cascade" },
     { label: "Залы", count: impact.halls, tone: "cascade" },
     { label: "Подразделения", count: impact.departments, tone: "cascade" },

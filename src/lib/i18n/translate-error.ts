@@ -45,7 +45,7 @@ const DICTIONARY: Record<string, string> = {
   "New password should be different from the old password":
     "Новый пароль должен отличаться от старого.",
   "Password should be at least 6 characters":
-    "Пароль должен быть не короче 6 символов.",
+    "Минимум 8 символов, среди них буква и цифра.",
   "Unable to validate email address: invalid format":
     "Некорректный формат email.",
   "Token has expired or is invalid":

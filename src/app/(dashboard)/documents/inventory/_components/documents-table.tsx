@@ -53,6 +53,7 @@ import {
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   formatSignedMoney,
@@ -501,10 +502,10 @@ export function DocumentsTable({
             <Link
               href={getDocHref(doc, canViewResults, ownResultsFor)}
               className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={`№ ${doc.document_number}`}
+              data-tip={docNumber(doc.document_number)}
               data-tip-overflow
             >
-              № {doc.document_number}
+              {doc.document_number}
             </Link>
             {doc.store_title && !storeColumn ? (
               <span className="block break-words text-xs text-muted-foreground">{doc.store_title}</span>
@@ -669,7 +670,7 @@ export function DocumentsTable({
                 <Checkbox
                   checked={row.getIsSelected()}
                   onCheckedChange={(checked) => row.toggleSelected(checked === true)}
-                  aria-label={`Выбрать акт № ${row.original.document_number}`}
+                  aria-label={`Выбрать акт ${docNumber(row.original.document_number)}`}
                   className="align-middle"
                 />
               ),
@@ -1094,7 +1095,7 @@ export function DocumentsTable({
               const person = (id: string | null) => (id ? (staff.find((m) => m.id === id)?.name ?? null) : null);
               const assigned = person(doc.assigned_to);
               return {
-                title: `№ ${doc.document_number}`,
+                title: docNumber(doc.document_number),
                 value:
                   net === null ? null : (
                     <span className={signedAmountClass(net)}>

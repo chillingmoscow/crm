@@ -295,6 +295,7 @@ export function PayrollPaymentForm({
                       name={e.name}
                       role={e.role_name}
                       avatarUrl={e.avatar_url}
+                      tone={e.department_color}
                       onShift={e.on_shift}
                     />
                     <PayrollMonthPicker

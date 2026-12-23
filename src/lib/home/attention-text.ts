@@ -11,6 +11,7 @@ import type { InboxParts } from "../../types/finance.ts";
 /** Источник пункта очереди. Порядок массива — порядок в очереди. */
 export const ATTENTION_KINDS = [
   "quickresto_sync",
+  "bank_statements",
   "finance_inbox",
   "unassigned_shifts",
   "attendance",
@@ -43,6 +44,12 @@ export type AttentionItem = {
 /** Срочное — первым; внутри каждой части порядок источников сохраняется. */
 export function urgentFirst(items: readonly AttentionItem[]): AttentionItem[] {
   return [...items.filter((i) => i.urgent), ...items.filter((i) => !i.urgent)];
+}
+
+/** Подключения банков: одно — текстом самой беды, несколько — числом и перечнем. */
+export function bankStatementsText(alerts: readonly string[]): { title: string; detail: string | null } {
+  if (alerts.length === 1) return { title: alerts[0], detail: null };
+  return { title: `Банковские выписки: ${countRu(alerts.length, "подключение требует", "подключения требуют", "подключений требуют")} внимания`, detail: alerts.join("; ") };
 }
 
 const MONTHS_GENITIVE = [

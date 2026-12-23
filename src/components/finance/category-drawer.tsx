@@ -26,6 +26,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { Money } from "@/components/shared/money";
 import { TableRowMenu, type TableRowMenuAction } from "@/components/shared/table";
 import { CategoryColorDot, CategoryColorPicker } from "@/components/finance/category-color";
@@ -136,15 +137,22 @@ export function CategoryDrawer({
       ? fromCategory(category)
       : { name: "", type: createType, groupId: "", color: null, description: "" },
   );
+  /** С чем форма открылась: от неё считаются несохранённые изменения. */
+  const [initial, setInitial] = useState<Form>(form);
   const [nameError, setNameError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const fill = (next: Form) => {
+    setForm(next);
+    setInitial(next);
+  };
 
   // Панель переиспользуется: при каждом открытии — свежая форма.
   useEffect(() => {
     if (!open) return;
     setEditing(category === null);
-    setForm(
+    fill(
       category
         ? fromCategory(category)
         : { name: "", type: createType, groupId: "", color: null, description: "" },
@@ -158,6 +166,11 @@ export function CategoryDrawer({
     setServerError(null);
     setForm((prev) => ({ ...prev, [key]: value }));
   };
+
+  const { guard, dialog } = useDiscardGuard(
+    editing && JSON.stringify(form) !== JSON.stringify(initial),
+    creating ? "Новая статья не будет создана." : undefined,
+  );
 
   const nameLocked = Boolean(category && (category.isSystem || category.isPayroll));
   const groupLocked = Boolean(category?.isPayroll);
@@ -245,7 +258,16 @@ export function CategoryDrawer({
                   {restoring ? "Возвращаем…" : "Вернуть из архива"}
                 </Button>
               ) : canManage && !archived ? (
-                <Button onClick={() => setEditing(true)}>Изменить</Button>
+                <Button
+                  onClick={() => {
+                    fill(fromCategory(category));
+                    setNameError(null);
+                    setServerError(null);
+                    setEditing(true);
+                  }}
+                >
+                  Изменить
+                </Button>
               ) : null}
             </>
           ) : undefined
@@ -317,124 +339,129 @@ export function CategoryDrawer({
       : "Новая статья расходов"
     : "Изменение статьи";
   return (
-    <EditDrawer
-      open={open}
-      onOpenChange={onOpenChange}
-      title={title}
-      footer={
-        <>
-          <Button
-            variant="outline"
-            onClick={() => (creating ? onOpenChange(false) : setEditing(false))}
-            disabled={saving}
-          >
-            Отмена
-          </Button>
-          <Button onClick={() => void submit()} disabled={saving} className="min-w-36">
-            {saving ? (creating ? "Создаём…" : "Сохраняем…") : creating ? "Создать статью" : "Сохранить"}
-          </Button>
-        </>
-      }
-    >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
+    <>
+      <EditDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && !saving) guard(() => onOpenChange(false));
         }}
+        title={title}
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={() => guard(() => (creating ? onOpenChange(false) : setEditing(false)))}
+              disabled={saving}
+            >
+              Отмена
+            </Button>
+            <Button onClick={() => void submit()} disabled={saving} className="min-w-36">
+              {saving ? (creating ? "Создаём…" : "Сохраняем…") : creating ? "Создать статью" : "Сохранить"}
+            </Button>
+          </>
+        }
       >
-        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
-        <Field
-          id="category-name"
-          label="Название"
-          required
-          error={nameError}
-          hint={
-            nameLocked
-              ? category?.isPayroll
-                ? "Название совпадает с должностью и меняется вместе с ней"
-                : "Системную статью нельзя переименовать"
-              : undefined
-          }
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
         >
-          {(control) => (
-            <Input
-              {...control}
-              autoFocus={!nameLocked}
-              value={form.name}
-              maxLength={120}
-              readOnly={nameLocked}
-              placeholder={form.type === "income" ? "Например: Банкеты" : "Например: Закупка продуктов"}
-              onChange={(event) => {
-                setNameError(null);
-                set("name", event.target.value);
-              }}
-            />
-          )}
-        </Field>
-        <Field
-          id="category-type"
-          label="Тип"
-          hint={!creating ? "Тип не меняется: операции по статье остались бы в чужом разделе" : undefined}
-        >
-          {(control) => (
-            <OptionSelect
-              {...control}
-              value={form.type}
-              disabled={!creating || lockType}
-              options={TYPE_OPTIONS}
-              onValueChange={(value) => {
-                const type = value as CategoryKind;
-                const current = (groups ?? []).find((group) => group.id === form.groupId);
-                setForm((prev) => ({
-                  ...prev,
-                  type,
-                  // Группа другого типа статье не подходит — сбрасываем.
-                  groupId: current && !groupFits(current, type) ? "" : prev.groupId,
-                }));
-              }}
-            />
-          )}
-        </Field>
-        {groups ? (
+          <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
           <Field
-            id="category-group"
-            label="Группа"
-            hint={groupLocked ? "Статьи должностей всегда в группе «Фонд оплаты труда»" : undefined}
+            id="category-name"
+            label="Название"
+            required
+            error={nameError}
+            hint={
+              nameLocked
+                ? category?.isPayroll
+                  ? "Название совпадает с должностью и меняется вместе с ней"
+                  : "Системную статью нельзя переименовать"
+                : undefined
+            }
+          >
+            {(control) => (
+              <Input
+                {...control}
+                autoFocus={!nameLocked}
+                value={form.name}
+                maxLength={120}
+                readOnly={nameLocked}
+                placeholder={form.type === "income" ? "Например: Банкеты" : "Например: Закупка продуктов"}
+                onChange={(event) => {
+                  setNameError(null);
+                  set("name", event.target.value);
+                }}
+              />
+            )}
+          </Field>
+          <Field
+            id="category-type"
+            label="Тип"
+            hint={!creating ? "Тип не меняется: операции по статье остались бы в чужом разделе" : undefined}
           >
             {(control) => (
               <OptionSelect
                 {...control}
-                value={form.groupId}
-                disabled={groupLocked}
-                onValueChange={(value) => set("groupId", value)}
-                options={[
-                  { value: "", label: "Без группы" },
-                  ...fittingGroups.map((group) => ({ value: group.id, label: group.name })),
-                ]}
+                value={form.type}
+                disabled={!creating || lockType}
+                options={TYPE_OPTIONS}
+                onValueChange={(value) => {
+                  const type = value as CategoryKind;
+                  const current = (groups ?? []).find((group) => group.id === form.groupId);
+                  setForm((prev) => ({
+                    ...prev,
+                    type,
+                    // Группа другого типа статье не подходит — сбрасываем.
+                    groupId: current && !groupFits(current, type) ? "" : prev.groupId,
+                  }));
+                }}
               />
             )}
           </Field>
-        ) : null}
-        <CategoryColorPicker value={form.color} onChange={(color) => set("color", color)} />
-        <Field id="category-description" label="Описание">
-          {(control) => (
-            <Textarea
-              {...control}
-              rows={3}
-              maxLength={1000}
-              value={form.description}
-              placeholder="Что сюда относится, чтобы коллеги выбирали статью одинаково"
-              onChange={(event) => set("description", event.target.value)}
-            />
-          )}
-        </Field>
-        {serverError ? (
-          <p role="alert" className="text-xs text-destructive">
-            {serverError}
-          </p>
-        ) : null}
-      </form>
-    </EditDrawer>
+          {groups ? (
+            <Field
+              id="category-group"
+              label="Группа"
+              hint={groupLocked ? "Статьи должностей всегда в группе «Фонд оплаты труда»" : undefined}
+            >
+              {(control) => (
+                <OptionSelect
+                  {...control}
+                  value={form.groupId}
+                  disabled={groupLocked}
+                  onValueChange={(value) => set("groupId", value)}
+                  options={[
+                    { value: "", label: "Без группы" },
+                    ...fittingGroups.map((group) => ({ value: group.id, label: group.name })),
+                  ]}
+                />
+              )}
+            </Field>
+          ) : null}
+          <CategoryColorPicker value={form.color} onChange={(color) => set("color", color)} />
+          <Field id="category-description" label="Описание">
+            {(control) => (
+              <Textarea
+                {...control}
+                rows={3}
+                maxLength={1000}
+                value={form.description}
+                placeholder="Что сюда относится, чтобы коллеги выбирали статью одинаково"
+                onChange={(event) => set("description", event.target.value)}
+              />
+            )}
+          </Field>
+          {serverError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {serverError}
+            </p>
+          ) : null}
+        </form>
+      </EditDrawer>
+      {dialog}
+    </>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import type { FieldControlProps } from "@/components/ui/field";
+
 import { Combobox, type ComboboxOption } from "./combobox";
 
 type VenueOption = {
@@ -21,7 +23,7 @@ type Props = {
   disabled?: boolean;
   className?: string;
   ariaLabel?: string;
-};
+} & FieldControlProps;
 
 export function VenuePicker({
   venues,
@@ -32,6 +34,9 @@ export function VenuePicker({
   disabled,
   className,
   ariaLabel,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const options: ComboboxOption[] = venues.map((v) => ({
     value: v.id,
@@ -50,7 +55,11 @@ export function VenuePicker({
       clearLabel="Без точки"
       disabled={disabled}
       className={className}
-      ariaLabel={ariaLabel ?? "Точка"}
+      id={id}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
+      // С подписью поля имя даёт она: свой aria-label спорил бы с ней.
+      ariaLabel={ariaLabel ?? (id ? undefined : "Точка")}
     />
   );
 }

@@ -204,12 +204,14 @@ function ConditionValue({
             value={condition.min}
             onChange={(min) => onChange({ ...condition, min })}
             placeholder="от"
+            aria-label="Сумма от"
             disabled={disabled}
           />
           <AmountInput
             value={condition.max}
             onChange={(max) => onChange({ ...condition, max })}
             placeholder="до"
+            aria-label="Сумма до"
             disabled={disabled}
           />
         </div>

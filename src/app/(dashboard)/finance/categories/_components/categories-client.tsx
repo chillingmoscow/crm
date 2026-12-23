@@ -229,7 +229,12 @@ export function CategoriesClient({
   const [drawer, setDrawer] = useState<{ id: string | null; createType: CategoryType } | null>(
     openCreate ? { id: null, createType: "expense" } : null,
   );
-  const openCategory = drawer?.id ? categories.find((category) => category.id === drawer.id) ?? null : null;
+  // Что открывали последним: пока панель уезжает, в ней та же статья, а не форма новой.
+  const [shownDrawer, setShownDrawer] = useState(drawer);
+  if (drawer && drawer !== shownDrawer) setShownDrawer(drawer);
+  const openCategory = shownDrawer?.id
+    ? categories.find((category) => category.id === shownDrawer.id) ?? null
+    : null;
   const drawerCategory: CategoryDrawerCategory | null = openCategory
     ? {
         id: openCategory.id,
@@ -618,6 +623,14 @@ export function CategoriesClient({
             ? "Статьи делят операции на доходы и расходы по смыслу: аренда, закупка продуктов, выручка"
             : "Статьи добавляет сотрудник с правом управлять статьями"
         }
+        action={
+          canManage ? (
+            <Button onClick={() => setDrawer({ id: null, createType: typeFilter || "expense" })}>
+              <Plus className="size-4" />
+              Новая статья
+            </Button>
+          ) : undefined
+        }
       />
     );
   } else if (rows.length === 0) {
@@ -824,7 +837,7 @@ export function CategoriesClient({
           if (!open) setDrawer(null);
         }}
         category={drawerCategory}
-        createType={drawer?.createType ?? "expense"}
+        createType={shownDrawer?.createType ?? "expense"}
         groups={groups}
         canManage={canManage}
         menu={openCategory ? menuActions(openCategory, true) : []}

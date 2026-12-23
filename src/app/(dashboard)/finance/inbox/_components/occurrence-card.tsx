@@ -106,7 +106,7 @@ export function OccurrenceCard({
 
   const locked = !canResolve || busy !== null;
   const overdue = overdueDays(effectiveDueDate(occurrence), today);
-  const typeLabel = occurrence.type === "income" ? "Доход" : "Расход";
+  const typeLabel = occurrence.type === "income" ? "Приход" : "Расход";
   const hintAmount = formatAmount(Number(occurrence.amount), amountRoundingScale);
 
   // Выбранное заведение остаётся в списке, даже если его нельзя выбрать заново.
@@ -273,15 +273,15 @@ export function OccurrenceCard({
           )}
         </Field>
         <Field label="Статья">
-          {() => (
+          {(control) => (
             <CategoryPicker
+              {...control}
               categories={withSelected(categories, draft.category_id)}
               value={draft.category_id}
               onChange={(category_id) => patch({ category_id })}
               type={occurrence.type === "income" ? "income" : "expense"}
               placeholder="Без статьи"
               allowClear
-              ariaLabel="Статья"
               disabled={locked}
             />
           )}

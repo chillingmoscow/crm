@@ -9,6 +9,7 @@ import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { CounterpartyGroupSelect } from "@/components/finance/counterparty-group-select";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Switch } from "@/components/ui/switch";
@@ -90,6 +91,14 @@ export function CounterpartyCreateDrawer({
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
+  const { guard, dialog } = useDiscardGuard(
+    JSON.stringify(form) !== JSON.stringify(EMPTY),
+    "Новый контрагент не будет создан.",
+  );
+  const requestClose = () => {
+    if (!saving) guard(() => onOpenChange(false));
+  };
+
   const applyParty = (party: ResolvedParty) => {
     setNameError(null);
     setServerError(null);
@@ -142,158 +151,163 @@ export function CounterpartyCreateDrawer({
   };
 
   return (
-    <EditDrawer
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Новый контрагент"
-      description={
-        dadataEnabled
-          ? "По ИНН название, форма и реквизиты подтянутся из ЕГРЮЛ"
-          : "Поставщик, покупатель или подрядчик. Реквизиты можно дописать в карточке"
-      }
-      footer={
-        <>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-            Отмена
-          </Button>
-          <Button onClick={() => void submit()} disabled={saving} className="min-w-44">
-            {saving ? "Создаём…" : "Создать контрагента"}
-          </Button>
-        </>
-      }
-    >
-      <form
-        className="flex flex-col gap-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
+    <>
+      <EditDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) requestClose();
         }}
+        title="Новый контрагент"
+        description={
+          dadataEnabled
+            ? "По ИНН название, форма и реквизиты подтянутся из ЕГРЮЛ"
+            : "Поставщик, покупатель или подрядчик. Реквизиты можно дописать в карточке"
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={requestClose} disabled={saving}>
+              Отмена
+            </Button>
+            <Button onClick={() => void submit()} disabled={saving} className="min-w-44">
+              {saving ? "Создаём…" : "Создать контрагента"}
+            </Button>
+          </>
+        }
       >
-        <DrawerSection title="Кто это">
-          <Field id="new-cp-inn" label="ИНН">
-            {(control) => (
-              <InnInput
-                {...control}
-                value={form.inn}
-                onChange={(inn) => set("inn", inn)}
-                onParty={applyParty}
-                hideLookupButton={!dadataEnabled}
-                placeholder="10 или 12 цифр"
-              />
-            )}
-          </Field>
-          <Field id="new-cp-name" label="Название" required error={nameError}>
-            {(control) => (
-              <Input
-                {...control}
-                value={form.name}
-                maxLength={300}
-                placeholder="ООО «Поставщик»"
-                onChange={(event) => {
-                  setNameError(null);
-                  set("name", event.target.value);
-                }}
-              />
-            )}
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="new-cp-form" label="Форма">
+        <form
+          className="flex flex-col gap-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <DrawerSection title="Кто это">
+            <Field id="new-cp-inn" label="ИНН">
               {(control) => (
-                <OptionSelect
+                <InnInput
                   {...control}
-                  value={form.legal_form}
-                  onValueChange={(value) => set("legal_form", value as LegalForm)}
-                  options={LEGAL_FORM_OPTIONS}
+                  value={form.inn}
+                  onChange={(inn) => set("inn", inn)}
+                  onParty={applyParty}
+                  hideLookupButton={!dadataEnabled}
+                  placeholder="10 или 12 цифр"
                 />
               )}
             </Field>
-            {groups ? (
-              <Field id="new-cp-group" label="Группа">
-                {(control) => (
-                  <CounterpartyGroupSelect
-                    {...control}
-                    value={form.group_id}
-                    onValueChange={(value) => set("group_id", value)}
-                    groups={groups}
-                    canCreate
-                  />
-                )}
-              </Field>
-            ) : null}
-          </div>
-          <Field id="new-cp-status" label="Статус">
-            {(control) => (
-              <OptionSelect
-                {...control}
-                value={form.status}
-                onValueChange={(value) => set("status", value)}
-                options={COUNTERPARTY_STATUSES}
-              />
-            )}
-          </Field>
-          <label htmlFor="new-cp-supplier" className="flex items-center justify-between gap-4">
-            <span className="text-sm font-medium">Поставщик</span>
-            <Switch
-              id="new-cp-supplier"
-              checked={form.is_supplier}
-              onCheckedChange={(checked) => set("is_supplier", checked)}
-            />
-          </label>
-        </DrawerSection>
-
-        <DrawerSection title="Контакт">
-          <Field id="new-cp-contact" label="Имя">
-            {(control) => (
-              <Input
-                {...control}
-                value={form.contact_person}
-                maxLength={200}
-                placeholder="Иван Петров, менеджер"
-                onChange={(event) => set("contact_person", event.target.value)}
-              />
-            )}
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="new-cp-phone" label="Телефон">
-              {(control) => (
-                <PhoneInput {...control} value={form.phone} onChange={(phone) => set("phone", phone)} />
-              )}
-            </Field>
-            <Field id="new-cp-email" label="Почта">
+            <Field id="new-cp-name" label="Название" required error={nameError}>
               {(control) => (
                 <Input
                   {...control}
-                  type="email"
-                  inputMode="email"
-                  value={form.email}
-                  maxLength={200}
-                  placeholder="info@example.ru"
-                  onChange={(event) => set("email", event.target.value)}
+                  value={form.name}
+                  maxLength={300}
+                  placeholder="ООО «Поставщик»"
+                  onChange={(event) => {
+                    setNameError(null);
+                    set("name", event.target.value);
+                  }}
                 />
               )}
             </Field>
-          </div>
-          <Field id="new-cp-telegram" label="Telegram">
-            {(control) => (
-              <Input
-                {...control}
-                value={form.telegram}
-                maxLength={100}
-                placeholder="@ник или ссылка t.me"
-                onChange={(event) => set("telegram", event.target.value)}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="new-cp-form" label="Форма">
+                {(control) => (
+                  <OptionSelect
+                    {...control}
+                    value={form.legal_form}
+                    onValueChange={(value) => set("legal_form", value as LegalForm)}
+                    options={LEGAL_FORM_OPTIONS}
+                  />
+                )}
+              </Field>
+              {groups ? (
+                <Field id="new-cp-group" label="Группа">
+                  {(control) => (
+                    <CounterpartyGroupSelect
+                      {...control}
+                      value={form.group_id}
+                      onValueChange={(value) => set("group_id", value)}
+                      groups={groups}
+                      canCreate
+                    />
+                  )}
+                </Field>
+              ) : null}
+            </div>
+            <Field id="new-cp-status" label="Статус">
+              {(control) => (
+                <OptionSelect
+                  {...control}
+                  value={form.status}
+                  onValueChange={(value) => set("status", value)}
+                  options={COUNTERPARTY_STATUSES}
+                />
+              )}
+            </Field>
+            <label htmlFor="new-cp-supplier" className="flex items-center justify-between gap-4">
+              <span className="text-sm font-medium">Поставщик</span>
+              <Switch
+                id="new-cp-supplier"
+                checked={form.is_supplier}
+                onCheckedChange={(checked) => set("is_supplier", checked)}
               />
-            )}
-          </Field>
-        </DrawerSection>
+            </label>
+          </DrawerSection>
 
-        {serverError ? (
-          <p role="alert" className="text-xs text-destructive">
-            {serverError}
-          </p>
-        ) : null}
-        {/* Enter в поле создаёт контрагента; видимая кнопка — в подвале. */}
-        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
-      </form>
-    </EditDrawer>
+          <DrawerSection title="Контакт">
+            <Field id="new-cp-contact" label="Имя">
+              {(control) => (
+                <Input
+                  {...control}
+                  value={form.contact_person}
+                  maxLength={200}
+                  placeholder="Иван Петров, менеджер"
+                  onChange={(event) => set("contact_person", event.target.value)}
+                />
+              )}
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="new-cp-phone" label="Телефон">
+                {(control) => (
+                  <PhoneInput {...control} value={form.phone} onChange={(phone) => set("phone", phone)} />
+                )}
+              </Field>
+              <Field id="new-cp-email" label="Почта">
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="email"
+                    inputMode="email"
+                    value={form.email}
+                    maxLength={200}
+                    placeholder="info@example.ru"
+                    onChange={(event) => set("email", event.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+            <Field id="new-cp-telegram" label="Telegram">
+              {(control) => (
+                <Input
+                  {...control}
+                  value={form.telegram}
+                  maxLength={100}
+                  placeholder="@ник или ссылка t.me"
+                  onChange={(event) => set("telegram", event.target.value)}
+                />
+              )}
+            </Field>
+          </DrawerSection>
+
+          {serverError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {serverError}
+            </p>
+          ) : null}
+          {/* Enter в поле создаёт контрагента; видимая кнопка — в подвале. */}
+          <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
+        </form>
+      </EditDrawer>
+      {dialog}
+    </>
   );
 }

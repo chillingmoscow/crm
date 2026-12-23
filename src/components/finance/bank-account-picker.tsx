@@ -1,5 +1,7 @@
 "use client";
 
+import type { FieldControlProps } from "@/components/ui/field";
+
 import { Combobox, type ComboboxOption } from "./combobox";
 import {
   DEFAULT_AMOUNT_ROUNDING_SCALE,
@@ -34,7 +36,7 @@ type Props = {
   className?: string;
   ariaLabel?: string;
   amountRoundingScale?: AmountRoundingScale;
-};
+} & FieldControlProps;
 
 export function BankAccountPicker({
   bankAccounts,
@@ -48,6 +50,9 @@ export function BankAccountPicker({
   className,
   ariaLabel,
   amountRoundingScale = DEFAULT_AMOUNT_ROUNDING_SCALE,
+  id,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: Props) {
   const filtered = bankAccounts
     .filter((a) => (legalEntityId ? a.legal_entity_id === legalEntityId : true))
@@ -78,7 +83,11 @@ export function BankAccountPicker({
       clearLabel="Все счета"
       disabled={disabled}
       className={className}
-      ariaLabel={ariaLabel ?? "Банковский счёт"}
+      id={id}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
+      // С подписью поля имя даёт она: свой aria-label спорил бы с ней.
+      ariaLabel={ariaLabel ?? (id ? undefined : "Банковский счёт")}
     />
   );
 }

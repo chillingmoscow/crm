@@ -694,6 +694,14 @@ export function CounterpartiesClient({
               ? "Поставщики, покупатели и подрядчики, с которыми проходят операции"
               : "Контрагентов добавляет сотрудник с правом управлять контрагентами"
         }
+        action={
+          canManage ? (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus className="size-4" />
+              Новый контрагент
+            </Button>
+          ) : undefined
+        }
       />
     );
   } else if (filtered.length === 0) {

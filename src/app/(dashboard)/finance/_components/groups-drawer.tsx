@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -80,6 +81,13 @@ export function GroupsDrawer({
     setEditError(null);
   };
 
+  const edited = groups.find((group) => group.id === editingId);
+  const { guard, dialog } = useDiscardGuard(
+    name.trim() !== "" ||
+      (edited !== undefined &&
+        (editName !== edited.name || editKind !== (edited.kind ?? kindField?.defaultValue ?? ""))),
+  );
+
   const create = async () => {
     if (!name.trim()) {
       setCreateError("Укажите название группы");
@@ -146,8 +154,11 @@ export function GroupsDrawer({
       <EditDrawer
         open={open}
         onOpenChange={(next) => {
-          onOpenChange(next);
-          if (!next) reset();
+          if (next || creating || saving) return;
+          guard(() => {
+            onOpenChange(false);
+            reset();
+          });
         }}
         title={title}
         description={description}
@@ -278,6 +289,7 @@ export function GroupsDrawer({
         </DrawerSection>
       </EditDrawer>
 
+      {dialog}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(next) => {

@@ -404,14 +404,14 @@ export function RecurringFormSheet({
           </div>
 
           <Field label="Счёт" required error={errors.account}>
-            {() => (
+            {(control) => (
               <BankAccountPicker
+                {...control}
                 bankAccounts={pickerAccounts}
                 value={form.bank_account_id || null}
                 onChange={(id) => patch({ bank_account_id: id ?? "" })}
                 placeholder="Выберите счёт"
                 amountRoundingScale={amountRoundingScale}
-                ariaLabel="Счёт"
                 disabled={locked}
               />
             )}
@@ -423,15 +423,15 @@ export function RecurringFormSheet({
             onClick={() => setCategorySheetOpen(true)}
           >
             <Field label="Статья">
-              {() => (
+              {(control) => (
                 <CategoryPicker
+                  {...control}
                   categories={withSelected(categories, form.category_id)}
                   value={form.category_id}
                   onChange={(category_id) => patch({ category_id })}
                   type={form.type}
                   placeholder="Без статьи"
                   allowClear
-                  ariaLabel="Статья"
                   disabled={locked}
                 />
               )}
@@ -444,14 +444,14 @@ export function RecurringFormSheet({
             onClick={() => setCounterpartySheetOpen(true)}
           >
             <Field label="Контрагент">
-              {() => (
+              {(control) => (
                 <CounterpartyPicker
+                  {...control}
                   counterparties={withSelected(counterparties, form.counterparty_id)}
                   value={form.counterparty_id}
                   onChange={(counterparty_id) => patch({ counterparty_id })}
                   placeholder="Без контрагента"
                   allowClear
-                  ariaLabel="Контрагент"
                   disabled={locked}
                 />
               )}
@@ -557,7 +557,7 @@ export function RecurringFormSheet({
         open={confirmDiscard}
         onOpenChange={setConfirmDiscard}
         title="Не сохранять изменения?"
-        description="Внесённые правки пропадут."
+        description="Внесённые изменения будут потеряны."
         confirmLabel="Не сохранять"
         destructive
         onConfirm={() => {

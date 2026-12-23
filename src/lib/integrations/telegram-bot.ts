@@ -89,6 +89,7 @@ export async function callTelegram<T>(
   token: string,
   method: string,
   payload: Record<string, unknown>,
+  timeoutMs = 12000,
 ): Promise<TelegramApiResult<T>> {
   const response = await fetchTelegram(
     async () =>
@@ -97,10 +98,25 @@ export async function callTelegram<T>(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         dispatcher: telegramAgent,
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(timeoutMs),
       })) as unknown as Response,
   );
   return readTelegramResponse<T>(response);
+}
+
+/** Проверка бота и названия чатов для настроек — с тем же повтором, что и сообщения. */
+export function telegramApi(token: string) {
+  const request = <T>(method: string, payload: Record<string, unknown>) =>
+    callTelegram<T>(token, method, payload, 8000);
+  return {
+    me: () => request<{ is_bot?: boolean; username?: string }>("getMe", {}),
+    chatTitle: async (chatId: string): Promise<string> => {
+      const chat = await request<{ title?: string; first_name?: string; last_name?: string; username?: string }>("getChat", { chat_id: chatId });
+      if (!chat.ok || !chat.result) throw new Error("Бот не имеет доступа к выбранному чату");
+      const r = chat.result;
+      return String(r.title || [r.first_name, r.last_name].filter(Boolean).join(" ") || r.username || `Чат ${chatId}`).slice(0, 500);
+    },
+  };
 }
 
 /** Loads the organization's bot; null when Telegram is not configured for the account. */

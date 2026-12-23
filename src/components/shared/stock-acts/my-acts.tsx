@@ -10,12 +10,14 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { ACT_SECTION, actStatusView, type ActKind } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
+import { formatCents } from "@/lib/stock/acts/supply-money";
+import { actWords, supplyStatusView } from "@/lib/stock/acts/words";
 import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
 import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
@@ -52,6 +54,7 @@ export function MyActs({
   onEdit: (card: StockActCard) => void;
   onChanged: () => Promise<unknown> | void;
 }) {
+  const words = actWords(kind);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toDelete, setToDelete] = useState<StockActCard | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -63,12 +66,12 @@ export function MyActs({
     setBusyId(card.id);
     try {
       const r = unwrapAction(await retrySendStockAct(card.id));
-      if (r.status === "posted") toast.success("Акт проведён");
-      else if (r.status === "pending" && !card.autoPost) toast.success("Акт отправлен и ждёт проведения");
-      else toast.warning("Quick Resto пока не принял акт", { description: "Отправим ещё раз автоматически" });
+      if (r.status === "posted") toast.success(words.posted);
+      else if (r.status === "pending" && !card.autoPost) toast.success(words.sent);
+      else toast.warning(words.notAccepted, { description: "Отправим ещё раз автоматически" });
       await onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Не удалось отправить акт в Quick Resto");
+      toast.error(actionErrorMessage(e, words.sendFailed));
     } finally {
       setBusyId(null);
     }
@@ -81,10 +84,10 @@ export function MyActs({
     try {
       unwrapAction(await deleteStockAct(toDelete.id, toDelete.revision));
       setToDelete(null);
-      toast.success("Акт удалён");
+      toast.success(words.deleted);
       await onChanged();
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : "Не удалось удалить акт");
+      setDeleteError(actionErrorMessage(e, "Не удалось удалить акт"));
     } finally {
       setBusyId(null);
     }
@@ -92,7 +95,7 @@ export function MyActs({
 
   if (state.kind === "loading" && shown.length === 0)
     return (
-      <div className="space-y-3" aria-busy aria-label="Загружаем акты">
+      <div className="space-y-3" aria-busy aria-label={words.loading}>
         <Skeleton className="h-32 rounded-lg" />
         <Skeleton className="h-32 rounded-lg" />
       </div>
@@ -112,22 +115,27 @@ export function MyActs({
         <EmptyState
           icon={ClipboardList}
           illustration="empty"
-          title="Актов пока нет"
+          title={words.empty}
           description={ACT_SECTION[kind].mineEmpty}
         />
       ) : (
         <ul className="space-y-3">
           {shown.map((card) => {
-            const view = actStatusView(card.status, isActInProgress(card))!;
+            const view = (card.supply ? supplyStatusView(card.status) : actStatusView(card.status, isActInProgress(card)))!;
             const busy = busyId === card.id;
             return (
               <li key={card.id} className="space-y-3 rounded-lg border bg-background p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">
+                {/* Длинная метка на телефоне уходит под имя, а не сжимает его. */}
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                  <div className="min-w-0 flex-[1_1_10rem]">
+                    {card.supply && (
+                      <p className="break-words text-sm font-medium">{card.supply.supplierName}</p>
+                    )}
+                    <p className={card.supply ? "text-[13px] text-muted-foreground" : "text-sm font-medium"}>
+                      {card.supply && `${card.supply.number ? docNumber(card.supply.number) : "Без номера"} · `}
                       {formatDayMonthTime(card.occurredAt, new Date(), timezone) ?? "—"}
                     </p>
-                    {card.qrNumbers.length > 0 && (
+                    {card.qrNumbers.length > 0 && card.qrNumbers.join() !== card.supply?.number && (
                       <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.map(docNumber).join(", ")}</p>
                     )}
                   </div>
@@ -137,7 +145,8 @@ export function MyActs({
                 </div>
 
                 {card.processing && <ProcessingSummary card={card} />}
-                {!card.processing && (
+                {card.supply && <SupplySummary card={card} />}
+                {!card.processing && !card.supply && (
                   <ul className="space-y-2">
                     {card.lines.map((line) => (
                       <li key={line.id} className="flex min-w-0 items-center gap-3">
@@ -181,7 +190,7 @@ export function MyActs({
                 {card.comment && <p className="break-words text-[13px] text-muted-foreground">{card.comment}</p>}
                 {card.status === "rejected" && (
                   <p className="break-words text-sm">
-                    Отклонён{card.rejectReason ? `: ${card.rejectReason}` : ""}
+                    {words.rejectedMark}{card.rejectReason ? `: ${card.rejectReason}` : ""}
                   </p>
                 )}
                 {/* Проведение переработки сорвалось: повторим сами, автору делать нечего. */}
@@ -194,8 +203,9 @@ export function MyActs({
                 {view.resend && (
                   <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
                     <AlertCircle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    Акт сохранён. {card.autoPost ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, оформлять
-                    заново не нужно
+                    {card.supply?.hold
+                      ? `${words.saved}, но сама не отправится${card.lastError ? `: ${card.lastError}` : ""}. Проверьте её и отправьте ещё раз`
+                      : `${words.saved}. ${card.autoPost ? "Проведём его в Quick Resto" : "Отправим в Quick Resto ещё раз"} автоматически, ${words.redo}`}
                   </p>
                 )}
 
@@ -205,8 +215,8 @@ export function MyActs({
                       variant="ghost"
                       size="icon"
                       className="touch-target mr-auto size-9 text-destructive hover:text-destructive"
-                      aria-label="Удалить акт"
-                      data-tip="Удалить акт"
+                      aria-label={words.delete}
+                      data-tip={words.delete}
                       disabled={!!busyId}
                       onClick={() => {
                         setDeleteError(null);
@@ -241,10 +251,10 @@ export function MyActs({
           if (!open && !busyId) setToDelete(null);
         }}
         tone="destructive"
-        title="Удалить акт?"
-        description="Акт пропадёт из «Моих актов» и из Quick Resto"
+        title={`${words.delete}?`}
+        description={`${words.gone} из ${words.mine} и из Quick Resto`}
         consequences={[{ text: "Удаление нельзя отменить", kind: "irreversible" }]}
-        confirmLabel="Удалить акт"
+        confirmLabel={words.delete}
         pendingLabel="Удаляем…"
         busy={!!busyId}
         error={deleteError}
@@ -252,6 +262,33 @@ export function MyActs({
       />
 
       <PhotoViewer photo={viewer} onClose={() => setViewer(null)} />
+    </div>
+  );
+}
+
+/** Накладная в списке автора: сумма и сколько позиций; сами позиции — под строкой. */
+function SupplySummary({ card }: { card: StockActCard }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-lg font-semibold tabular-nums">
+        {formatCents(card.lines.reduce((sum, l) => sum + (l.amountCents ?? 0), 0))}
+      </p>
+      <Disclosure
+        title={countRu(card.lines.length, "позиция", "позиции", "позиций")}
+        triggerClassName="min-h-9 text-[13px] text-muted-foreground"
+      >
+        <ul className="space-y-1.5 pt-1">
+          {card.lines.map((l) => (
+            <li key={l.id} className="flex min-w-0 items-start justify-between gap-3 text-[13px]">
+              <span className="min-w-0 break-words">
+                {l.name}
+                <span className="block text-muted-foreground">{formatInventoryQuantity(l.quantity, l.unitName)}</span>
+              </span>
+              <span className="shrink-0 tabular-nums">{formatCents(l.amountCents ?? 0)}</span>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
     </div>
   );
 }

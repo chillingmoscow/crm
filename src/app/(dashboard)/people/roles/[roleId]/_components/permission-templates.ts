@@ -72,6 +72,7 @@ export const PERMISSION_TEMPLATES: readonly PermissionTemplate[] = [
       writeoffs: "full",
       cooking: "full",
       processing: "full",
+      supplies: "full",
       catalog_items: "view",
       stores: "view",
       reservations: "full",

@@ -4046,6 +4046,7 @@ export type Database = {
         Row: {
           account_id: string
           act_id: string
+          amount_cents: number | null
           group_key: string | null
           id: string
           measure_unit_id: number | null
@@ -4058,10 +4059,12 @@ export type Database = {
           role: string
           store_external_id: number | null
           unit_name: string | null
+          vat_rate: number | null
         }
         Insert: {
           account_id: string
           act_id: string
+          amount_cents?: number | null
           group_key?: string | null
           id?: string
           measure_unit_id?: number | null
@@ -4074,10 +4077,12 @@ export type Database = {
           role?: string
           store_external_id?: number | null
           unit_name?: string | null
+          vat_rate?: number | null
         }
         Update: {
           account_id?: string
           act_id?: string
+          amount_cents?: number | null
           group_key?: string | null
           id?: string
           measure_unit_id?: number | null
@@ -4090,6 +4095,7 @@ export type Database = {
           role?: string
           store_external_id?: number | null
           unit_name?: string | null
+          vat_rate?: number | null
         }
         Relationships: [
           {
@@ -4218,6 +4224,7 @@ export type Database = {
           comment: string | null
           created_at: string
           created_by: string | null
+          from_phone: boolean
           id: string
           kind: string
           last_error: string | null
@@ -4233,7 +4240,11 @@ export type Database = {
           rejected_by: string | null
           request_key: string | null
           revision: number
+          send_hold: boolean
           status: string
+          supplier_external_id: string | null
+          supplier_name: string | null
+          supplier_number: string | null
           template_id: string | null
           template_name: string | null
           updated_at: string
@@ -4246,6 +4257,7 @@ export type Database = {
           comment?: string | null
           created_at?: string
           created_by?: string | null
+          from_phone?: boolean
           id?: string
           kind: string
           last_error?: string | null
@@ -4261,7 +4273,11 @@ export type Database = {
           rejected_by?: string | null
           request_key?: string | null
           revision?: number
+          send_hold?: boolean
           status?: string
+          supplier_external_id?: string | null
+          supplier_name?: string | null
+          supplier_number?: string | null
           template_id?: string | null
           template_name?: string | null
           updated_at?: string
@@ -4274,6 +4290,7 @@ export type Database = {
           comment?: string | null
           created_at?: string
           created_by?: string | null
+          from_phone?: boolean
           id?: string
           kind?: string
           last_error?: string | null
@@ -4289,7 +4306,11 @@ export type Database = {
           rejected_by?: string | null
           request_key?: string | null
           revision?: number
+          send_hold?: boolean
           status?: string
+          supplier_external_id?: string | null
+          supplier_name?: string | null
+          supplier_number?: string | null
           template_id?: string | null
           template_name?: string | null
           updated_at?: string
@@ -4302,6 +4323,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "venues"
             referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_acts_auto_post_by_fkey"
+            columns: ["auto_post_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "stock_acts_created_by_fkey"
@@ -4402,6 +4430,79 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "venues"
             referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_suppliers: {
+        Row: {
+          account_id: string
+          class_name: string
+          deleted: boolean
+          external_id: string
+          id: string
+          synced_at: string
+          title: string
+        }
+        Insert: {
+          account_id: string
+          class_name: string
+          deleted?: boolean
+          external_id: string
+          id?: string
+          synced_at?: string
+          title: string
+        }
+        Update: {
+          account_id?: string
+          class_name?: string
+          deleted?: boolean
+          external_id?: string
+          id?: string
+          synced_at?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_suppliers_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_vat_rates: {
+        Row: {
+          account_id: string
+          deleted: boolean
+          external_id: number
+          id: string
+          synced_at: string
+          value: number
+        }
+        Insert: {
+          account_id: string
+          deleted?: boolean
+          external_id: number
+          id?: string
+          synced_at?: string
+          value: number
+        }
+        Update: {
+          account_id?: string
+          deleted?: boolean
+          external_id?: number
+          id?: string
+          synced_at?: string
+          value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_vat_rates_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -5426,11 +5527,36 @@ export type Database = {
       stock_act_mark_posted: { Args: { p_act: string }; Returns: undefined }
       stock_act_mark_unposted: { Args: { p_act: string }; Returns: undefined }
       stock_acts_pending: { Args: { p_venue: string }; Returns: Json }
+      stock_supply_save: {
+        Args: {
+          p_act: string | null
+          p_comment: string | null
+          p_lines: Json
+          p_number: string
+          p_occurred_at?: string
+          p_photos?: Json
+          p_request_key: string
+          p_revision: number
+          p_store: number
+          p_supplier: string
+          p_venue: string
+        }
+        Returns: Json
+      }
+      stock_supply_hints: { Args: { p_venue: string }; Returns: Json }
+      stock_supply_number_seen: {
+        Args: { p_except?: string; p_number: string; p_venue: string }
+        Returns: Json
+      }
+      stock_supply_recheck: { Args: { p_limit?: number }; Returns: string[] }
+      stock_supply_refresh: { Args: { p_venue: string }; Returns: string }
+      stock_supply_unpost_check: { Args: { p_act: string }; Returns: undefined }
       stock_act_record_send: {
         Args: {
           p_act: string
           p_docs: Json
           p_error: string | null
+          p_hold?: boolean
           p_revision: number
           p_status: string
         }

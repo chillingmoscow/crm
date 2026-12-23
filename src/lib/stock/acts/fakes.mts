@@ -85,6 +85,29 @@ export function makeProcessingAct(over = {}) {
   });
 }
 
+/** Накладная: две позиции на складе 1, номер из бумаги, поставщик 501. */
+export function makeSupplyAct(over = {}) {
+  const row = (id, product, quantity, amountCents, vatRate) => ({
+    ...line({ id, product, quantity, reason: null }),
+    role: "in",
+    amountCents,
+    vatRate,
+  });
+  return makeAct({
+    kind: "supply",
+    lines: [row("l1", 2798, 3, 100000, 22), row("l2", 2799, 0.5, 25050, 0)],
+    supply: {
+      supplierExternalId: "501",
+      supplierName: "ООО «Пример»",
+      supplierClass: "Organization",
+      number: "УТ-17",
+      vatIds: new Map([[0, 1], [22, 6]]),
+    },
+    sendHold: false,
+    ...over,
+  });
+}
+
 /**
  * `SendDeps.portFor`, который отдаёт `port` только для ожидаемого вида акта: тест
  * заодно проверяет, что акт идёт в Quick Resto через порт своего вида.
@@ -106,7 +129,7 @@ export function fakeStore(act, employees = new Map()) {
     async loadAct(id) {
       return id === act.id ? structuredClone(act) : null;
     },
-    async recordSend({ actId, docs, status, error, revision }) {
+    async recordSend({ actId, docs, status, error, revision, hold }) {
       calls.push({ op: "recordSend", status, error, revision, docs: structuredClone(docs) });
       if (store.failRecordOnce) {
         store.failRecordOnce = false;
@@ -149,6 +172,7 @@ export function fakeStore(act, employees = new Map()) {
         act.status = status;
         act.lastError = status === "pending" ? null : error;
       }
+      if (act.kind === "supply") act.sendHold = hold === true;
       if (status === "pending") act.qrSyncedRevision = Math.max(act.qrSyncedRevision ?? 0, revision);
     },
     async markDocProcessed(docId) {
@@ -240,7 +264,8 @@ export function fakeCommands(store) {
  * Quick Resto в памяти. `opts` управляет сбоями. `opts.cooking` — порт актов
  * приготовления: `read` отдаёт `components` (`opts.components` — массив, null или функция
  * от документа), смена корреспондента — отказ, как у настоящего порта. `opts.processing` —
- * порт переработки: шапка с `fromStore`, корреспондента тоже нет.
+ * порт переработки: шапка с `fromStore`, корреспондента тоже нет. `opts.supply` — накладная:
+ * поставщик и суммы; `opts.distort` портит записанную сумму, как это делает Quick Resto без цены.
  */
 export function fakePort(opts = {}) {
   const docs = new Map();
@@ -268,7 +293,7 @@ export function fakePort(opts = {}) {
       await tick();
       if (opts.failPreinit) throw opts.failPreinit;
       const live = [...docs.values()].filter((d) => !d.deleted).length;
-      return opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
+      return opts.supply ? `ПН${100 + live}` : opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
     },
     async create(body) {
       calls.push("create");
@@ -283,7 +308,7 @@ export function fakePort(opts = {}) {
         comment: body.comment,
         className: body.className,
         store: body.store,
-        ...(opts.cooking || opts.processing ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
+        ...(opts.supply ? { provider: body.provider, paid: false } : opts.cooking || opts.processing ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
         invoiceDate: body.invoiceDate,
         processed: false,
         processingState: "UNPROCESSED",
@@ -309,6 +334,7 @@ export function fakePort(opts = {}) {
         actualAmount: body.actualAmount,
         storeQuantity: opts.stock?.[body.product.id] ?? 10,
         costPrice: 12.99,
+        ...(opts.supply ? { fixedTotalSum: body.fixedTotalSum + (opts.distort ?? 0), fixedVatSum: body.fixedVatSum } : {}),
       };
       doc.invoiceItems.push(item);
       return { id: item.id };
@@ -316,6 +342,11 @@ export function fakePort(opts = {}) {
     async read(id) {
       calls.push(`read:${id}`);
       const doc = structuredClone(get(id));
+      if (opts.supply) {
+        const sum = (key) => doc.invoiceItems.reduce((total, i) => total + i[key], 0);
+        doc.totalSum = sum("fixedTotalSum");
+        doc.totalNds = sum("fixedVatSum");
+      }
       if (opts.readWithoutReason) delete doc.discardReason;
       if (opts.cooking) {
         const c = typeof opts.components === "function" ? opts.components(doc) : opts.components;
@@ -366,7 +397,7 @@ export function fakePort(opts = {}) {
       const d = get(id);
       d.processed = false;
       // Приготовление после отмены сразу UNPROCESSED (проверено на проде), списание — через CANCELLING.
-      d.processingState = opts.cooking || opts.processing ? "UNPROCESSED" : "CANCELLING";
+      d.processingState = opts.cooking || opts.processing || opts.supply ? "UNPROCESSED" : "CANCELLING";
       d.cancelReads = opts.cancelReads ?? 1;
     },
     async remove(document) {
@@ -419,7 +450,9 @@ export function fakeReconcileStore(store) {
       const closedOpen = ["rejected", "deleted"].includes(act.status) && act.docs.some((d) => !d.deleted);
       const postedWithError = act.status === "posted" && act.lastError !== null;
       return live || closedOpen || postedWithError
-        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt, autoPost: act.autoPost }]
+        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt, autoPost: act.autoPost, sendHold: act.sendHold }]
+        : store.recheck
+          ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt, recheck: true }]
         : [];
     },
     async markPostedFromQr(snapshot) {

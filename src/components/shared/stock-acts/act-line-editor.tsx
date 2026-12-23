@@ -13,7 +13,7 @@ import {
   lineQuantity,
   quantityHint,
   type ActFormLine,
-  type ActKind,
+  type SheetKind,
   type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
@@ -39,7 +39,7 @@ export function ActLineEditor({
   onRemove,
   onOpenPhoto,
 }: {
-  kind: ActKind;
+  kind: SheetKind;
   line: ActFormLine;
   /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
   composition: CookingLinePreview | "pending" | null;

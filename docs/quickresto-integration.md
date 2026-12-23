@@ -292,6 +292,38 @@ Content-Type: application/json; charset=utf-8
 | Провести / отменить | `warehouse.documents.processing/action` | POST | как у приготовления: первый `read` сразу `PROCESSED` / `UNPROCESSED`. Остатки обоих складов двигаются и возвращаются сразу |
 | Удалить акт | `warehouse.documents.processing/remove` | **DELETE с телом** | `contextModule=warehouse.documents.items.processing`, тело — свежий `read` |
 
+### Операции над приходной накладной (backoffice)
+
+Проверено 2026-12-23, тестовая накладная «ПРОБА-SHEERLY»: создана непроведённой с двумя
+строками, отмечена оплаченной, отметка снята, удалена. **Не проводилась**: проведение, его отмена и
+оплата проведённой накладной не проверены. Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
+(далее `…IncomingInvoice`), строки — `…documents.items.common.InvoiceItem`. Общие query записи — те же,
+что у списания.
+
+| Операция | Путь | Метод | Особенности |
+| --- | --- | --- | --- |
+| Следующий номер | `warehouse.documents.incoming/preinit?className=…IncomingInvoice` | GET | «ПН…»; поставщика и склад подставляет сам, их не переносить |
+| Создать | `warehouse.documents.incoming/create` | POST | query `mode=previous30Days` + общие. Тело: `className`, `documentNumber` и `title` (свой номер принят как есть), `invoiceDate` (мс), `provider:{id,className}` (хватает id и класса), `store:{id,title,className}`, `comment`, `extraExpenses:0`, `paid:false`, `processed:false`, `deleted:false`, `external:false`, `transactionRegTime`, `totalSum:0`, `hasInvoiceItems:false`, `permanent:false`. Дата с `timeZone=-180` сохранилась ровно как прислана |
+| Добавить строку | `warehouse.documents.items.incoming/create` | POST | query `ownerContextId`, `ownerContextClassName=…IncomingInvoice` + общие. Тело: `product`, `measureUnit`, `actualAmount`, `effectiveAmount:0`, `vat` (объект ставки с `className`), цена и суммы — см. ниже |
+| Прочитать | `…incoming/read` и `warehouse.documents.items.incoming/select` | GET | шапка без строк; строки — `{ds:[{object}]}` |
+| Найти по метке | `…incoming/select?mode=previous30Days…`, публичный `list` | GET | `comment` отдают оба; фильтр `list` по `documentNumber` работает; удалённой накладной нет ни там, ни там |
+| Отметить оплату | `…incoming/update` | POST | тело — свежий `read` + `paid:true`, `paymentDate` (мс), `transactionAccount:{id,className:…finances.tranaccounts.TranAccount}`, `original_entity_sent`. Снять — `paid:false`, `paymentDate:null`, `transactionAccount:null`. На непроведённой работает, дата сохраняется точно, строки не тронуты, остаток счёта не изменился |
+| Удалить | `…incoming/remove` | **DELETE с телом** | `mode=previous30Days`, `contextModule=warehouse.documents.items.incoming`, тело — свежий `read`; удаление мягкое |
+
+**Деньги строки.** Присланный `fixedTotalSum` сохраняется: при цене 33,33 × 3 = 99,99 и присланных
+100,00 осталось 100,00, и итог шапки сложился из него. Без `fixedTotalSum` сумма = `priceWithVat` ×
+количество. **`price` (цена без НДС) Quick Resto сам не выводит:** без неё он считает её нулём, и вся
+сумма уходит в НДС (`fixedVatSum` 99,99 из 100). Значит, присылать надо и `price`, и
+`fixedTotalSumWithoutVat`, и `fixedVatSum`; тело с ними ещё не проверено. Ответ `create` несёт
+недосчитанные суммы (нули) — сверять только по повторному чтению. `costPriceSum` строки — от
+себестоимости товара, а не от цены накладной.
+
+**Справочники** (публичный `list` и back-office `select`): `core.dictionaries.vat` (`…vat.Vat`) — 0, 5, 10,
+20 и 22 %, все `priceIncludesVat`; отдельной записи «Без НДС» нет, это 0 % (`id` 1).
+`finances.tranaccounts` (`…TranAccount`) — счета оплаты, название в `name`. `warehouse.providers` —
+поставщики трёх классов (`Organization`, `Businessman`, `NaturalPerson`), название в `shortName`;
+публичный `list` по `Organization` отдаёт все три. Класс поставщика нужен для создания накладной.
+
 **Остатки склада одним запросом** — `warehouse.store.products/select?ownerContextId=<id склада>&ownerContextClassName=…store.Store&start=0&count=1000`
 (GET, 331 позиция сейфа за 0,8 с). Строка: `productId`, `productQuantityMU` — остаток в единице
 позиции (`measureUnitName`), `dtype`. **Листать нельзя**: `start` раздел не учитывает и на `start=1000`

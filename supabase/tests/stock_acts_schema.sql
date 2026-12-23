@@ -8,7 +8,7 @@ begin
    array['crm.cancel_reservation','crm.delete_reservations','crm.manage_guests','crm.manage_reservations',
          'crm.view_guest_details','crm.view_guests','crm.view_loyalty','crm.view_reservations',
          'kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review',
-         'stock.create_acts','stock.create_cooking','stock.create_processing'] then
+         'stock.create_acts','stock.create_cooking','stock.create_processing','stock.create_supplies'] then
   raise exception 'FAIL: набор станции не совпадает';
  end if;
  if exists(select 1 from public.permissions where code in('stock.post_acts','stock.post_cooking','stock.post_processing') and station_only) then

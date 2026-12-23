@@ -126,6 +126,7 @@ test("акты Sheerly: сколько не проведено и самый с�
   assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow"), "Самый старый: сегодня, 09:05");
   // Дальше вчера — дата: день по поясу заведения (21:30 UTC 16-го — уже 17-е в Москве).
   assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый: 17 декабря, 00:30");
+  assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow", "supply"), "Самая старая: сегодня, 09:05");
   assert.equal(stockActsOldestDetail(null, now, "Europe/Moscow"), null);
   assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
 });

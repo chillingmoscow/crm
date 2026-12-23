@@ -56,6 +56,7 @@ export async function loadSupplies(
     p_size: f.size,
     p_sort: f.sort,
     p_desc: f.desc,
+    p_view: f.view,
   });
   if (r.error) throw Error(r.error.message);
   return r.data as SupplyList;

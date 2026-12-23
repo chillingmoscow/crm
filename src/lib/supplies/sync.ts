@@ -4,7 +4,11 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { financeSource } from "@/lib/sales/finance-source";
 import { businessDate } from "@/lib/sales/time";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
-import { advanceSupplyRead, type SupplyReadJob } from "./source";
+import {
+  advanceSupplyRead,
+  SupplyReadChanged,
+  type SupplyReadJob,
+} from "./source";
 type Job = SupplyReadJob & {
   id: string;
   account_id: string;
@@ -59,6 +63,14 @@ export async function processSupplyRead() {
     if (saved.error) throw Error(saved.error.message);
     return { id: j.id, published: "publish" in next };
   } catch (e) {
+    if (e instanceof SupplyReadChanged) {
+      const again = await db.rpc("supply_restart", {
+        p_job: j.id,
+        p_lease: j.lease,
+      });
+      if (!again.error && again.data === true)
+        return { id: j.id, restarted: true };
+    }
     const limited = e instanceof SalesRateLimitError,
       transient =
         readingSource &&

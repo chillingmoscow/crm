@@ -10,7 +10,7 @@ export const PENDING_ACT_STATUSES = ["saved", "send_failed", "send_unknown", "pe
 export type PendingActs = { count: number; oldestAt: string | null };
 /** Ждут проведения по видам — бейджи меню. */
 export type PendingActCounts = Record<ActKind, number>;
-export const NO_PENDING_ACTS: PendingActCounts = { writeoff: 0, cooking: 0, processing: 0 };
+export const NO_PENDING_ACTS: PendingActCounts = { writeoff: 0, cooking: 0, processing: 0, supply: 0 };
 /** Событие окна: акты перечитаны после действия — бейджи меню перечитывают свои числа. */
 export const STOCK_ACTS_CHANGED_EVENT = "stock-acts:changed";
 

@@ -12,11 +12,11 @@ import type {
 import type { CookingDocComponent } from "./cooking.ts";
 
 /** Вид акта, который ходит в Quick Resto: у каждого свой модуль документов и свой порт. */
-export type StockActKind = "writeoff" | "cooking" | "processing";
+export type StockActKind = "writeoff" | "cooking" | "processing" | "supply";
 
 /** Вид акта из `stock_acts.kind`; незнакомый вид в Quick Resto не ходит. */
 export function stockActKind(kind: string): StockActKind {
-  if (kind === "writeoff" || kind === "cooking" || kind === "processing") return kind;
+  if (kind === "writeoff" || kind === "cooking" || kind === "processing" || kind === "supply") return kind;
   throw new Error("Акт этого вида пока не отправляется в Quick Resto");
 }
 
@@ -115,7 +115,18 @@ export type ActFollowUp = {
    * месяцы сами не обновляются, их ставим в очередь отдельно.
    */
   refreshJournal(scope: ActScope, dates: number[]): Promise<void>;
+  /** Накладная в Quick Resto изменилась: список накладных перечитает источник. */
+  refreshSupplies?(scope: ActScope): Promise<void>;
 };
+
+/** Чтение накладных — тоже подсказка: наша накладная видна в списке и без него. */
+export async function refreshSuppliesQuietly(followUp: ActFollowUp | undefined, scope: ActScope): Promise<void> {
+  try {
+    await followUp?.refreshSupplies?.(scope);
+  } catch (error) {
+    console.error("[stock-acts] чтение накладных:", error instanceof Error ? error.message : error);
+  }
+}
 
 /** Обновление журнала — подсказка, не часть действия: сбой не роняет то, что уже сделано. */
 export async function refreshJournalQuietly(
@@ -163,6 +174,9 @@ export type ActLineRow = {
   role?: "out" | "in";
   /** Переработка: категория шаблона — на неё свой документ Quick Resto. */
   groupKey?: string | null;
+  /** Накладная: сумма строки с НДС и ставка. */
+  amountCents?: number | null;
+  vatRate?: number | null;
 };
 
 export type ActDocRow = {
@@ -201,6 +215,16 @@ export type ActSnapshot = {
   reasons: Map<number, { title: string; raw: unknown }>;
   /** Склады аккаунта: внешний id → название. */
   stores: Map<number, string>;
+  /** Накладная: поставщик, номер из бумаги (пусто — «Без номера») и ставки НДС: значение → id Quick Resto. */
+  supply?: {
+    supplierExternalId: string;
+    supplierName: string;
+    supplierClass: string | null;
+    number: string;
+    vatIds: Map<number, number>;
+  };
+  /** Накладная: сумма в Quick Resto не сошлась — фоновая сверка её не повторяет, ждём человека. */
+  sendHold?: boolean;
 };
 
 /** Элемент `p_docs` для `stock_act_record_send`. */
@@ -223,6 +247,10 @@ export type ReconcileActBrief = {
   updatedAt: number;
   /** Переработка, которую проводит не человек, а сам акт. */
   autoPost?: boolean;
+  /** Накладная ждёт человека: сумма в Quick Resto не сошлась. */
+  sendHold?: boolean;
+  /** Проведённая накладная, которую чтение Quick Resto видит непроведённой или пропавшей. */
+  recheck?: boolean;
 };
 
 /** Чтение и служебная запись актов (admin-клиент). */
@@ -235,6 +263,8 @@ export type ActsStore = {
     status: "pending" | "send_failed" | "send_unknown";
     error: string | null;
     revision: number;
+    /** Накладная: повторять бесполезно, ждём человека. */
+    hold?: boolean;
   }): Promise<void>;
   markDocProcessed(docId: string): Promise<void>;
   /**
@@ -305,6 +335,8 @@ export type ActCommands = {
   markPosting(actId: string, revision: number, payer?: PayerChoice | null): Promise<MarkPostingResult>;
   markPosted(actId: string): Promise<void>;
   markUnposted(actId: string): Promise<void>;
+  /** Накладная: можно ли отменить проведение (оплата, связанный расход) — до изменений в Quick Resto. */
+  checkUnpost?(actId: string): Promise<void>;
 };
 
 // ---------------------------------------------------------------------------

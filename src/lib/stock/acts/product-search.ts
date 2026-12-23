@@ -56,6 +56,8 @@ export const PRODUCT_KIND_LABEL: Record<string, string> = {
 export const WRITEOFF_PRODUCT_KINDS: readonly string[] = ["ingredient", "semi_finished", "dish", "modifier"];
 /** Приготовить — то, у чего бывает техкарта; пустую техкарту отклонит проверка состава. */
 export const COOKING_PRODUCT_KINDS: readonly string[] = ["semi_finished", "dish"];
+/** Накладная Quick Resto принимает только ингредиенты. */
+export const SUPPLY_PRODUCT_KINDS: readonly string[] = ["ingredient"];
 
 /** Сколько позиций показывает поиск; дальше — просьба уточнить название. */
 export const PRODUCT_SEARCH_LIMIT = 50;

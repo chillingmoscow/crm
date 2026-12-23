@@ -5,5 +5,5 @@ import { docNumber } from "../format/number.ts";
  * стоит заглушка «Накладная №123» — в тексте остаётся только «№ 123».
  */
 export function supplyNumber(value: string | null | undefined): string {
-  return docNumber((value ?? "").replace(/^\s*накладная(?=\s*№)/i, ""));
+  return docNumber((value ?? "").replace(/^\s*накладная(?=\s*№)|^без номера$/i, ""));
 }

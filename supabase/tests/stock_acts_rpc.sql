@@ -92,9 +92,9 @@ begin
      or has_function_privilege('anon', 'private.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
     raise exception 'FAIL 1: private record_send is callable by users';
   end if;
-  if has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
-     or has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
-     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
+  if has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text,integer,boolean)', 'execute')
+     or has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text,integer,boolean)', 'execute')
+     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text,integer,boolean)', 'execute') then
     raise exception 'FAIL 2: public record_send must be service_role only';
   end if;
   if has_function_privilege('authenticated', 'private.stock_act_apply_payer(uuid,uuid,bigint)', 'execute')

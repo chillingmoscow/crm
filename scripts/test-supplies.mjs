@@ -27,6 +27,7 @@ try {
   }
   const {
     advanceSupplyRead: advance,
+    SupplyReadChanged,
     normalizeSupplyHeader: header,
     normalizeSupplyList: financial,
     supplyCalendarDate,
@@ -75,7 +76,7 @@ try {
   );
   assert.throws(
     () => financial([{ ...pub(1), totalSum: 0.28 }], [h], "Europe/Moscow", [1]),
-    /изменилась/,
+    (e) => e instanceof SupplyReadChanged && /изменилась/.test(e.message),
   );
   const missing = financial(
     [{ ...pub(1), paymentDate: null, transactionAccount: null }],

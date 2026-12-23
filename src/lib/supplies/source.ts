@@ -35,6 +35,8 @@ export const supplyFactSchema = supplyHeaderSchema
   })
   .strict();
 export type SupplyFact = z.infer<typeof supplyFactSchema>;
+/** Накладные поменялись, пока их читали: читать нужно заново, источник исправен. */
+export class SupplyReadChanged extends Error {}
 function obj(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v))
     throw Error("Quick Resto не подтвердил накладную");
@@ -125,12 +127,10 @@ export function normalizeSupplyList(
   timezone: string,
   businessIds: number[],
 ): SupplyFact[] {
-  if (
-    !Array.isArray(raw) ||
-    raw.length > 30000 ||
-    raw.length !== headers.length
-  )
+  if (!Array.isArray(raw) || raw.length > 30000)
     throw Error("Не подтверждён полный список накладных");
+  if (raw.length !== headers.length)
+    throw new SupplyReadChanged("Не подтверждён полный список накладных");
   const map = new Map(headers.map((h) => [h.id, h])),
     seen = new Set<number>();
   return raw
@@ -138,8 +138,9 @@ export function normalizeSupplyList(
       const r = obj(value),
         rid = ref(r.id),
         header = map.get(rid);
-      if (!header || seen.has(rid))
-        throw Error("Повторная или отсутствующая накладная");
+      if (!header)
+        throw new SupplyReadChanged("Повторная или отсутствующая накладная");
+      if (seen.has(rid)) throw Error("Повторная или отсутствующая накладная");
       seen.add(rid);
       const store = obj(r.store),
         business = obj(store.liteBusiness),
@@ -163,7 +164,7 @@ export function normalizeSupplyList(
         canonicalSourceValue(actual) !==
         canonicalSourceValue(comparable(header))
       )
-        throw Error("Накладная изменилась между чтениями");
+        throw new SupplyReadChanged("Накладная изменилась между чтениями");
       const account =
           r.transactionAccount == null ? null : obj(r.transactionAccount),
         paidAt = r.paymentDate == null ? null : instant(r.paymentDate),
@@ -235,7 +236,7 @@ export async function advanceSupplyRead(
         payload: { ...payload, facts, second: [] },
       };
     if (canonicalSourceValue(payload.facts) !== canonicalSourceValue(facts))
-      throw Error(
+      throw new SupplyReadChanged(
         "Оплата накладных изменилась во время проверки. Обновите поставки заново",
       );
     return { publish: facts };
@@ -274,7 +275,9 @@ export async function advanceSupplyRead(
       payload: { ...payload, first: sorted },
     };
   if (canonicalSourceValue(payload.first) !== canonicalSourceValue(sorted))
-    throw Error("Состав или данные накладных изменились во время проверки");
+    throw new SupplyReadChanged(
+      "Состав или данные накладных изменились во время проверки",
+    );
   return {
     phase: "financial_verify" as const,
     cursor: sorted.length,

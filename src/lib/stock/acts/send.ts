@@ -44,6 +44,7 @@ import {
   isAmbiguousQrError,
   qrErrorText,
   refreshJournalQuietly,
+  refreshSuppliesQuietly,
   stockActKind,
   withAccountCreateLock,
   withActLock,
@@ -59,6 +60,17 @@ import {
   type SendDocRecord,
   type StockActKind,
 } from "./ports.ts";
+import {
+  SUPPLY_HEADER_ERROR,
+  SUPPLY_PAID_ERROR,
+  SUPPLY_SUM_ERROR,
+  supplyHeaderBody,
+  supplyHeaderMatches,
+  supplyItemBody,
+  supplyLineMatches,
+  supplySumsMatch,
+  type SupplyMoneyLine,
+} from "./supply-doc.ts";
 
 export type { QrPort, StockActKind } from "./ports.ts";
 
@@ -114,6 +126,8 @@ class Outcome {
   docs: SendDocRecord[] = [];
   status: SendStatus = "pending";
   error: string | null = null;
+  /** Повторять бесполезно: ждём человека. */
+  hold = false;
 
   /**
    * Документ для `record_send`. Повторная запись того же документа Quick Resto
@@ -134,6 +148,12 @@ class Outcome {
     } else if (this.error === null) {
       this.error = qrErrorText(error);
     }
+  }
+
+  /** Quick Resto записал накладную не так: сама она не исправится. */
+  failHeld(message: string) {
+    this.fail(new Error(message), false);
+    this.hold = true;
   }
 
   result(): SendResult {
@@ -218,6 +238,10 @@ function sendLines(act: ActSnapshot, kind: StockActKind): SendLine[] {
       throw new Error(`Для позиции «${line.productName}» не настроен склад — обратитесь к управляющему`);
     if (kind === "processing" && (!line.groupKey || line.productKind !== "ingredient"))
       throw new Error(`Позиция «${line.productName}» не подходит к шаблону переработки — исправьте акт`);
+    if (kind === "supply" && line.productKind !== "ingredient")
+      throw new Error(`Позиция «${line.productName}» — не ингредиент: в накладную её не внести`);
+    if (kind === "supply" && (line.amountCents == null || line.vatRate == null))
+      throw new Error(`У позиции «${line.productName}» нет суммы — откройте накладную и сохраните ещё раз`);
     if (kind === "cooking" && !COOKABLE_KINDS.has(line.productKind))
       throw new Error(`Позиция «${line.productName}» — не полуфабрикат или блюдо: приготовить её нельзя`);
     return line as SendLine;
@@ -225,7 +249,7 @@ function sendLines(act: ActSnapshot, kind: StockActKind): SendLine[] {
 }
 
 /**
- * Группы документов: у списания — склад и причина, у приготовления — только склад, у
+ * Группы документов: у списания — склад и причина, у приготовления и накладной — только склад, у
  * переработки — склад «откуда» и категория (строка результата идёт к своей категории).
  */
 function planGroups(lines: SendLine[], kind: StockActKind): QrDocumentPlan[] {
@@ -269,8 +293,39 @@ function invoiceDateOf(doc: QrDocHeader): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** Совпадает ли документ Quick Resto с группой: дата, комментарий и строки (товар, количество, роль). */
-function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: number, kind: StockActKind): Compare {
+/** Строки накладной для сверки денег. */
+export function supplyMoneyLines(lines: ActLineRow[]): SupplyMoneyLine[] {
+  return lines.map((line) => ({
+    productExternalId: line.productExternalId,
+    quantity: line.quantity,
+    amountCents: line.amountCents ?? 0,
+    vatRate: line.vatRate ?? 0,
+  }));
+}
+
+/** Накладная в Quick Resto — та же: поставщик, номер, склад и деньги. */
+export function supplyDocMatches(doc: QrDoc, act: ActSnapshot, lines: ActLineRow[]): boolean {
+  return supplyHeaderFits(doc, act, lines) && supplySumsMatch(doc, supplyMoneyLines(lines));
+}
+
+function supplyHeaderFits(doc: QrDoc, act: ActSnapshot, lines: ActLineRow[]): boolean {
+  return (
+    act.supply !== undefined &&
+    supplyHeaderMatches(doc, {
+      supplierExternalId: act.supply.supplierExternalId,
+      number: act.supply.number,
+      storeExternalId: lines[0]?.storeExternalId ?? 0,
+    })
+  );
+}
+
+/**
+ * Совпадает ли документ Quick Resto с группой: дата, комментарий и строки (товар, количество, роль);
+ * у накладной ещё поставщик, номер и деньги — иначе исправленная цена до Quick Resto не дошла бы.
+ */
+function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, act: ActSnapshot, kind: StockActKind): Compare {
+  const { occurredAt } = act;
+  if (kind === "supply" && !supplyHeaderFits(doc, act, lines)) return { kind: "differs" };
   const date = invoiceDateOf(doc);
   if (date !== null && Math.abs(date - occurredAt) >= DATE_EPS_MS) return { kind: "differs" };
   if ((typeof doc.comment === "string" ? doc.comment : "").trim() !== comment.trim()) return { kind: "differs" };
@@ -284,13 +339,15 @@ function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, occurredAt: 
         line.productExternalId === productId &&
         (kind !== "processing" || line.role === itemRole(item)) &&
         typeof amount === "number" &&
-        Math.abs(line.quantity - amount) < AMOUNT_EPS,
+        Math.abs(line.quantity - amount) < AMOUNT_EPS &&
+        (kind !== "supply" || supplyLineMatches(item, supplyMoneyLines([line])[0])),
     );
     if (index < 0) return { kind: "differs" };
     used[index] = true;
   }
   const missing = lines.filter((_, i) => !used[i]);
-  return missing.length === 0 ? { kind: "same" } : { kind: "missing", missing };
+  if (missing.length > 0) return { kind: "missing", missing };
+  return kind !== "supply" || supplySumsMatch(doc, supplyMoneyLines(lines)) ? { kind: "same" } : { kind: "differs" };
 }
 
 /** Одна отправка одного акта: всё состояние попытки. */
@@ -435,6 +492,14 @@ class ActSync {
     const bodies: object[] = [];
     for (const line of lines) {
       const product = await this.productFor(line);
+      if (this.kind === "supply") {
+        const vatId = this.act.supply?.vatIds.get(line.vatRate ?? 0);
+        if (vatId === undefined)
+          throw new Error(`Ставки НДС ${line.vatRate} % нет в Quick Resto — обновите справочники и сохраните накладную ещё раз`);
+        const money = { quantity: line.quantity, amountCents: line.amountCents ?? 0, vatRate: line.vatRate ?? 0 };
+        bodies.push(supplyItemBody(product, money, vatId));
+        continue;
+      }
       bodies.push(
         this.kind === "processing"
           ? processingItemBody(product, line.quantity, line.role ?? "out")
@@ -473,13 +538,22 @@ class ActSync {
       actId: this.act.id,
       comment: this.act.comment,
     };
+    if (this.kind === "supply") {
+      const { supply } = this.act;
+      if (!supply?.supplierClass) throw new Error("Поставщика нет в справочнике — обновите список поставщиков");
+      const supplier = { externalId: Number(supply.supplierExternalId), className: supply.supplierClass };
+      return (number) => supplyHeaderBody({ ...common, number, supplier });
+    }
     if (this.kind === "cooking") return (number) => cookingInvoiceBody({ ...common, number });
     const reason = qrReason(this.act, key.reasonExternalId);
     return (number) => discardInvoiceBody({ ...common, reason, number: number || null });
   }
 
-  /** Строки по одной, затем проверка числа строк. false — сбой (записан в итог). */
-  private async addLines(documentId: number, bodies: object[], expectedTotal: number): Promise<boolean> {
+  /**
+   * Строки по одной, затем проверка числа строк, у накладной — и денег: Quick Resto записал другую
+   * сумму — черновик убираем, чтобы его не провели там с чужой ценой. false — сбой (записан в итог).
+   */
+  private async addLines(key: GroupKey, documentId: number, bodies: object[], lines: SendLine[]): Promise<boolean> {
     for (const body of bodies) {
       try {
         await this.port.createItem(documentId, body);
@@ -490,8 +564,14 @@ class ActSync {
     }
     try {
       const doc = await this.port.read(documentId);
-      if (doc.invoiceItems.length !== expectedTotal) {
+      if (doc.invoiceItems.length !== lines.length) {
         this.out.fail(new Error("Quick Resto записал не все строки акта — проверим и дошлём"), false);
+        return false;
+      }
+      if (this.kind === "supply" && !supplyDocMatches(doc, this.act, lines)) {
+        this.out.failHeld(supplyHeaderFits(doc, this.act, lines) ? SUPPLY_SUM_ERROR : SUPPLY_HEADER_ERROR);
+        await this.removeDraft(doc);
+        this.out.doc({ ...key, qrExternalId: documentId, qrNumber: doc.documentNumber ?? null, deleted: true });
         return false;
       }
     } catch (error) {
@@ -499,6 +579,12 @@ class ActSync {
       return false;
     }
     return true;
+  }
+
+  /** Удалить черновик. `doc` прочитан только что: зеркало об отметке оплаты могло ещё не знать. */
+  private async removeDraft(doc: QrDoc) {
+    if (this.kind === "supply" && doc.paid === true) throw new Error(SUPPLY_PAID_ERROR);
+    await this.port.remove(doc);
   }
 
   private async createDoc(key: GroupKey, lines: SendLine[]) {
@@ -516,7 +602,8 @@ class ActSync {
     let created: { id: number; documentNumber: string };
     try {
       created = await withAccountCreateLock(this.act.accountId, async () => {
-        const number = await this.port.preinitNumber();
+        // У накладной номер — из бумаги; Quick Resto даёт его, только когда в бумаге номера нет.
+        const number = this.act.supply?.number || (await this.port.preinitNumber());
         // Приготовлению и переработке номер обязателен (без него Quick Resto не проверялся).
         if (this.kind !== "writeoff" && !number) throw new Error("Quick Resto не выдал номер акта — попробуем ещё раз");
         createStarted = true;
@@ -529,7 +616,7 @@ class ActSync {
       return;
     }
     this.out.doc({ ...key, qrExternalId: created.id, qrNumber: created.documentNumber || null });
-    await this.addLines(created.id, bodies, bodies.length);
+    await this.addLines(key, created.id, bodies, lines);
   }
 
   /** Документы групп, которых больше нет (правка или удаление акта), — удалить в Quick Resto. */
@@ -554,7 +641,7 @@ class ActSync {
       if (!doc.deleted) {
         if (doc.processed)
           throw new Error(`Акт ${docNumber(doc.documentNumber ?? target)} уже проведён в Quick Resto — удалить его можно только там`);
-        await this.port.remove(doc);
+        await this.removeDraft(doc);
         this.noteRemoved(doc);
       }
       this.out.doc({ ...key, qrExternalId: target, qrNumber: doc.documentNumber ?? row.qrNumber, deleted: true });
@@ -592,7 +679,7 @@ class ActSync {
     const moved = this.kind === "processing" && refId(doc.store) !== this.targetStore(lines);
     const diff: Compare = moved
       ? { kind: "differs" }
-      : compareDoc(doc, lines, this.commentFor(key), this.act.occurredAt, this.kind);
+      : compareDoc(doc, lines, this.commentFor(key), this.act, this.kind);
     if (diff.kind === "same") {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
       return "done" as const;
@@ -606,13 +693,13 @@ class ActSync {
         this.out.fail(error, false);
         return "done" as const;
       }
-      await this.addLines(documentId, bodies, lines.length);
+      await this.addLines(key, documentId, bodies, lines);
       return "done" as const;
     }
     // Правка: черновик пересоздаётся (удалить старый, затем создать новый — иначе при
     // сбое удаления в Quick Resto остались бы оба и провелись бы вместе).
     try {
-      await this.port.remove(doc);
+      await this.removeDraft(doc);
     } catch (error) {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
       this.out.fail(error, isAmbiguousQrError(error));
@@ -686,9 +773,10 @@ async function syncAct(deps: SendDeps, actId: string): Promise<SendResult> {
   } catch (error) {
     out.fail(error, false);
   }
-  await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision });
+  await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision, ...(out.hold ? { hold: true } : {}) });
   // Дату передвинули: журнал прежнего месяца иначе помнил бы удалённый черновик.
   if (moved.length > 0 && act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, moved);
+  if (act.kind === "supply" && out.docs.length > 0) await refreshSuppliesQuietly(deps.followUp, deps.scope);
   return out.result();
 }
 
@@ -707,6 +795,26 @@ export function sendStockAct(deps: SendDeps, actId: string): Promise<SendResult>
  */
 export function syncStockActEdits(deps: SendDeps, actId: string): Promise<SendResult> {
   return sendStockAct(deps, actId);
+}
+
+/**
+ * Накладную отметили оплаченной прямо в Quick Resto — спрашиваем до правки, удаления и отклонения,
+ * чтобы отказать сразу. Quick Resto не ответил — не мешаем: перед удалением черновика проверка повторится.
+ */
+export async function isSupplyPaidInQr(deps: SendDeps, actId: string): Promise<boolean> {
+  try {
+    const act = await loadScopedAct(deps, actId);
+    if (act?.kind !== "supply") return false;
+    const port = portForAct(deps, act);
+    for (const row of act.docs) {
+      if (row.deleted || row.qrExternalId === null) continue;
+      const doc = await port.read(row.qrExternalId);
+      if (!doc.deleted && doc.paid === true) return true;
+    }
+  } catch (error) {
+    console.error("[supplies] отметка оплаты не проверена:", error instanceof Error ? error.message : error);
+  }
+  return false;
 }
 
 /**
@@ -732,6 +840,7 @@ export function removeStockActDrafts(
     // Приготовления в журнале «Списаний» нет.
     if (act.kind === "writeoff" && out.docs.some((d) => d.deleted && d.qrExternalId !== null))
       await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
+    if (act.kind === "supply") await refreshSuppliesQuietly(deps.followUp, deps.scope);
     return out.status === "pending"
       ? { ok: true as const }
       : { ok: false as const, error: out.error ?? "Не удалось удалить акт в Quick Resto" };

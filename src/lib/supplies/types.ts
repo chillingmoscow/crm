@@ -3,6 +3,8 @@ import type { SupplyFact } from "./source";
 export const supplyFiltersSchema = z
   .object({
     month: z.string().regex(/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/),
+    /** Свои или ждущие проведения накладные Sheerly. */
+    view: z.enum(["", "pending", "mine"]),
     search: z.string().max(120),
     paid: z.enum(["", "paid", "unpaid", "draft", "review"]),
     provider: z.number().int().positive().nullable(),
@@ -21,7 +23,13 @@ export type SupplyRow = {
   data: SupplyFact;
   missing: boolean;
   payment: SupplyPaymentSummary;
+  /** Накладная в копии Quick Resto; null — туда ещё не попала, карточка собирается из акта. */
+  documentId: string | null;
+  /** Накладную внесли в Sheerly; null — в Quick Resto. */
+  act: { id: string; status: string; hold: boolean; mine: boolean } | null;
 };
+/** Что человеку можно в разделе накладных. */
+export type SupplyRights = { finance: boolean; canCreate: boolean; canPost: boolean };
 export type SupplyPaymentSummary = {
   state: "unlinked" | "partial" | "paid" | "review";
   allocatedCents: number;
@@ -75,7 +83,7 @@ export type SupplyHistory = {
   reason: string;
   created_at: string;
 };
-export type SupplyDetail = SupplyRow & {
+export type SupplyDetail = Omit<SupplyRow, "documentId" | "act"> & {
   history: SupplyHistory[];
   payments: SupplyPayment[];
   canLink: boolean;

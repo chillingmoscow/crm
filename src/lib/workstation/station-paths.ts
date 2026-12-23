@@ -24,6 +24,7 @@ export const STATION_PATHS: readonly { path: string; exact?: boolean }[] = [
   { path: "/documents/writeoffs" },
   { path: "/documents/cooking" },
   { path: "/documents/processing" },
+  { path: "/documents/supplies" },
 ];
 
 /**

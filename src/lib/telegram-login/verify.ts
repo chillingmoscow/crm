@@ -1,0 +1,35 @@
+import { createPublicKey, verify, type JsonWebKey as NodeJsonWebKey } from "node:crypto";
+
+/**
+ * Проверка ID-токена «Log In With Telegram» (RS256 JWT). Ключи (JWKS) передаёт
+ * вызывающий, `now` — в секундах, как `exp` в токене. Любое сомнение — `null`.
+ */
+export function verifyTelegramToken(
+  token: string,
+  { clientId, keys, now }: { clientId: string; keys: JsonWebKey[]; now: number },
+): { id: string } | null {
+  const [head, body, signature, extra] = token.split(".");
+  if (!clientId || !head || !body || !signature || extra !== undefined) return null;
+  try {
+    const header = decode(head);
+    if (header?.alg !== "RS256" || typeof header.kid !== "string") return null;
+    const jwk = keys.find((key) => (key as { kid?: string }).kid === header.kid);
+    if (!jwk) return null;
+    const key = createPublicKey({ key: jwk as NodeJsonWebKey, format: "jwk" });
+    if (key.asymmetricKeyType !== "rsa") return null;
+    if (!verify("RSA-SHA256", Buffer.from(`${head}.${body}`), key, Buffer.from(signature, "base64url"))) return null;
+
+    const claims = decode(body);
+    if (claims?.iss !== "https://oauth.telegram.org") return null;
+    if (String(claims.aud) !== clientId) return null;
+    if (typeof claims.exp !== "number" || !(claims.exp > now)) return null;
+    const id = typeof claims.id === "number" || typeof claims.id === "string" ? String(claims.id) : "";
+    return /^[1-9]\d{0,14}$/.test(id) ? { id } : null;
+  } catch {
+    return null;
+  }
+}
+
+function decode(part: string): Record<string, unknown> | null {
+  return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+}

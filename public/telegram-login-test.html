@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Проба входа через Telegram</title>
+<style>
+  body { margin: 0; padding: 24px 16px; font: 16px/1.5 -apple-system, system-ui, Roboto, Arial, sans-serif; color: #111; background: #fff; }
+  main { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 22px; line-height: 1.3; }
+  button { font: inherit; font-size: 16px; min-height: 48px; width: 100%; border: 0; border-radius: 8px; background: #119af5; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  dt { margin-top: 12px; color: #666; }
+  dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; }
+  #status { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Проба входа через Telegram</h1>
+  <p>Временная служебная страница. Полученный токен разбирается прямо здесь: страница его никуда не отправляет и не сохраняет.</p>
+  <button id="login" type="button" disabled>Войти через Telegram</button>
+  <p id="status" role="status"></p>
+  <dl id="result"></dl>
+</main>
+<script>
+(function () {
+  'use strict';
+
+  var button = document.getElementById('login');
+  var statusLine = document.getElementById('status');
+  var result = document.getElementById('result');
+
+  function say(text) {
+    statusLine.textContent = text;
+  }
+
+  function addRow(name, value) {
+    var term = document.createElement('dt');
+    var description = document.createElement('dd');
+    term.textContent = name;
+    description.textContent = value === undefined || value === null ? 'нет' : String(value);
+    result.appendChild(term);
+    result.appendChild(description);
+  }
+
+  // base64url -> байты -> UTF-8
+  function decodePayload(token) {
+    var parts = token.split('.');
+    if (parts.length !== 3) throw new Error('это не JWT');
+    var base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (base64.length % 4) base64 += '=';
+    var bytes = Uint8Array.from(atob(base64), function (c) { return c.charCodeAt(0); });
+    return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+  }
+
+  function readableTime(seconds) {
+    if (typeof seconds !== 'number') return 'нет';
+    return new Date(seconds * 1000).toLocaleString('ru-RU', { timeZoneName: 'short' });
+  }
+
+  function onAuth(data) {
+    result.textContent = '';
+    if (!data || data.error) {
+      var reason = data && data.error ? String(data.error) : 'пустой ответ';
+      say(reason === 'popup_closed'
+        ? 'Вход отменён: окно Telegram закрыто (popup_closed).'
+        : 'Ошибка входа: ' + reason);
+      return;
+    }
+    if (!data.id_token) {
+      say('Ответ получен без токена.');
+      addRow('id_token получен', 'нет');
+      return;
+    }
+    var claims;
+    try {
+      claims = decodePayload(data.id_token);
+    } catch (e) {
+      say('Не удалось разобрать токен.');
+      addRow('id_token получен', 'да');
+      return;
+    }
+    say('Вход выполнен. Подпись токена здесь не проверяется.');
+    addRow('id_token получен', 'да');
+    addRow('id', claims.id);
+    addRow('iss', claims.iss);
+    addRow('aud', claims.aud);
+    addRow('exp', claims.exp);
+    addRow('exp (время)', readableTime(claims.exp));
+  }
+
+  // Номер приложения @ChillingHelperBot (открытый). Из адреса не берём: по чужой ссылке
+  // с нашего сайта можно было бы предложить вход в чужого бота.
+  var clientId = '2120644179';
+
+  say('Загружаем кнопку входа…');
+  var script = document.createElement('script');
+  script.src = 'https://oauth.telegram.org/js/telegram-login.js?6';
+  script.onload = function () {
+    try {
+      window.Telegram.Login.init(
+        { client_id: Number(clientId), scope: ['profile', 'write'], lang: 'ru' },
+        onAuth
+      );
+    } catch (e) {
+      say('Ошибка запуска входа: ' + e.message);
+      return;
+    }
+    button.addEventListener('click', function () {
+      result.textContent = '';
+      say('Ждём ответ от Telegram… Если окно не открылось, разрешите всплывающие окна и нажмите ещё раз.');
+      window.Telegram.Login.open();
+    });
+    button.disabled = false;
+    say('');
+  };
+  script.onerror = function () {
+    say('Не удалось загрузить библиотеку Telegram. Проверьте сеть и обновите страницу.');
+  };
+  document.head.appendChild(script);
+})();
+</script>
+</body>
+</html>

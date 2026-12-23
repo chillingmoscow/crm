@@ -6,6 +6,7 @@ import { loadPayroll } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { validDate } from "@/lib/sales/time";
 import { EmployeePayrollPage } from "../_components/employee-payroll-page";
+import { PayrollNoAccess } from "../_components/payroll-no-access";
 import { EmployeePayrollLoading } from "../_components/employee-payroll-loading";
 import { createClient, getCachedActiveVenueId, getCachedPermissionChecker } from "@/lib/supabase/server";
 
@@ -38,6 +39,8 @@ export default async function EmployeeSalaryPage({
     redirect(
       `/people/staff/${cardUserId}?tab=pay&from=payroll${pickedMonth ? `&month=${pickedMonth}` : ""}`,
     );
+  const can = await getCachedPermissionChecker();
+  if (!can("payroll.view") && !can("payroll.view_own")) return <PayrollNoAccess />;
   return (
     <Suspense fallback={<EmployeePayrollLoading />}>
       <EmployeeSalary employeeId={employeeId} pickedMonth={pickedMonth} />

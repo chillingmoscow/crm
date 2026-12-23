@@ -1571,7 +1571,7 @@ import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 
 ## Состояния
 
-- У каждого маршрута есть `loading.tsx` (скелетон шапки и таблицы в `PageFrame`) и `error.tsx` (в `PageFrame`, через `EmptyState`, с кнопкой повтора, без технических слов).
+- У каждого маршрута есть `loading.tsx` (скелетон шапки и таблицы в `PageFrame`; исключение — страница, которая может перенаправить: у неё скелетон в `Suspense`, см. `CLAUDE.md`) и `error.tsx` (в `PageFrame`, через `EmptyState`, с кнопкой повтора, без технических слов).
 - **Иллюстрации пустых состояний** — четыре по смыслу, одной линией на
   `currentColor` (muted-foreground) с одной синей деталью, подложка — круг
   цвета фона: `illustration="empty"` (данных ещё нет, архив пуст),

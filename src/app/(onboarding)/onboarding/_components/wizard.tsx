@@ -133,6 +133,7 @@ interface Props {
   startQuickRestoFlow?: boolean;
   /** Hides the «Из DaData» button on the legal-entity step when DaData isn't configured. */
   dadataEnabled?: boolean;
+  telegramClientId?: string | null;
 }
 
 export function OnboardingWizard({
@@ -142,6 +143,7 @@ export function OnboardingWizard({
   initialAccount,
   startQuickRestoFlow = false,
   dadataEnabled = true,
+  telegramClientId = null,
 }: Props) {
   const [step, setStep] = useState(1);
   const [data, setData] = useState<WizardData>(INITIAL_DATA);
@@ -248,6 +250,7 @@ export function OnboardingWizard({
           {step === 2 && (
             <StepProfile
               initial={savedProfile ?? initialProfile}
+              telegramClientId={telegramClientId}
               stepLabel={`Шаг 2 из ${totalSteps}`}
               onNext={() => goTo(3)}
               onSaved={(p) => setSavedProfile(p)}

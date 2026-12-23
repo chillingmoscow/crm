@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
+import { loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { OnboardingWizard } from "./_components/wizard";
 import { getSystemRoles } from "./actions";
 import type { ProfileInitialData } from "./_components/step-profile";
@@ -58,7 +59,7 @@ export default async function OnboardingPage({
     .eq("owner_id", user.id)
     .maybeSingle();
 
-  const roles = await getSystemRoles();
+  const [roles, telegramLogin] = await Promise.all([getSystemRoles(), loadTelegramLogin(user.id)]);
 
   const initialProfile: ProfileInitialData = {
     firstName:  profile?.first_name  ?? "",
@@ -83,6 +84,7 @@ export default async function OnboardingPage({
       }}
       startQuickRestoFlow={forceMode && startQuickRestoFlow}
       dadataEnabled={isDadataConfigured()}
+      telegramClientId={telegramLogin?.clientId ?? null}
     />
   );
 }

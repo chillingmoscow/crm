@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConnectTelegramButton } from "@/components/telegram/connect-button";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { SaveBar } from "@/components/shared/save-bar";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -88,6 +89,8 @@ interface Props {
   profile:        OwnProfile;
   email:          string;
   emailConfirmed: boolean;
+  /** Вход через Telegram настроен: вместо ввода ID — кнопка. */
+  telegramClientId: string | null;
 }
 
 function FormSection({
@@ -182,6 +185,7 @@ export function ProfileSettingsPage({
   profile,
   email,
   emailConfirmed,
+  telegramClientId,
 }: Props) {
   const [avatarUrl, setAvatarUrl]                 = useState<string | null>(profile.avatar_url);
   const [contactEmail, setContactEmail]           = useState(email);
@@ -203,7 +207,7 @@ export function ProfileSettingsPage({
 
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  const { register, handleSubmit, control, reset, formState: { errors } } =
+  const { register, handleSubmit, control, reset, setValue, getValues, formState: { errors } } =
     useForm<FormValues>({
       resolver: zodResolver(schema),
       // Первое поле с ошибкой показывает onInvalid: «Пол» — список, сам он
@@ -277,7 +281,8 @@ export function ProfileSettingsPage({
         first_name:  values.first_name,
         last_name:   values.last_name,
         phone:       values.phone || null,
-        telegram_id: values.telegram_id || null,
+        // Подключённый кнопкой ID пишет сервер, форма его не передаёт.
+        ...(telegramClientId ? {} : { telegram_id: values.telegram_id || null }),
         gender:      values.gender as Gender,
         birth_date:  values.birth_date || null,
         address:     values.address || null,
@@ -286,7 +291,14 @@ export function ProfileSettingsPage({
       });
       if (result.error) { toast.error(errorText(result.error, "Не удалось сохранить профиль. Попробуйте ещё раз.")); return; }
       // Поправленное, пока шло сохранение, остаётся в полях как новое изменение.
-      setSaved(values);
+      setSaved(telegramClientId ? { ...values, telegram_id: getValues("telegram_id") } : values);
+      // Вход настроили, пока страница была открыта: введённый ID не записан — возвращаем прежний.
+      if (result.telegramNote) {
+        setValue("telegram_id", saved.telegram_id);
+        setSaved({ ...values, telegram_id: saved.telegram_id });
+        toast.warning(result.telegramNote, { duration: 15000 });
+        return;
+      }
       // Один тост: либо праздничный (с конфетти) если только что достигли 100%,
       // либо обычный «обновлено».
       if (completion.pct === 100 && prevCompletionRef.current < 100) {
@@ -416,7 +428,9 @@ export function ProfileSettingsPage({
           </div>
           {completion.missingSteps.length > 0 && (
             <p className="text-[13px] text-muted-foreground leading-snug pt-1">
-              {completion.missingSteps[0].hint}
+              {completion.missingSteps[0].key === "telegram_id" && telegramClientId
+                ? "Подключите Telegram в «Контактах» — вас пригласят в рабочие чаты команды"
+                : completion.missingSteps[0].hint}
             </p>
           )}
         </section>
@@ -612,35 +626,50 @@ export function ProfileSettingsPage({
                 </Button>
               </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="telegram_id" className="text-[13px] font-medium">Telegram ID</Label>
-              <Controller
-                control={control}
-                name="telegram_id"
-                render={({ field }) => (
-                  <Input
-                    id="telegram_id"
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    placeholder="123456789"
-                    value={field.value ?? ""}
-                    onChange={(e) => field.onChange(e.target.value.replace(/\D+/g, ""))}
-                    onBlur={field.onBlur}
-                  />
-                )}
-              />
-              <p className="text-xs text-muted-foreground">
-                Это число, а не имя пользователя. Узнать его можно через бота{" "}
-                <a
-                  href="https://t.me/WhatChatIDBot"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-brand underline"
-                >
-                  @WhatChatIDBot
-                </a>
-              </p>
-            </div>
+            {telegramClientId ? (
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-medium leading-none">Telegram</p>
+                <ConnectTelegramButton
+                  clientId={telegramClientId}
+                  connected={Boolean(saved.telegram_id)}
+                  onConnected={(id) => {
+                    // ID уже записан: полоса «Сохранить» из-за него не появляется.
+                    setValue("telegram_id", id);
+                    setSaved((prev) => ({ ...prev, telegram_id: id }));
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="telegram_id" className="text-[13px] font-medium">Telegram ID</Label>
+                <Controller
+                  control={control}
+                  name="telegram_id"
+                  render={({ field }) => (
+                    <Input
+                      id="telegram_id"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      placeholder="123456789"
+                      value={field.value ?? ""}
+                      onChange={(e) => field.onChange(e.target.value.replace(/\D+/g, ""))}
+                      onBlur={field.onBlur}
+                    />
+                  )}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Это число, а не имя пользователя. Узнать его можно через бота{" "}
+                  <a
+                    href="https://t.me/WhatChatIDBot"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-brand underline"
+                  >
+                    @WhatChatIDBot
+                  </a>
+                </p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="address" className="text-[13px] font-medium">Адрес проживания</Label>
               <Input

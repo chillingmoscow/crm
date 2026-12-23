@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ConnectTelegramButton } from "@/components/telegram/connect-button";
 import { uploadAvatar, saveProfile } from "../actions";
 
 // ─── Schema ──────────────────────────────────────────────────────────────────
@@ -28,6 +29,10 @@ const schema = z.object({
   telegramId: z.string().min(1, "Укажите Telegram ID").regex(/^\d+$/, "Telegram ID — только цифры"),
   address:    z.string().optional(),
 });
+
+// Вход через Telegram настроен: ID пишет сервер по кнопке, поля нет. Подключение
+// не обязательно — если у Telegram сбой, человек всё равно закончит анкету.
+const telegramLoginSchema = schema.extend({ telegramId: z.string() });
 
 type Form = z.infer<typeof schema>;
 
@@ -47,6 +52,8 @@ export interface ProfileInitialData {
 interface Props {
   initial:   ProfileInitialData;
   stepLabel: string;
+  /** Вход через Telegram настроен: вместо ввода ID — кнопка. */
+  telegramClientId: string | null;
   onNext:    () => void;
   onSaved?:  (data: ProfileInitialData) => void;
 }
@@ -72,7 +79,7 @@ function daysInMonth(month: string, year: string): number {
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
+export function StepProfile({ initial, stepLabel, telegramClientId, onNext, onSaved }: Props) {
   const [photoPreview, setPhotoPreview] = useState<string | null>(initial.photoUrl);
   const [uploading, setUploading]       = useState(false);
   const [photoUrl, setPhotoUrl]         = useState<string | null>(initial.photoUrl);
@@ -105,7 +112,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
     control,
     formState: { errors, isSubmitting },
   } = useForm<Form>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(telegramClientId ? telegramLoginSchema : schema),
     defaultValues: {
       firstName:  initial.firstName,
       lastName:   initial.lastName,
@@ -166,13 +173,13 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
       ? `${values.birthYear}-${values.birthMonth.padStart(2, "0")}-${values.birthDay.padStart(2, "0")}`
       : "";
 
-    const { error } = await saveProfile({
+    const { error, telegramNote } = await saveProfile({
       firstName:  values.firstName,
       lastName:   values.lastName,
       gender:     values.gender,
       birthDate,
       phone:      values.phone,
-      telegramId: values.telegramId,
+      telegramId: telegramClientId ? null : values.telegramId,
       address:    values.address ?? "",
       photoUrl,
     });
@@ -181,6 +188,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
       toast.error(error);
       return;
     }
+    if (telegramNote) toast.warning(telegramNote, { duration: 15000 });
 
     onSaved?.({
       firstName:  values.firstName,
@@ -189,7 +197,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
       gender:     values.gender,
       birthDate:  birthDate || null,
       phone:      values.phone,
-      telegramId: values.telegramId,
+      telegramId: telegramNote ? initial.telegramId : values.telegramId || null,
       address:    values.address ?? null,
     });
     onNext();
@@ -401,62 +409,73 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
               )}
             </div>
 
-            {/* Telegram ID */}
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="telegramId" className="text-sm font-medium text-foreground">
-                  Telegram ID
-                </label>
-                <div
-                  className="relative inline-flex"
-                  onMouseEnter={showTooltip}
-                  onMouseLeave={hideTooltip}
-                >
-                  {/* Кнопка, а не голый значок: на телефоне наведения нет, подсказка
-                      открывается нажатием (и, как с мышью, сама прячется через 5 секунд). */}
-                  <button
-                    type="button"
-                    aria-label="Как узнать Telegram ID"
-                    aria-expanded={tooltipVisible}
-                    onClick={showTooltip}
-                    className="touch-target inline-flex rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <HelpCircle className="w-4 h-4" />
-                  </button>
-                  {tooltipVisible && (
-                    <div
-                      onMouseEnter={showTooltip}
-                      onMouseLeave={hideTooltip}
-                      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2
-                                 w-64 rounded-xl bg-foreground px-3 py-2.5 text-xs text-background shadow-lg z-10"
-                    >
-                      Чтобы узнать свой числовой ID, напишите боту{" "}
-                      <a
-                        href="https://t.me/userinfobot"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-background underline hover:opacity-80"
-                      >
-                        @userinfobot
-                      </a>{" "}
-                      в Telegram — он пришлёт ваш ID в ответ.
-                      <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px
-                                      border-4 border-transparent border-t-foreground" />
-                    </div>
-                  )}
-                </div>
+            {/* Telegram: кнопка, а где вход не настроен — числовой ID */}
+            {telegramClientId ? (
+              <div className="space-y-1.5">
+                <p className="text-sm font-medium text-foreground">Telegram</p>
+                <ConnectTelegramButton
+                  clientId={telegramClientId}
+                  connected={Boolean(initial.telegramId)}
+                  onConnected={(id) => setValue("telegramId", id)}
+                />
               </div>
-              <input
-                id="telegramId"
-                inputMode="numeric"
-                placeholder="123456789"
-                className={inputCls(!!errors.telegramId)}
-                {...register("telegramId")}
-              />
-              {errors.telegramId && (
-                <p className="text-xs text-destructive">{errors.telegramId.message}</p>
-              )}
-            </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="telegramId" className="text-sm font-medium text-foreground">
+                    Telegram ID
+                  </label>
+                  <div
+                    className="relative inline-flex"
+                    onMouseEnter={showTooltip}
+                    onMouseLeave={hideTooltip}
+                  >
+                    {/* Кнопка, а не голый значок: на телефоне наведения нет, подсказка
+                        открывается нажатием (и, как с мышью, сама прячется через 5 секунд). */}
+                    <button
+                      type="button"
+                      aria-label="Как узнать Telegram ID"
+                      aria-expanded={tooltipVisible}
+                      onClick={showTooltip}
+                      className="touch-target inline-flex rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <HelpCircle className="w-4 h-4" />
+                    </button>
+                    {tooltipVisible && (
+                      <div
+                        onMouseEnter={showTooltip}
+                        onMouseLeave={hideTooltip}
+                        className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2
+                                   w-64 rounded-xl bg-foreground px-3 py-2.5 text-xs text-background shadow-lg z-10"
+                      >
+                        Чтобы узнать свой числовой ID, напишите боту{" "}
+                        <a
+                          href="https://t.me/userinfobot"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-background underline hover:opacity-80"
+                        >
+                          @userinfobot
+                        </a>{" "}
+                        в Telegram — он пришлёт ваш ID в ответ.
+                        <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px
+                                        border-4 border-transparent border-t-foreground" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <input
+                  id="telegramId"
+                  inputMode="numeric"
+                  placeholder="123456789"
+                  className={inputCls(!!errors.telegramId)}
+                  {...register("telegramId")}
+                />
+                {errors.telegramId && (
+                  <p className="text-xs text-destructive">{errors.telegramId.message}</p>
+                )}
+              </div>
+            )}
 
             {/* Адрес */}
             <div className="space-y-1.5">

@@ -4,6 +4,7 @@
 
 import { ACT_CREATING_LOCK_REASON } from "@/lib/inventory/act-creation-job";
 import { revalidatePath } from "next/cache";
+import { docNumber } from "@/lib/format/number";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import {
@@ -182,7 +183,7 @@ export async function assignInventoryReviewer(input: {
         venueId: before.venue_id ?? null,
         documentId: input.documentId,
         type: "inventory.document.review_assigned",
-        title: `Вы назначены проверяющим по акту № ${before.document_number}`,
+        title: `Вы назначены проверяющим по акту ${docNumber(before.document_number)}`,
         body: "Когда исполнитель завершит акт, проверьте итоги и при необходимости верните на пересчёт.",
       });
     }
@@ -298,7 +299,7 @@ export async function assignInventoryDocument(input: {
           venue_id: before.venue_id ?? null,
           type: "inventory.document.assigned",
           category: "inventory",
-          title: `Вам назначен акт инвентаризации № ${before.document_number}`,
+          title: `Вам назначен акт инвентаризации ${docNumber(before.document_number)}`,
           body: "Откройте акт, проверьте позиции и заполните фактические остатки.",
           link: `/documents/inventory/${input.documentId}`,
           actor_user_id: ctx.user?.id ?? null,

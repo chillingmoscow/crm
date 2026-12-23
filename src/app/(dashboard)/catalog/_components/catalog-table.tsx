@@ -14,10 +14,8 @@ import {
   Archive,
   ChevronRight,
   ExternalLink,
-  Folder,
   ImagePlus,
   Loader2,
-  Package,
   SearchX,
 } from "lucide-react";
 
@@ -28,6 +26,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { Money } from "@/components/shared/money";
 import { LocalDateTime } from "@/components/shared/local-date-time";
 import { PageFrame } from "@/components/shared/page-frame";
+import { PRODUCT_KIND_ICON, ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import {
   DataTable,
   ROW_MENU_COLUMN_SIZE,
@@ -46,7 +45,7 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { InventorySyncButton } from "@/app/(dashboard)/inventory/_components/inventory-sync-button";
 
-import type { CatalogKindConfig } from "../_lib/kinds";
+import type { CatalogKind, CatalogKindConfig } from "../_lib/kinds";
 import {
   countProducts,
   countVisibleProducts,
@@ -115,23 +114,22 @@ function treePad(px: number): CSSProperties {
 function Thumb({
   url,
   previewUrl,
-  type,
+  kind,
   name,
 }: {
   url: string | null;
   previewUrl: string | null;
-  type: "group" | "product";
+  kind: "group" | CatalogKind;
   name: string;
 }) {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
-  const Icon = type === "group" ? Folder : Package;
   const tile =
     "relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted text-muted-foreground";
   if (!url || failed) {
     return (
       <span className={tile}>
-        <Icon className="size-4" aria-hidden />
+        <ProductKindIcon kind={kind} className="size-4" />
       </span>
     );
   }
@@ -151,7 +149,7 @@ function Thumb({
           className={cn(tile, "outline-none focus-visible:ring-2 focus-visible:ring-brand/30")}
         >
           {/* Пока фото грузится, под ним виден значок — ячейка не пустая. */}
-          <Icon className="size-4" aria-hidden />
+          <ProductKindIcon kind={kind} className="size-4" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={url}
@@ -516,7 +514,7 @@ export function CatalogTable({
                   className={cn("motion-chevron size-4", item.expanded && "rotate-90")}
                 />
               </button>
-              <Thumb url={group.imageUrl} previewUrl={group.previewUrl} type="group" name={group.name} />
+              <Thumb url={group.imageUrl} previewUrl={group.previewUrl} kind="group" name={group.name} />
               <span className="min-w-0">
                 <span className="block truncate font-medium" data-tip={group.name}>
                   {group.name}
@@ -539,7 +537,7 @@ export function CatalogTable({
             <Thumb
               url={product.imageUrl}
               previewUrl={product.previewUrl}
-              type="product"
+              kind={config.kind}
               name={product.name}
             />
             <Link
@@ -716,7 +714,7 @@ export function CatalogTable({
   } else if (emptyCatalog) {
     body = (
       <EmptyState
-        icon={Package}
+        icon={PRODUCT_KIND_ICON[config.kind]}
         title={`${noun.charAt(0).toLocaleUpperCase("ru")}${noun.slice(1)} пока нет`}
         // Кнопка синхронизации уже стоит в шапке: второй синей здесь не нужно.
         description={
@@ -780,7 +778,7 @@ export function CatalogTable({
                     <Thumb
                       url={item.group.imageUrl}
                       previewUrl={item.group.previewUrl}
-                      type="group"
+                      kind="group"
                       name={item.group.name}
                     />
                   ),
@@ -799,7 +797,7 @@ export function CatalogTable({
                     <Thumb
                       url={item.product.imageUrl}
                       previewUrl={item.product.previewUrl}
-                      type="product"
+                      kind={config.kind}
                       name={item.product.name}
                     />
                   ),

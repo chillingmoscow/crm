@@ -26,6 +26,7 @@ import {
   type OverviewKind,
   type PeopleOverviewData,
 } from "@/lib/people/overview";
+import { formatDayMonth } from "@/lib/format/date";
 import { cn } from "@/lib/utils";
 import styles from "./people-overview.module.css";
 import { unwrapAction } from "@/lib/actions/result";
@@ -197,12 +198,13 @@ const tenureLabels = {
   three_twelve: "3–12 месяцев",
   over_year: "Больше года",
 };
+// «Не подходит» серый, как его бейдж, но плотнее «Новой анкеты»: различимы в обеих темах.
 const stageColors = {
   new: "bg-muted-foreground/45",
   review: "bg-amber-400/80",
   interview: "bg-brand/80",
   trial: "bg-violet-400/80",
-  rejected: "bg-rose-400/75",
+  rejected: "bg-muted-foreground/90",
 };
 const funnelLabels = {
   received: "Получены анкеты",
@@ -273,7 +275,7 @@ function OverviewBody({ data }: { data: PeopleOverviewData }) {
                 overviewTenure(data.average_days)
               )
             }
-            hint={`Среднее время с даты трудоустройства у действующих сотрудников на ${new Date(`${data.today}T12:00:00Z`).toLocaleDateString("ru-RU", { timeZone: "UTC" })}. В расчёте: ${data.dated_staff} из ${data.working}. Записи без даты трудоустройства и с будущей датой не учитываются.`}
+            hint={`Среднее время с даты трудоустройства у действующих сотрудников на ${formatDayMonth(data.today, new Date(), "UTC")}. В расчёте: ${data.dated_staff} из ${data.working}. Записи без даты трудоустройства и с будущей датой не учитываются.`}
           />
         </dl>
         <section>

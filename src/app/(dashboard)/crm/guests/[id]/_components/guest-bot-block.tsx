@@ -11,11 +11,6 @@ import { Chips, Row } from "./pref-rows";
 /** Сколько миксов видно сразу; остальные — по «Показать все». */
 const MIXES_SHOWN = 5;
 
-/** «10.12» из `YYYY-MM-DD`. */
-function dayMonth(day: string): string {
-  return `${day.slice(8, 10)}.${day.slice(5, 7)}`;
-}
-
 function Stars({ rating }: { rating: number }) {
   return (
     <span className="inline-flex items-center gap-0.5" role="img" aria-label={`Оценка ${rating} из 5`}>
@@ -70,7 +65,7 @@ export function GuestBotBlock({ bot, error }: { bot: GuestBotProfile | null; err
   return (
     <ProfileSection
       title="Из бота"
-      description={`Что гость отметил в Telegram-боте${bot.changedAt ? `, обновлено ${dayMonth(bot.changedAt)}` : ""}`}
+      description={`Что гость отметил в Telegram-боте${bot.changedAt ? `, обновлено ${formatDateCell(bot.changedAt)}` : ""}`}
     >
       {empty ? (
         <p className="text-sm text-muted-foreground">Гость пока ничего не отметил в боте</p>

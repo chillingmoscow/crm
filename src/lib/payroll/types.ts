@@ -26,6 +26,8 @@ export type PayModel = {
 };
 export type PayEmployee = {
   avatar_url?: string | null;
+  /** Цвет подразделения должности (`departments.icon_color`): круг под инициалами. */
+  department_color?: string | null;
   /** Сейчас на смене (график и отметки): точка на аватаре. Заполняет только обзор зарплаты. */
   on_shift?: boolean;
   id: string;

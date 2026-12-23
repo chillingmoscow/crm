@@ -20,9 +20,9 @@ import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest 
 import { otherGuestsChoices } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import {
-  departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
+  departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, type DepartureWindow,
 } from "@/lib/hall/mini-card";
-import { reservationBadge } from "@/lib/hall/reservations";
+import { nextOnTables, reservationBadge } from "@/lib/hall/reservations";
 import { statusChoices, type StatusChoice } from "@/lib/hall/status-choices";
 import { canSwap } from "@/lib/hall/swap";
 import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";

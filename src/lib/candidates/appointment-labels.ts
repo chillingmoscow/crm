@@ -13,6 +13,6 @@ export const APPOINTMENT_OUTCOME_TONES: Record<Appointment["outcome"], StatusTon
   scheduled: "info",
   passed: "success",
   no_show: "warning",
-  rejected: "danger",
+  rejected: "neutral",
   canceled: "neutral",
 };

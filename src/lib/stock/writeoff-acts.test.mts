@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { StockActCard } from "./acts/card.ts";
-import { actsViewOptions, actsViewRows, lineAmounts, mergeActs } from "./writeoff-acts.ts";
+import { actsViewOptions, actsViewRows, lineAmounts, mergeActs, writeoffNumber } from "./writeoff-acts.ts";
 import type { WriteoffRow } from "./writeoff-view.ts";
 
 const row = (name: string, over: Partial<WriteoffRow> = {}): WriteoffRow => ({
@@ -17,6 +17,14 @@ const act = (id: string, over: Partial<StockActCard> = {}): StockActCard => ({
   photos: [], payerHint: { pool: null, key: null }, payer: null, qrNumbers: [], lastError: null, rejectReason: null, ...over,
 });
 const label = () => "Вся команда";
+
+test("номер акта для показа: знак номера, два документа, без номера", () => {
+  assert.equal(writeoffNumber("АС3310"), "№\u00a0АС3310");
+  assert.equal(writeoffNumber("АС3310, АС3311"), "№\u00a0АС3310, №\u00a0АС3311");
+  assert.equal(writeoffNumber("№123"), "№\u00a0123");
+  assert.equal(writeoffNumber("Без номера"), "без номера");
+});
+
 const merge = (rows: WriteoffRow[], acts: StockActCard[]) => mergeActs(rows, acts, label, "Europe/Moscow");
 
 test("акт Sheerly находит свой документ по номеру и не задваивается", () => {

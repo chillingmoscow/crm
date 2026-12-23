@@ -5,6 +5,7 @@ import { Building2 } from "lucide-react";
 
 import { PageFrame } from "@/components/shared/page-frame";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { parseCompareMode } from "@/lib/finance/dashboard-compare";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { canSeeAttention } from "@/lib/home/attention";
@@ -18,6 +19,7 @@ import { createClient, getCachedUser } from "@/lib/supabase/server";
 
 import { AttentionBlock } from "./_components/attention-block";
 import { CelebrationsBlock } from "./_components/celebrations-block";
+import { ClosedShiftLine } from "./_components/closed-shift-line";
 import { HomeHeader } from "./_components/home-header";
 import { MyAccruedBlock, MyNextShiftBlock, MyReadingBlock, MyShiftsBlock, MyTasksBlock } from "./_components/my-blocks";
 import { MyTodoBlock } from "./_components/my-todo-block";
@@ -118,6 +120,13 @@ export default async function DashboardPage({
       <HomeHeader
         greeting={greeting}
         date={date}
+        summary={
+          perms.has("sales.view_shifts") ? (
+            <Suspense fallback={<Skeleton className="mt-2 h-4 w-64 max-w-full" />}>
+              <ClosedShiftLine />
+            </Suspense>
+          ) : null
+        }
         compare={showWeek ? mode : null}
       />
 

@@ -11,6 +11,7 @@ import {
 import { statementRows } from "@/lib/payroll/calculate";
 import type { PayrollData } from "@/lib/payroll/types";
 import { formatAmount } from "@/lib/format/amount";
+import { emptyColumns } from "@/lib/payroll/overview-view";
 import { officialExpectedNote } from "@/lib/payroll/official";
 import { Money } from "@/components/shared/money";
 import { PayrollEmployeeCell } from "@/app/(dashboard)/people/payroll/_components/payroll-employee-cell";
@@ -36,6 +37,8 @@ const labelsWithoutOfficial: Record<string, string> = Object.fromEntries(
 const numericAll = Object.keys(labels).filter((id) => id !== "employee");
 const numericWithoutOfficial = numericAll.filter((id) => id !== "officialExpected");
 const hidden = ["opening", "transferredOut", "tips"];
+/** Скрываются, когда за месяц ни у кого нет суммы: место достаётся имени. */
+const hidesWhenEmpty = ["bonuses", "deductions", "paid"];
 const searchText = (row: Row) =>
   `${row.employee.name} ${row.employee.role_name}`;
 /** Число столбца для сортировки и итога; официальная часть — ожидаемая сумма. */
@@ -48,6 +51,7 @@ export function PayrollLedger({
   data,
   month,
   rows,
+  monthRows,
   query,
   onQuery,
   onEmployee,
@@ -60,6 +64,8 @@ export function PayrollLedger({
   data: PayrollData;
   month: string;
   rows: Row[];
+  /** Все строки месяца без фильтра по должности: по ним решаем, какие столбцы пусты. */
+  monthRows: Row[];
   query: string;
   onQuery: (query: string) => void;
   onEmployee: (row: Row) => void;
@@ -80,14 +86,16 @@ export function PayrollLedger({
         header: label,
         // Длинный заголовок целиком, со стрелкой сортировки: иначе при
         // обычной ширине «Официальная часть» обрезается до «Официальная…».
-        ...(id === "officialExpected" ? { minSize: label.length * 8 + 32 } : {}),
+        ...(id === "officialExpected"
+          ? { minSize: label.length * 8 + 32 }
+          : id === "employee" ? { minSize: 200 } : {}),
         accessorFn: (row) =>
           id === "employee" ? row.employee.name : cellValue(row, id),
         cell: ({ row }) => {
           const record = row.original;
           if (id === "employee")
             return (
-              <PayrollEmployeeCell name={record.employee.name} role={record.employee.role_name} avatarUrl={record.employee.avatar_url} href={`/people/payroll/${record.employee.id}?month=${month.slice(0, 7)}`} />
+              <PayrollEmployeeCell name={record.employee.name} role={record.employee.role_name} avatarUrl={record.employee.avatar_url} tone={record.employee.department_color} href={`/people/payroll/${record.employee.id}?month=${month.slice(0, 7)}`} />
             );
           const pending = data.legacyPayments.some(
             (p) =>
@@ -135,6 +143,13 @@ export function PayrollLedger({
       })),
     [data.legacyPayments, month, visibleLabels],
   );
+  // «Выплачено» с прочерком «ещё не сверено» — не ноль, такой столбец остаётся.
+  const paidUnknown = data.legacyPayments.some((p) => p.month === month && p.state === "review");
+  const empty = emptyColumns(
+    monthRows,
+    paidUnknown ? hidesWhenEmpty.filter((id) => id !== "paid") : hidesWhenEmpty,
+    cellValue,
+  );
   return (
     <PayrollTable
       // Ключ сохранённых настроек столбцов: остался от прежнего названия
@@ -153,7 +168,7 @@ export function PayrollLedger({
           (p) => p.employee_id === row.employee.id && p.month === month && p.state === "review",
         );
         return {
-          media: <PersonAvatar src={row.employee.avatar_url} name={row.employee.name} />,
+          media: <PersonAvatar src={row.employee.avatar_url} name={row.employee.name} tone={row.employee.department_color} />,
           title: row.employee.name,
           // Главное в ведомости — сколько ещё выплатить; начислено — рядом, второй линией.
           value: review ? (
@@ -175,6 +190,7 @@ export function PayrollLedger({
       defaultSort="earned"
       defaultSortDesc
       hiddenColumns={hidden}
+      emptyColumns={empty}
       toolbarTargetId="payroll-workspace-controls"
       externalSearch={{ value: query, onChange: onQuery }}
       filters={filters}

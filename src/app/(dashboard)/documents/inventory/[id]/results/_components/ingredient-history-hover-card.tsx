@@ -17,6 +17,7 @@ import {
   type AmountRoundingScale,
 } from "@/lib/format/amount";
 import { formatDateCell } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import { summarizeIngredientHistory } from "@/lib/inventory/ingredient-history-shared";
 import type { IngredientHistoryEntry } from "@/lib/inventory/ingredients";
@@ -168,11 +169,11 @@ function HistoryBody({
       <ul className="space-y-1">
         {entries.map((entry) => (
           <li key={entry.documentId} className="flex items-baseline gap-2 text-xs">
-            <span className="w-16 shrink-0 tabular-nums text-muted-foreground">
+            <span className="w-[4.75rem] shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">
               {formatDateCell(entry.invoiceDate) ?? "—"}
             </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {entry.documentNumber}
+            <span className="min-w-0 flex-1 break-words text-muted-foreground">
+              {docNumber(entry.documentNumber)}
             </span>
             <span
               className={cn(
@@ -185,7 +186,7 @@ function HistoryBody({
             <span className="w-4 shrink-0">
               {entry.excluded ? (
                 <XCircle
-                  className="h-3.5 w-3.5 text-destructive"
+                  className="h-3.5 w-3.5 text-muted-foreground"
                   aria-label="Строка не учитывалась в итогах"
                 />
               ) : entry.resort ? (
@@ -206,7 +207,7 @@ function HistoryBody({
         <p>Разница фактическая.</p>
         {hasExcluded ? (
           <p className="flex items-start gap-1.5">
-            <XCircle className="mt-px h-3 w-3 shrink-0 text-destructive" />
+            <XCircle className="mt-px h-3 w-3 shrink-0" />
             строка не учитывалась в итогах
           </p>
         ) : null}

@@ -12,23 +12,13 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { candidateError } from "@/lib/candidates/errors";
 import { countRu, pluralRu } from "@/lib/format/plural";
+import { formatDayMonth } from "@/lib/format/date";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
 import type { ConnectionView } from "@/lib/candidates/types";
 import { unwrapAction } from "@/lib/actions/result";
 import { readTildaConnection, saveTildaConnection } from "../actions";
 import { IntegrationLayout, IntegrationSection, IntegrationStatus, IntegrationWarning } from "../_components/integration-layout";
 import { CopyValue } from "../_components/copy-value";
-
-/** «17 ноября» and «в 20:01» in the viewer's zone; the first render uses a fixed zone to match the server. */
-function useDayAndTime(iso: string | null) {
-  const format = (zone?: string) => iso ? {
-    day: new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", ...(zone ? { timeZone: zone } : {}) }),
-    time: new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", ...(zone ? { timeZone: zone } : {}) }),
-  } : null;
-  const [value, setValue] = useState(() => format("Europe/Moscow"));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => setValue(format()), [iso]);
-  return value;
-}
 
 export function TildaSettings({ initial, recent, notifyChat, siteUrl }: { initial: ConnectionView; recent: number; notifyChat: string | null; siteUrl: string }) {
   const [connection, setConnection] = useState(initial), [secret, setSecret] = useState("");
@@ -36,7 +26,8 @@ export function TildaSettings({ initial, recent, notifyChat, siteUrl }: { initia
   const [rotate, setRotate] = useState(false), [error, setError] = useState(""), [busy, start] = useTransition();
   const [origin, setOrigin] = useState(siteUrl);
   useEffect(() => { if (!siteUrl) setOrigin(window.location.origin); }, [siteUrl]);
-  const last = useDayAndTime(connection?.last_received_at ?? null);
+  const zone = useRenderTimeZone();
+  const lastAt = connection?.last_received_at ?? null;
   const url = connection ? `${origin.replace(/\/$/, "")}/api/webhooks/tilda/candidates/${connection.id}` : "";
 
   const save = (patch: { enabled?: boolean; form_id?: string; rotate?: boolean }, onDone: (secret: string | null) => void) => start(async () => {
@@ -66,7 +57,8 @@ export function TildaSettings({ initial, recent, notifyChat, siteUrl }: { initia
 
     {connection ? <MetricStrip label="Анкеты с сайта">
       <Metric label="Анкеты за 30 дней" value={recent} hint={pluralRu(recent, "анкета", "анкеты", "анкет")} />
-      <Metric label="Последняя анкета" value={last?.day ?? "—"} hint={last ? `в ${last.time}` : "Анкет ещё не было"} />
+      <Metric label="Последняя анкета" value={formatDayMonth(lastAt, new Date(), zone) ?? "—"}
+        hint={lastAt ? `в ${new Date(lastAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: zone })}` : "Анкет ещё не было"} />
     </MetricStrip> : null}
 
     {connection ? <IntegrationSection title="Подключение формы" description="Делается один раз в настройках сайта в Tilda">

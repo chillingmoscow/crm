@@ -66,7 +66,9 @@ import {
   formatDayMonthShort,
   formatDayMonthTime,
 } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
+import { supplyNumber } from "@/lib/supplies/number";
 import {
   supplyFieldNames,
   type SupplyConfiguration,
@@ -142,9 +144,9 @@ const labels: Record<ColKey, string> = {
   payment: "Оплата",
 };
 const columnConfig = [
-  { id: "date", defaultSize: 120 },
+  { id: "date", defaultSize: 108 },
   { id: "number", defaultSize: 240 },
-  { id: "provider", defaultSize: 280 },
+  { id: "provider", defaultSize: 292 },
   { id: "store", defaultSize: 200, defaultVisible: false },
   { id: "amount", defaultSize: 160 },
   { id: "payment", defaultSize: 180 },
@@ -283,7 +285,7 @@ function History({
             {h.action.startsWith("payment_") && (
               <p className="text-xs tabular-nums">
                 {h.after_data?.publicId != null
-                  ? `Расход №${String(h.after_data.publicId)} · `
+                  ? `Расход ${docNumber(String(h.after_data.publicId))} · `
                   : ""}
                 {h.action === "payment_changed" ? (
                   h.after_data?.unavailable ? (
@@ -642,8 +644,8 @@ export function SuppliesClient({
       {
         id: "date",
         header: labels.date,
-        size: 120,
-        minSize: 100,
+        size: 108,
+        minSize: 84,
         cell: ({ row }) => (
           <span className="tabular-nums">
             {formatDateCell(row.original.data.invoiceDate) ?? "—"}
@@ -670,10 +672,10 @@ export function SuppliesClient({
               <button
                 type="button"
                 className="block max-w-full truncate text-left font-medium tabular-nums transition-colors duration-200 hover:text-brand"
-                data-tip={`Накладная №${r.data.number}`}
+                data-tip={`Накладная ${supplyNumber(r.data.number)}`}
                 onClick={() => void openSupply(r.id)}
               >
-                №{r.data.number}
+                {supplyNumber(r.data.number)}
               </button>
               {flag || store ? (
                 <div className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -702,7 +704,7 @@ export function SuppliesClient({
       {
         id: "provider",
         header: labels.provider,
-        size: 280,
+        size: 292,
         minSize: 160,
         cell: ({ row }) => {
           const r = row.original;
@@ -1124,7 +1126,7 @@ export function SuppliesClient({
                   title: r.data.providerName || <span className="text-muted-foreground">Поставщик не указан</span>,
                   value: money(r.data.amountCents),
                   meta: [
-                    `№${r.data.number}`,
+                    supplyNumber(r.data.number),
                     formatDayMonthShort(r.data.invoiceDate),
                     r.data.storeTitle,
                     r.missing ? (
@@ -1166,7 +1168,7 @@ export function SuppliesClient({
             setCardId(null);
           }
         }}
-        title={detail ? `Накладная №${detail.data.number}` : "Накладная"}
+        title={detail ? `Накладная ${supplyNumber(detail.data.number)}` : "Накладная"}
         titleAccessory={
           detail ? (
             <>

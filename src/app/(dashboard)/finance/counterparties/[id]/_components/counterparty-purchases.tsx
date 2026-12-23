@@ -61,13 +61,12 @@ export function CounterpartyPurchases({
                     {config ? (
                       <Link
                         href={`/catalog/${config.slug}/${item.ingredientId}`}
-                        className="truncate text-sm font-medium transition-colors duration-200 hover:text-brand"
-                        data-tip={item.name}
+                        className="min-w-0 break-words text-sm font-medium transition-colors duration-200 hover:text-brand"
                       >
                         {item.name}
                       </Link>
                     ) : (
-                      <span className="truncate text-sm font-medium" data-tip={item.name}>
+                      <span className="min-w-0 break-words text-sm font-medium">
                         {item.name}
                       </span>
                     )}

@@ -162,7 +162,7 @@ export function EmployeePicker({
     >
       <Avatar name={o.name} src={o.avatar} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm">{o.name}</span>
+        <span className="block break-words text-sm">{o.name}</span>
         <span className="block truncate text-xs text-muted-foreground">
           {o.disabledHint ?? o.hint}
         </span>
@@ -190,12 +190,12 @@ export function EmployeePicker({
           aria-expanded={open}
           aria-label="Сотрудник"
           disabled={disabled}
-          className="flex h-10 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 text-left text-sm font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 py-1 text-left text-sm font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
           {selected ? (
             <>
               <Avatar name={selected.name} src={selected.avatar} />
-              <span className="min-w-0 flex-1 truncate">
+              <span className="min-w-0 flex-1 break-words">
                 {selected.name}
                 <span className="text-muted-foreground"> · {selected.hint}</span>
               </span>

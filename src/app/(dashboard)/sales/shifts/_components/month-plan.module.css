@@ -25,6 +25,23 @@
   background: hsl(var(--brand) / 0.3);
   animation-delay: 0.5s;
 }
+/* План закрыт: один спокойный блик по полоске, когда она дорисовалась. */
+.shine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.65), transparent);
+  transform: translateX(-100%);
+  animation: plan-shine 1.6s var(--ease-soft) 1.3s both;
+}
+.shine {
+  overflow: hidden;
+}
+@keyframes plan-shine {
+  to {
+    transform: translateX(100%);
+  }
+}
 @keyframes plan-grow {
   from {
     transform: scaleX(0);
@@ -34,5 +51,8 @@
   .fact,
   .forecast {
     animation: none;
+  }
+  .shine::after {
+    display: none;
   }
 }

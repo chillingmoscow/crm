@@ -2,7 +2,7 @@ import "server-only";
 
 import { loadAttendanceAttention } from "@/app/(dashboard)/people/payroll/actions";
 import { formatRub } from "@/components/shared/money";
-import { countInbox } from "@/lib/finance/recurring";
+import { countInboxParts } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
@@ -20,6 +20,7 @@ import {
   attendanceTitle,
   candidatesTitle,
   capitalize,
+  financeInboxDetail,
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
@@ -27,15 +28,16 @@ import {
   medicalBooksTitle,
   type MedicalBooksSummary,
   namesPreview,
-  nextDaysText,
   payoutName,
   peopleDative,
   stationPinsTitle,
   stockActsOldestDetail,
   stockActsTitle,
+  unassignedShiftsDetail,
   unassignedShiftsTitle,
   unassignedWriteoffsDetail,
   unassignedWriteoffsTitle,
+  urgentFirst,
   type AttentionItem,
   type AttentionKind,
 } from "./attention-text";
@@ -104,7 +106,7 @@ async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<Attenti
   return {
     kind: PENDING_KIND[kind],
     count,
-    tone: "warning",
+    urgent: false,
     title: stockActsTitle(count, kind),
     detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone),
     href: `${ACT_SECTION[kind].href}?view=pending`,
@@ -120,7 +122,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "quickresto_sync",
         count: 1,
-        tone: "danger",
+        urgent: true,
         title: "Синхронизация с Quick Resto не прошла",
         detail: `Последняя попытка: ${formatDayMonthTime(state.result.finishedAt, now, ctx.timezone)}`,
         href: "/catalog/ingredients",
@@ -130,7 +132,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "quickresto_sync",
         count: 1,
-        tone: "warning",
+        urgent: false,
         title: "Номенклатура Quick Resto давно не обновлялась",
         detail: `Последнее обновление: ${formatDayMonthTime(state.syncedAt, now, ctx.timezone)}`,
         href: "/catalog/ingredients",
@@ -140,14 +142,15 @@ const SOURCES: Record<AttentionKind, Source> = {
   },
 
   finance_inbox: async () => {
-    const count = await countInbox();
+    const parts = await countInboxParts();
+    const count = parts.payments + parts.official + parts.payouts;
     if (count <= 0) return null;
     return {
       kind: "finance_inbox",
       count,
-      tone: "danger",
-      title: financeInboxTitle(count),
-      detail: "Ожидаемые платежи, по которым нужно решение",
+      urgent: parts.overdue + parts.official + parts.urgentPayouts > 0,
+      title: financeInboxTitle(parts),
+      detail: financeInboxDetail(parts),
       href: "/finance/inbox",
       action: "Разобрать",
     };
@@ -156,22 +159,25 @@ const SOURCES: Record<AttentionKind, Source> = {
   unassigned_shifts: async (ctx) => {
     const db = asLooseDb(await createClient());
     const until = dayWindow(addDaysIso(ctx.businessDay, UNASSIGNED_DAYS - 1), ctx.timezone, ctx.dayStartHour).end;
-    const { count, error } = await db
-      .from("schedule_shifts")
-      .select("id", { count: "exact", head: true })
+    const { data, error } = await db
+      .from<{ starts_at: string }[]>("schedule_shifts")
+      .select("starts_at")
       .eq("venue_id", ctx.venueId)
       .is("user_id", null)
       .is("payroll_employee_id", null)
       .gte("starts_at", new Date().toISOString())
       .lt("starts_at", new Date(until).toISOString());
     if (error) throw new Error(error.message);
+    const count = data?.length ?? 0;
     if (!count) return null;
+    const todayEnd = dayWindow(ctx.businessDay, ctx.timezone, ctx.dayStartHour).end;
+    const today = (data ?? []).filter((s) => Date.parse(s.starts_at) < todayEnd).length;
     return {
       kind: "unassigned_shifts",
       count,
-      tone: "warning",
+      urgent: today > 0,
       title: unassignedShiftsTitle(count),
-      detail: nextDaysText(UNASSIGNED_DAYS),
+      detail: unassignedShiftsDetail(today, count, UNASSIGNED_DAYS),
       href: "/schedule",
       action: "Назначить",
     };
@@ -190,7 +196,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "attendance",
       count,
-      tone: "warning",
+      urgent: false,
       title: attendanceTitle(count),
       detail: "Нет отметки прихода или она расходится с графиком",
       href: `/schedule/attendance?month=${due[0].month}`,
@@ -233,7 +239,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "shiftless_marks",
       count: marks.length,
-      tone: "warning",
+      urgent: false,
       title: text.title,
       detail: text.detail,
       href: days.length === 1 ? `/schedule/attendance?date=${days[0]}` : `/schedule/attendance?month=${marks[0].date.slice(0, 7)}`,
@@ -250,7 +256,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "candidates",
       count,
-      tone: "info",
+      urgent: false,
       title: candidatesTitle(count),
       detail: "Ждут первого просмотра",
       href: "/people/candidates",
@@ -280,7 +286,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "inventory_acts",
       count,
-      tone: ready > 0 ? "warning" : "neutral",
+      urgent: false,
       title: inventoryActsTitle(count),
       detail: inventoryReviewDetail(ready, count),
       href: "/documents/inventory",
@@ -330,7 +336,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "writeoff_payers",
       count,
-      tone: "warning",
+      urgent: false,
       title: unassignedWriteoffsTitle(count),
       detail: unassignedWriteoffsDetail(months),
       href: `/documents/writeoffs?month=${months[0].month}&pool=unassigned`,
@@ -367,7 +373,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "medical_books",
       count,
-      tone: summary.missing.length || summary.expired.length ? "danger" : "warning",
+      urgent: summary.missing.length > 0 || summary.expired.length > 0,
       title: medicalBooksTitle(summary),
       detail: medicalBooksDetail(summary),
       href: "/people/staff",
@@ -456,7 +462,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     return {
       kind: "station_pins",
       count: names.length,
-      tone: "warning",
+      urgent: false,
       title: stationPinsTitle(names.length),
       detail: namesPreview(names),
       href: "/people/staff",
@@ -494,9 +500,9 @@ const SOURCES: Record<AttentionKind, Source> = {
       return {
         kind: "payout_plan",
         count: 1,
-        tone: "info",
+        urgent: false,
         title: "План выплат ждёт утверждения",
-        detail: `${capitalize(name)} · ${formatRub(total)} · ${peopleDative(due.length)}`,
+        detail: `${capitalize(name)}: ${formatRub(total)}, ${peopleDative(due.length)}`,
         href: "/people/payroll?tab=plan",
         action: "Проверить",
       };
@@ -508,17 +514,18 @@ const SOURCES: Record<AttentionKind, Source> = {
       .sort()[0];
     const day = next ? due.filter((r) => r.date === next) : due;
     const total = day.reduce((sum, r) => sum + r.left, 0);
-    const when = next
-      ? next < ctx.businessDay
-        ? `просрочена с ${formatDayMonth(next)}`
-        : (relativeDayLabel(next, ctx.businessDay)?.toLowerCase() ?? formatDayMonth(next))
-      : null;
+    const overdue = !!next && next < ctx.businessDay;
+    const when = next ? (relativeDayLabel(next, ctx.businessDay)?.toLowerCase() ?? formatDayMonth(next)) : null;
     return {
       kind: "payout_plan",
       count: 1,
-      tone: next && next < ctx.businessDay ? "warning" : "neutral",
-      title: when ? `Ближайшая выплата: ${when}` : "Ближайшая выплата",
-      detail: `${capitalize(name)} · ${formatRub(total)} · ${peopleDative(day.length)}`,
+      urgent: overdue,
+      title: overdue
+        ? `Выплата просрочена с ${formatDayMonth(next)}`
+        : when
+          ? `Ближайшая выплата: ${when}`
+          : "Ближайшая выплата",
+      detail: `${capitalize(name)}: ${formatRub(total)}, ${peopleDative(day.length)}`,
       href: "/people/payroll?tab=plan",
       action: "Открыть план",
     };
@@ -550,7 +557,7 @@ export async function getAttentionItems(): Promise<{
       failed.push(kinds[i]);
     }
   });
-  return { items, failed };
+  return { items: urgentFirst(items), failed };
 }
 
 /** Есть ли у человека хоть один источник очереди — показывать ли блок вообще. */

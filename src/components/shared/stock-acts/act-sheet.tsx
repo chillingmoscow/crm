@@ -145,7 +145,7 @@ function formFromCard(card: StockActCard): ActForm {
       product: {
         id: l.productId,
         name: l.name,
-        kind: null,
+        kind: l.productKind,
         unitName: l.unitName,
         groupName: null,
         photoUrl: l.catalogPhotoUrl,

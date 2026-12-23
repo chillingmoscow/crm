@@ -1,7 +1,7 @@
 /**
  * Даты в интерфейсе по правилам `docs/design-system.md` («Деньги, числа,
- * даты»): в ячейке таблицы — `ДД.ММ.ГГГГ`, в заголовках и лентах —
- * «16 ноября», с временем — «16 ноября, 14:05». Год дописывается, только
+ * даты»): в ячейке таблицы — «16 ноя», в выгрузке — `ДД.ММ.ГГГГ`, в
+ * заголовках и лентах — «16 ноября», с временем — «16 ноября, 14:05». Год дописывается, только
  * если дата не в текущем году. Пустое или битое значение — `null`, экран сам
  * решает, показать «—» или опустить строку.
  */
@@ -50,8 +50,8 @@ function yearIn(date: Date, timeZone: string | undefined): number {
   return Number(new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone }).format(date));
 }
 
-/** `16.11.2026` — дата в ячейке таблицы. */
-export function formatDateCell(
+/** `16.11.2026` — полная дата: выгрузки и документы, где день читают отдельно от экрана. */
+export function formatDateFull(
   value: string | Date | null | undefined,
   timeZone?: string,
 ): string | null {
@@ -66,6 +66,37 @@ export function formatDateCell(
   }).format(z.date);
 }
 
+// Свои сокращения: у Intl они разной длины и с точкой («нояб.», «сент.»), столбец дат от них рябит.
+const MONTHS_SHORT = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+/**
+ * «16 ноя», для другого года — «16 ноя 2025»: дата в ячейке таблицы. `weekday` добавляет
+ * день недели — «16 ноя, пн» (смены, продажи по дням).
+ */
+export function formatDateCell(
+  value: string | Date | null | undefined,
+  timeZone?: string,
+  { weekday = false, now = new Date() }: { weekday?: boolean; now?: Date } = {},
+): string | null {
+  const z = zoned(value, timeZone);
+  if (!z) return null;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    day: "numeric",
+    month: "numeric",
+    year: "numeric",
+    ...(z.timeZone ? { timeZone: z.timeZone } : {}),
+  }).formatToParts(z.date);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const year = part("year");
+  const day = `${part("day")}\u00a0${MONTHS_SHORT[part("month") - 1]}${year === yearIn(now, timeZone) ? "" : `\u00a0${year}`}`;
+  if (!weekday) return day;
+  const name = new Intl.DateTimeFormat("ru-RU", {
+    weekday: "short",
+    ...(z.timeZone ? { timeZone: z.timeZone } : {}),
+  }).format(z.date);
+  return `${day}, ${name}`;
+}
+
 function dayMonthParts(date: Date, now: Date, timeZone?: string, nowZone?: string) {
   return {
     day: "numeric" as const,
@@ -75,7 +106,10 @@ function dayMonthParts(date: Date, now: Date, timeZone?: string, nowZone?: strin
   };
 }
 
-/** «16 ноября» (или «16 ноября 2025 г.» для другого года). */
+/** Год без «г.», как в таблицах: иначе в конце предложения выходила двойная точка. */
+const withoutYearMark = (text: string) => text.replace(/\s?г\.$/, "");
+
+/** «16 ноября» (или «16 ноября 2025» для другого года). */
 export function formatDayMonth(
   value: string | Date | null | undefined,
   now: Date = new Date(),
@@ -83,21 +117,18 @@ export function formatDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", dayMonthParts(z.date, now, z.timeZone, timeZone)).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", dayMonthParts(z.date, now, z.timeZone, timeZone)).format(z.date),
+  );
 }
 
-/** «16 нояб.» (или «16 нояб. 2025 г.») — дата в узкой строке списка на телефоне. */
+/** «16 ноя» (или «16 ноя 2025») — дата в узкой строке списка на телефоне; тот же вид, что в таблице. */
 export function formatDayMonthShort(
   value: string | Date | null | undefined,
   now: Date = new Date(),
   timeZone?: string,
 ): string | null {
-  const z = zoned(value, timeZone);
-  if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", {
-    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
-    month: "short",
-  }).format(z.date);
+  return formatDateCell(value, timeZone, { now });
 }
 
 /** «16 ноября, 14:05». */
@@ -108,7 +139,9 @@ export function formatDayMonthTime(
 ): string | null {
   const date = parse(value);
   if (!date) return null;
-  const day = new Intl.DateTimeFormat("ru-RU", dayMonthParts(date, now, timeZone, timeZone)).format(date);
+  const day = withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", dayMonthParts(date, now, timeZone, timeZone)).format(date),
+  );
   const time = new Intl.DateTimeFormat("ru-RU", {
     hour: "2-digit",
     minute: "2-digit",
@@ -128,10 +161,12 @@ export function formatWeekdayDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", {
-    weekday: "long",
-    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
-  }).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", {
+      weekday: "long",
+      ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+    }).format(z.date),
+  );
 }
 
 /** «сб, 19 декабря» — то же с коротким днём недели (узкая шапка на телефоне). */
@@ -142,8 +177,10 @@ export function formatShortWeekdayDayMonth(
 ): string | null {
   const z = zoned(value, timeZone);
   if (!z) return null;
-  return new Intl.DateTimeFormat("ru-RU", {
-    weekday: "short",
-    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
-  }).format(z.date);
+  return withoutYearMark(
+    new Intl.DateTimeFormat("ru-RU", {
+      weekday: "short",
+      ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+    }).format(z.date),
+  );
 }

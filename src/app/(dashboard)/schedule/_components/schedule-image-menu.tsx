@@ -27,25 +27,21 @@ import { cn } from "@/lib/utils";
 import type { TemplateSort } from "@/lib/schedule/template-order";
 import { scheduleImageSetup, sendScheduleImage, type ScheduleImageSetup } from "../image-actions";
 
-/**
- * Картинка расписания для команды: «Скачать картинкой» и «Отправить в
- * Telegram». Одна иконка-кнопка в тулбаре с меню действий, чтобы не
- * добавлять в узкий тулбар телефона ещё две кнопки. Картинку рисует сервер
- * (`/api/schedule/image`): в чат уходит ровно то, что видно в превью.
- */
-export function ScheduleImageMenu({
-  week,
-  department,
-  sort,
-  venueId,
-}: {
+export type ScheduleImageParams = {
   week: string;
   department: string | null;
   /** Порядок строк — как в виде «По шаблонам». */
   sort: TemplateSort;
   venueId: string;
-}) {
-  const [open, setOpen] = useState(false);
+};
+
+/**
+ * Картинка расписания для команды: пункты «Скачать картинкой» и «Отправить в
+ * Telegram» и окно отправки. Пункты стоят в меню иконки «Картинка расписания»,
+ * а на телефоне — в общем меню «⋯». Картинку рисует сервер
+ * (`/api/schedule/image`): в чат уходит ровно то, что видно в превью.
+ */
+export function useScheduleImage({ week, department, sort, venueId }: ScheduleImageParams) {
   const [sendOpen, setSendOpen] = useState(false);
   // Окно держим смонтированным, пока оно закрывается (docs/motion.md).
   const shownSend = useExitValue(sendOpen);
@@ -84,6 +80,37 @@ export function ScheduleImageMenu({
     }
   };
 
+  const items = (itemClassName?: string) => (
+    <>
+      <DropdownMenuItem className={itemClassName} disabled={downloading} onSelect={() => void download()}>
+        <Download className="size-4 text-muted-foreground" />
+        Скачать картинкой
+      </DropdownMenuItem>
+      <DropdownMenuItem className={itemClassName} onSelect={() => setSendOpen(true)}>
+        <Send className="size-4 text-muted-foreground" />
+        Отправить в Telegram
+      </DropdownMenuItem>
+    </>
+  );
+  const dialog = shownSend ? (
+    <SendDialog
+      open={sendOpen}
+      week={week}
+      department={department}
+      sort={sort}
+      venueId={venueId}
+      imageUrl={imageUrl}
+      onClose={() => setSendOpen(false)}
+    />
+  ) : null;
+  return { items, dialog, downloading };
+}
+
+/** Иконка-кнопка «Картинка расписания» в тулбаре на планшете и компьютере. */
+export function ScheduleImageMenu(params: ScheduleImageParams) {
+  const [open, setOpen] = useState(false);
+  const { items, dialog, downloading } = useScheduleImage(params);
+
   return (
     <>
       <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -109,27 +136,10 @@ export function ScheduleImageMenu({
           <TooltipContent sideOffset={6}>Картинка расписания</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" className="w-56">
-          <DropdownMenuItem onSelect={() => void download()}>
-            <Download className="size-4 text-muted-foreground" />
-            Скачать картинкой
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setSendOpen(true)}>
-            <Send className="size-4 text-muted-foreground" />
-            Отправить в Telegram
-          </DropdownMenuItem>
+          {items()}
         </DropdownMenuContent>
       </DropdownMenu>
-      {shownSend && (
-        <SendDialog
-          open={sendOpen}
-          week={week}
-          department={department}
-          sort={sort}
-          venueId={venueId}
-          imageUrl={imageUrl}
-          onClose={() => setSendOpen(false)}
-        />
-      )}
+      {dialog}
     </>
   );
 }

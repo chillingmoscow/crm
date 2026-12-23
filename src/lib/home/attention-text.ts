@@ -6,6 +6,7 @@
 
 import { countRu, pluralRu } from "../format/plural.ts";
 import type { ActKind } from "../stock/acts/form.ts";
+import type { InboxParts } from "../../types/finance.ts";
 
 /** Источник пункта очереди. Порядок массива — порядок в очереди. */
 export const ATTENTION_KINDS = [
@@ -26,13 +27,12 @@ export const ATTENTION_KINDS = [
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
-export type AttentionTone = "danger" | "warning" | "info" | "neutral";
-
 export type AttentionItem = {
   kind: AttentionKind;
   /** Сколько дел за пунктом (в заголовке очереди — сумма). У состояний (сбой, план) — 1. */
   count: number;
-  tone: AttentionTone;
+  /** Просрочено или мешает работать: красный значок и место в начале очереди. */
+  urgent: boolean;
   title: string;
   detail: string | null;
   href: string;
@@ -40,19 +40,62 @@ export type AttentionItem = {
   action: string;
 };
 
+/** Срочное — первым; внутри каждой части порядок источников сохраняется. */
+export function urgentFirst(items: readonly AttentionItem[]): AttentionItem[] {
+  return [...items.filter((i) => i.urgent), ...items.filter((i) => !i.urgent)];
+}
+
 const MONTHS_GENITIVE = [
   "январь", "февраль", "март", "апрель", "май", "июнь",
   "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
 ];
 
-/** «3 платежа ждут разбора». */
-export function financeInboxTitle(count: number): string {
-  return `${countRu(count, "платёж", "платежа", "платежей")} ${pluralRu(count, "ждёт", "ждут", "ждут")} разбора`;
+/** «3 платежа ждут разбора»; с карточками выплат (сверка, KPI, перенос) — «3 дела ждут разбора». */
+export function financeInboxTitle({ payments, official, payouts }: InboxParts): string {
+  const count = payments + official + payouts;
+  const what = payouts > 0 ? countRu(count, "дело", "дела", "дел") : countRu(count, "платёж", "платежа", "платежей");
+  return `${what} ${pluralRu(count, "ждёт", "ждут", "ждут")} разбора`;
+}
+
+/**
+ * Что в очереди «На разбор» срочного. Только просроченные платежи — «Из них 2 просрочены»;
+ * с зарплатой каждая часть названа отдельно, чтобы число просроченных не читалось как всё срочное.
+ */
+export function financeInboxDetail({ payments, overdue, official, payouts, urgentPayouts }: InboxParts): string {
+  if (official + urgentPayouts > 0)
+    return [
+      overdue > 0 && countRu(overdue, "платёж просрочен", "платежа просрочены", "платежей просрочено"),
+      official > 0 &&
+        countRu(official, "официальная выплата не проведена", "официальные выплаты не проведены", "официальных выплат не проведено"),
+      urgentPayouts > 0 &&
+        countRu(urgentPayouts, "выплата зарплаты не завершена", "выплаты зарплаты не завершены", "выплат зарплаты не завершено"),
+    ].filter(Boolean).join(", ");
+  return (
+    overdueDetail(overdue, payments + payouts) ??
+    (payouts === 0
+      ? "Ожидаемые платежи, по которым нужно решение"
+      : payments === 0
+        ? "Выплаты зарплаты, по которым нужно решение"
+        : "Платежи и выплаты зарплаты, по которым нужно решение")
+  );
 }
 
 /** «2 новые анкеты кандидатов». */
 export function candidatesTitle(count: number): string {
   return `${countRu(count, "новая анкета", "новые анкеты", "новых анкет")} кандидатов`;
+}
+
+/** «Из них 2 просрочены» / `null`, если просроченных нет. */
+export function overdueDetail(overdue: number, total: number): string | null {
+  if (overdue <= 0) return null;
+  const word = pluralRu(overdue, "просрочен", "просрочены", "просрочены");
+  return overdue >= total ? (total === 1 ? "Срок уже прошёл" : "Все просрочены") : `Из них ${overdue} ${word}`;
+}
+
+/** «Из них сегодня 2», когда все сегодняшние — «Сегодня», без сегодняшних — «На ближайшие 3 дня». */
+export function unassignedShiftsDetail(today: number, total: number, days: number): string {
+  if (today <= 0) return nextDaysText(days);
+  return today >= total ? "Сегодня" : `Из них сегодня ${today}`;
 }
 
 /** «4 смены без сотрудника». */
@@ -101,7 +144,7 @@ function zonedDay(date: Date, timeZone: string): string {
 }
 
 /**
- * «Самый старый — вчера, 23:10»: когда оформлен самый старый непроведённый акт, по поясу
+ * «Самый старый: вчера, 23:10»: когда оформлен самый старый непроведённый акт, по поясу
  * заведения. Сегодня и вчера — словом, раньше — датой («17 декабря, 00:30»).
  */
 export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZone: string): string | null {
@@ -118,7 +161,7 @@ export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZo
         ? "вчера"
         : new Intl.DateTimeFormat("ru-RU", { timeZone, day: "numeric", month: "long" }).format(at);
   const time = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
-  return `Самый старый — ${label}, ${time}`;
+  return `Самый старый: ${label}, ${time}`;
 }
 
 /** «Из них 1 ждёт проверки» / `null`, если проверки никто не ждёт. */
@@ -144,23 +187,23 @@ export type MedicalBooksSummary = {
   soon: string[];
 };
 
-/** «3 сотрудника без медкнижки · 1 просроченная медкнижка». */
+/** «3 сотрудника без медкнижки, 1 просроченная медкнижка». */
 export function medicalBooksTitle(s: MedicalBooksSummary): string {
   const parts = [
     s.missing.length ? `${countRu(s.missing.length, "сотрудник", "сотрудника", "сотрудников")} без медкнижки` : "",
     s.expired.length ? countRu(s.expired.length, "просроченная медкнижка", "просроченные медкнижки", "просроченных медкнижек") : "",
   ].filter(Boolean);
-  if (parts.length) return parts.join(" · ");
+  if (parts.length) return parts.join(", ");
   return `${countRu(s.soon.length, "медкнижка истекает", "медкнижки истекают", "медкнижек истекают")} в ближайшие 30 дней`;
 }
 
-/** Кто именно (первые три) и что ещё в очереди: «Гамлет, Дмитрий и ещё 4 · у 1 истекает в ближайшие 30 дней». */
+/** Кто именно (первые три) и что ещё в очереди: «Гамлет, Дмитрий и ещё 4. У 1 истекает в ближайшие 30 дней». */
 export function medicalBooksDetail(s: MedicalBooksSummary): string | null {
   const urgent = [...s.missing, ...s.expired];
   const named = urgent.length ? urgent : s.soon;
   const names = named.length > 3 ? `${named.slice(0, 3).join(", ")} и ещё ${named.length - 3}` : named.join(", ");
-  const extra = urgent.length && s.soon.length ? `у ${s.soon.length} истекает в ближайшие 30 дней` : "";
-  return [names, extra].filter(Boolean).join(" · ") || null;
+  const extra = urgent.length && s.soon.length ? `У ${s.soon.length} истекает в ближайшие 30 дней` : "";
+  return [names, extra].filter(Boolean).join(". ") || null;
 }
 
 /** «8 сотрудникам». */

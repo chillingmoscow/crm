@@ -9,7 +9,8 @@ import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/g
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import type { GuestPortrait } from "@/lib/guests/portrait";
 import { cn } from "@/lib/utils";
-import { shortDate } from "../../_components/guest-ui";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
+import { formatDayMonth } from "@/lib/format/date";
 
 const originNames: Record<GuestOrigin["source"], string> = {
   notion: "Notion",
@@ -92,6 +93,7 @@ export function GuestAside({
   // «Последний» — то же значение, что «Последний визит» в списке гостей (база считает его
   // одним правилом: резервы с сегодняшним, чеки Quick Resto, Notion).
   const lastVisit = guest.lastVisitAt ?? null;
+  const timeZone = useRenderTimeZone();
   const qrUrl = guest.qrUrl ?? null;
   // «Обычно раз в 7 дней» — обычный перерыв между визитами (медиана), тот же, от которого
   // считаются «Остывает» и «Пропал»; меньше дня или не посчитан — строки нет.
@@ -130,17 +132,17 @@ export function GuestAside({
                 </div>
               )}
               <dl className={cn("flex flex-col gap-2", (came != null || hasResv) && "border-t pt-3")}>
-                <SummaryRow label="Последний">{lastVisit ? shortDate(lastVisit) : "—"}</SummaryRow>
+                <SummaryRow label="Последний">{lastVisit ? formatDayMonth(lastVisit) : "—"}</SummaryRow>
                 {hasResv && resv && (
                   <SummaryRow label="Ближайший резерв">
-                    {resv.next ? `${shortDate(resv.next.businessDate)}, ${resv.next.time}` : "—"}
+                    {resv.next ? `${formatDayMonth(resv.next.businessDate)}, ${resv.next.time}` : "—"}
                   </SummaryRow>
                 )}
-                {first && first !== lastVisit && <SummaryRow label="Первый">{shortDate(first)}</SummaryRow>}
+                {first && first !== lastVisit && <SummaryRow label="Первый">{formatDayMonth(first)}</SummaryRow>}
                 {hasResv && resv && (
                   <>
                     <SummaryRow label="Не пришли">
-                      <span className={resv.noShows ? "text-destructive" : undefined}>
+                      <span className={resv.noShows ? "text-amber-700 dark:text-amber-400" : undefined}>
                         {/* «из N резервов»: «Приходили» выше — по всем источникам, не только по резервам. */}
                         {resv.noShows
                           ? `${resv.noShows} из ${resv.came + resv.noShows} ${plural(resv.came + resv.noShows, "резерва", "резервов", "резервов")}`
@@ -194,7 +196,7 @@ export function GuestAside({
               <li key={h.id} className="flex flex-col gap-0.5 text-[13px]">
                 <span className="font-medium">{guestHistoryActions[h.action] ?? "Карточка обновлена"}</span>
                 <span className="text-xs text-muted-foreground">
-                  {h.actor_name} · {shortDate(h.created_at)}
+                  {h.actor_name} · {formatDayMonth(h.created_at, new Date(), timeZone)}
                 </span>
               </li>
             ))}

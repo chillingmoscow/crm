@@ -1,6 +1,7 @@
 "use client";
 
 import { PersonAvatar } from "@/components/people/person-avatar";
+import { ACTIVE_STAGES } from "@/lib/candidates/list-statuses";
 import { stageAge } from "@/lib/candidates/stage-age";
 import { formatDayMonthShort } from "@/lib/format/date";
 import { ZONE } from "./fields";
@@ -155,7 +156,9 @@ export function CandidatesClient({
     [list, setList] = useState(initialList),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
-    [reload, setReload] = useState(0);
+    [reload, setReload] = useState(0),
+    // Перечитать только таблицу: доска смену этапа уже применила у себя.
+    [tableReload, setTableReload] = useState(0);
   const [photos, setPhotos] = useState<Record<string, CandidatePhotos>>({});
   const showPhotos = st.columnVisibility.photo !== false;
   useEffect(() => {
@@ -196,17 +199,23 @@ export function CandidatesClient({
     }),
     [query, status, position, from, to, st.sorting],
   );
+  const reloads = `${reload}:${tableReload}`;
   const key = JSON.stringify([
     filters,
     st.pagination.pageIndex,
     pageSize,
-    reload,
+    reloads,
   ]);
   const loaded = useRef(key);
   const { setRowSelection } = st;
+  // Выбор сбрасывают условия и страница, но не тихое перечитывание списка:
+  // иначе отметки пропадали бы, когда коллега меняет чужую анкету.
+  const pageKey = JSON.stringify([filters, st.pagination.pageIndex, pageSize]);
   useEffect(() => {
     setRowSelection({});
-  }, [key, setRowSelection]);
+  }, [pageKey, setRowSelection]);
+  const shownIds = useRef(new Set<string>());
+  shownIds.current = new Set(list.rows.map((row) => row.id));
   const versions = useRef(
     new Map(initialList.rows.map((row) => [row.id, row.revision])),
   );
@@ -233,8 +242,13 @@ export function CandidatesClient({
       .then(unwrapAction)
       .then((next) => {
         if (cancelled) return;
-        loaded.current = JSON.stringify([filters, next.page, pageSize, reload]);
+        loaded.current = JSON.stringify([filters, next.page, pageSize, reloads]);
         setList(next);
+        // Анкеты, которых в списке больше нет, из выбора уходят.
+        const ids = new Set(next.rows.map((row) => row.id));
+        setRowSelection((current) =>
+          Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id))),
+        );
         versions.current = new Map(
           next.rows.map((row) => [row.id, row.revision]),
         );
@@ -294,6 +308,14 @@ export function CandidatesClient({
         )
       )
         refreshList();
+      // Список по умолчанию — только анкеты в работе: отказ из него уходит, а
+      // возвращённая коллегой анкета, которой в нём не было, появляется.
+      else if (
+        saved.status === "rejected" ||
+        (!shownIds.current.has(saved.id) &&
+          (ACTIVE_STAGES as readonly string[]).includes(saved.status))
+      )
+        setTableReload((n) => n + 1);
       window.dispatchEvent(new Event("candidates:changed"));
     },
     [status, st.sorting, refreshList],
@@ -470,7 +492,8 @@ export function CandidatesClient({
               firstPage();
             }}
             options={[
-              { value: "", label: "Все статусы" },
+              // На доске и при поиске видны все этапы, в таблице без выбора — без отказов.
+              { value: "", label: board || query.trim() ? "Все статусы" : "В работе" },
               ...Object.entries(CANDIDATE_STAGES).map(([value, label]) => ({
                 value,
                 label,
@@ -505,6 +528,11 @@ export function CandidatesClient({
           reloadKey={reload}
           onStatusSaved={statusSaved}
           onListChanged={refreshList}
+          onShowInTable={(stage) => {
+            setStatus([stage]);
+            firstPage();
+            changeView("table");
+          }}
           onTotal={setBoardTotal}
           initial={boardSeed}
         />
@@ -555,7 +583,7 @@ export function CandidatesClient({
           !loading
             ? query || hasFilters
               ? "По этим условиям анкет нет"
-              : "Новые анкеты появятся здесь после отправки формы на сайте"
+              : "Анкет в работе нет. Новые появятся здесь после отправки формы на сайте"
             : null
           }
           mobile={{
@@ -593,7 +621,7 @@ export function CandidatesClient({
                       options={options}
                     />
                     {age && age.overdueAfter !== null ? (
-                      <span className="text-[13px] text-amber-700 dark:text-amber-400">{`без движения ${age.label}`}</span>
+                      <span className="text-[13px] text-amber-700 dark:text-amber-400">{`на этапе ${age.label}`}</span>
                     ) : null}
                   </span>
                 ),
@@ -634,6 +662,21 @@ export function CandidatesClient({
             }}
           />
         </div>
+        {!status.length && !query.trim() ? (
+          <p className="text-[13px] text-muted-foreground">
+            Анкеты «Не подходит» в список не входят.{" "}
+            <button
+              type="button"
+              className="touch-target rounded-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                setStatus(["rejected"]);
+                firstPage();
+              }}
+            >
+              Показать их
+            </button>
+          </p>
+        ) : null}
       </div>
       )}
       {permissions.owner && !board ? (

@@ -1,7 +1,6 @@
 "use server";
 
 import { actionResult, type ActionResult } from "@/lib/actions/result";
-import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 import { parseHallAlerts, type HallAlerts } from "@/lib/hall/alerts";
@@ -85,6 +84,6 @@ export async function ackHallAlert(reservationId: string): Promise<ActionResult>
     const { error } = await asLooseDb(await createClient()).rpc("crm_hall_alert_ack", {
       p_venue: venueId, p_reservation: reservationId, p_kind: "hookah", p_order: null,
     });
-    if (error) throw new Error(hookahRightText(error.message));
+    if (error) throw new Error(error.message);
   }, "Не удалось отметить");
 }

@@ -10,6 +10,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { TimeInput, normalizeTimeInput } from "@/components/ui/time-input";
 import { Field } from "@/components/ui/field";
 import { ConfirmDialog, ConsequenceList, type DialogConsequence } from "@/components/shared/confirm-dialog";
+import { docNumber } from "@/lib/format/number";
 import { updateInventoryDocumentDate } from "@/app/(dashboard)/inventory/_actions/document-date";
 
 type Props = {
@@ -103,7 +104,7 @@ export function ActDateEditor({
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
-        title={`Изменить дату акта № ${documentNumber}?`}
+        title={`Изменить дату акта ${docNumber(documentNumber)}?`}
         description="Новые дата и время сохранятся в Quick Resto."
         confirmLabel="Сохранить"
         icon={CalendarDays}

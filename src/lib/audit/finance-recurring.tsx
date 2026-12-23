@@ -1,3 +1,4 @@
+import { formatMoney } from "@/lib/format/amount";
 import {
   Archive,
   CalendarClock,
@@ -34,22 +35,12 @@ function name(e: AuditEvent): ReactNode {
   );
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  RUB: "₽",
-  USD: "$",
-  EUR: "€",
-  GBP: "£",
-  KZT: "₸",
-  BYN: "Br",
-};
-
 function money(e: AuditEvent): string | null {
   const raw = e.details.amount;
   const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
   if (!Number.isFinite(n)) return null;
   const code = typeof e.details.currency === "string" ? e.details.currency : "RUB";
-  const symbol = CURRENCY_SYMBOLS[code] ?? code;
-  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n)} ${symbol}`;
+  return formatMoney(n, code, 2);
 }
 
 function dateRu(value: unknown): string | null {

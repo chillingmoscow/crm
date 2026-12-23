@@ -160,7 +160,7 @@ export function BankAccountDetail({
           {archiveImpact.transactions > 0
             ? countRu(archiveImpact.transactions, "операция", "операции", "операций")
             : "Операций по счёту пока нет"}
-          {row.excluded_from_balance ? " · не входит в общий баланс" : ""}. Складывается из
+          {row.excluded_from_balance ? ", счёт не входит в общий баланс" : ""}. Складывается из
           операций, вручную не меняется
         </p>
       </SummaryCard>

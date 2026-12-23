@@ -86,7 +86,7 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
-  /** Должность отмечает приход (ПИН, «Не отметился»); выключено — по графику. */
+  /** Должность отмечает приход (ПИН, «Нет отметки прихода»); выключено — по графику. */
   marksAttendance: boolean;
   canEditMarks: boolean;
   /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
@@ -278,7 +278,7 @@ export function RoleDetailPage({
                     className="flex min-w-0 items-center gap-2.5 text-sm transition-colors duration-200 hover:text-brand"
                   >
                     <PersonAvatar src={person.avatarUrl} name={person.name} size="md" interactive={false} />
-                    <span className="truncate">{person.name}</span>
+                    <span className="min-w-0 break-words">{person.name}</span>
                   </Link>
                 </li>
               ))}
@@ -548,7 +548,7 @@ export function RoleDetailPage({
                       Отмечает приход
                     </Label>
                     <p className="text-xs text-muted-foreground">
-                      Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Не отметился» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются.
+                      Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Нет отметки прихода» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются.
                     </p>
                   </div>
                   <Switch

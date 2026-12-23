@@ -23,6 +23,8 @@ export type TableMobileRowContent = {
   meta?: ReactNode[];
   /** Вторая линия справа (под числом): статус. */
   status?: ReactNode;
+  /** Заметка на всю ширину под второй линией: рядом со статусом длинный текст сжимался в столбец. */
+  note?: ReactNode;
   /** Третья линия: метки, которым не хватает места рядом с названием. */
   badges?: ReactNode;
   /** Слева от текста: фото, значок. */
@@ -114,6 +116,9 @@ export function TableMobileRow({
               </div>
               {content.status ? <div className="shrink-0">{content.status}</div> : null}
             </div>
+          ) : null}
+          {content.note ? (
+            <div className="mt-0.5 line-clamp-3 break-words text-[13px] leading-[18px] text-muted-foreground">{content.note}</div>
           ) : null}
           {content.badges ? <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden">{content.badges}</div> : null}
         </div>

@@ -27,11 +27,16 @@
     --secondary: 240 5% 96%;           /* #f4f4f5 */
     --secondary-foreground: 240 6% 10%;/* #18181b */
     --muted: 240 5% 96%;
-    --muted-foreground: 240 4% 46%;    /* #71717a */
+    /* Темнее zinc-500: на цветных ячейках графика и метках прежний #71717a
+       давал 3,6–4,3:1, этот — от 4,5:1 (на `bg-brand/20` — 4,3:1). */
+    --muted-foreground: 240 4% 41%;
     --accent: 240 5% 96%;
     --accent-foreground: 240 6% 10%;
     --destructive: 4 74% 49%;          /* #d92d20 — приглушённый красный (26.11.2026; было #e7000b) */
     --destructive-foreground: 0 0% 100%;
+    /* Красный ТЕКСТ: заливка на `bg-destructive/10` давала 4:1, этот — 4,9:1.
+       В Tailwind его берёт `text-destructive`, как `text-brand`. */
+    --destructive-text: 4 74% 43%;
     --border: 240 6% 90%;              /* #e4e4e7 */
     --input: 240 6% 90%;
     --ring: 217 91% 60%;               /* #3b82f6 */
@@ -130,6 +135,7 @@
     --accent-foreground: 0 0% 98%;
     --destructive: 4 86% 58%;          /* #f04438 — пара к #d92d20, светлее для тёмных поверхностей */
     --destructive-foreground: 0 0% 98%;
+    --destructive-text: 4 86% 66%;     /* 5,3:1 на `bg-destructive/10` */
     --border: 0 0% 100% / 0.1;         /* #ffffff1a */
     --input: 0 0% 100% / 0.1;
     --ring: 221 83% 53%;               /* #2563eb */
@@ -203,6 +209,10 @@
   html,
   body {
     overflow-x: hidden;
+  }
+  /* Пока внизу висит полоса «Сохранить», поле в фокусе встаёт над ней, а не под неё. */
+  html:has([data-save-bar]) {
+    scroll-padding-bottom: 8rem;
   }
   /* Вырез и полоса «домой» (viewport-fit=cover, app/layout.tsx): страница
      рисуется до краёв экрана, а содержимое отступает от них. На телефоне в
@@ -1573,7 +1583,7 @@ input:-webkit-autofill {
   opacity: 0.5;
 }
 .kb-mobile-fullsheet-item-danger {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 /* Чип цвета в строке листа: квадрат с буквой «А». Текст — буква в цвете;
  * фон — залитый квадрат. */
@@ -1686,7 +1696,7 @@ input:-webkit-autofill {
 }
 .bn-menu-dropdown.bn-drag-handle-menu .bn-kb-menu-item-destructive,
 .bn-menu-dropdown.bn-drag-handle-menu .bn-kb-menu-item-destructive svg {
-  color: hsl(var(--destructive)) !important;
+  color: hsl(var(--destructive-text)) !important;
 }
 
 /* ── Color picker submenu (frame 08 · GkjMx) ───────────────────────
@@ -1885,7 +1895,7 @@ input:-webkit-autofill {
 }
 .kb-file-panel-error {
   font-size: 12px;
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 
 /* Upload progress overlay в empty-state блока: показывается пока
@@ -2304,12 +2314,12 @@ button.kb-gallery-menu-item {
   outline: none;
 }
 .kb-gallery-menu-item.is-destructive {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-gallery-menu-item.is-destructive:hover,
 .kb-gallery-menu-item.is-destructive:focus-visible {
   background-color: hsl(var(--destructive) / 0.1);
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-gallery-menu-icon {
   display: inline-flex;
@@ -4185,7 +4195,7 @@ button.kb-gallery-menu-item {
 .kb-collection-settings-nav-row.text-destructive,
 .kb-collection-column-menu-row.text-destructive svg,
 .kb-collection-settings-nav-row.text-destructive svg {
-  color: hsl(var(--destructive));
+  color: hsl(var(--destructive-text));
 }
 .kb-collection-column-menu-separator {
   height: 1px;

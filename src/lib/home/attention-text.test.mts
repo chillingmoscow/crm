@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   attendanceTitle,
   candidatesTitle,
+  financeInboxDetail,
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
@@ -17,13 +18,39 @@ import {
   unassignedWriteoffsDetail,
   unassignedWriteoffsTitle,
   unassignedShiftsTitle,
+  overdueDetail,
+  unassignedShiftsDetail,
+  urgentFirst,
 } from "./attention-text.ts";
+import type { InboxParts } from "../../types/finance.ts";
 
 const nb = (s: string) => s.replace(/ /g, " ");
 
+const inbox = (parts: Partial<InboxParts>): InboxParts => ({
+  payments: 0, overdue: 0, official: 0, payouts: 0, urgentPayouts: 0, ...parts,
+});
+
+test("«На разбор»: срочное названо по частям", () => {
+  const detail = (parts: Partial<InboxParts>) => nb(financeInboxDetail(inbox(parts)));
+  assert.equal(detail({ payments: 5, overdue: 2 }), "Из них 2 просрочены");
+  assert.equal(detail({ payments: 2, overdue: 2 }), "Все просрочены");
+  // Платёж просрочен, а карточка KPI нет: «все просрочены» было бы неправдой.
+  assert.equal(detail({ payments: 1, overdue: 1, payouts: 1 }), "Из них 1 просрочен");
+  assert.equal(detail({ official: 1 }), "1 официальная выплата не проведена");
+  assert.equal(
+    detail({ payments: 3, overdue: 1, official: 2, payouts: 4, urgentPayouts: 1 }),
+    "1 платёж просрочен, 2 официальные выплаты не проведены, 1 выплата зарплаты не завершена",
+  );
+  assert.equal(detail({ payments: 3 }), "Ожидаемые платежи, по которым нужно решение");
+  assert.equal(detail({ payouts: 2 }), "Выплаты зарплаты, по которым нужно решение");
+  assert.equal(detail({ payments: 1, payouts: 2 }), "Платежи и выплаты зарплаты, по которым нужно решение");
+});
+
 test("склонения пунктов очереди", () => {
-  assert.equal(nb(financeInboxTitle(1)), "1 платёж ждёт разбора");
-  assert.equal(nb(financeInboxTitle(3)), "3 платежа ждут разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 1 }))), "1 платёж ждёт разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 2, official: 1 }))), "3 платежа ждут разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payouts: 1 }))), "1 дело ждёт разбора");
+  assert.equal(nb(financeInboxTitle(inbox({ payments: 2, payouts: 3 }))), "5 дел ждут разбора");
   assert.equal(nb(candidatesTitle(1)), "1 новая анкета кандидатов");
   assert.equal(nb(candidatesTitle(2)), "2 новые анкеты кандидатов");
   assert.equal(nb(candidatesTitle(5)), "5 новых анкет кандидатов");
@@ -61,10 +88,10 @@ test("медкнижки: без медкнижки и просроченные 
     expired: ["Сергей"],
     soon: ["Эрик"],
   };
-  assert.equal(medicalBooksTitle(s), "4 сотрудника без медкнижки · 1 просроченная медкнижка");
+  assert.equal(medicalBooksTitle(s), "4 сотрудника без медкнижки, 1 просроченная медкнижка");
   assert.equal(
     medicalBooksDetail(s),
-    "Гамлет, Дмитрий, Кристина и ещё 2 · у 1 истекает в ближайшие 30 дней",
+    "Гамлет, Дмитрий, Кристина и ещё 2. У 1 истекает в ближайшие 30 дней",
   );
 });
 
@@ -94,10 +121,10 @@ test("акты Sheerly: сколько не проведено и самый с�
   assert.equal(nb(stockActsTitle(1200, "writeoff")), "Не проведено списаний: 1 200");
   const now = new Date("2026-12-20T09:00:00Z"); // 12:00 по Москве
   // Вчера 23:10 по Москве = 20:10 UTC.
-  assert.equal(stockActsOldestDetail("2026-12-19T20:10:00Z", now, "Europe/Moscow"), "Самый старый — вчера, 23:10");
-  assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow"), "Самый старый — сегодня, 09:05");
+  assert.equal(stockActsOldestDetail("2026-12-19T20:10:00Z", now, "Europe/Moscow"), "Самый старый: вчера, 23:10");
+  assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow"), "Самый старый: сегодня, 09:05");
   // Дальше вчера — дата: день по поясу заведения (21:30 UTC 16-го — уже 17-е в Москве).
-  assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый — 17 декабря, 00:30");
+  assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый: 17 декабря, 00:30");
   assert.equal(stockActsOldestDetail(null, now, "Europe/Moscow"), null);
   assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
 });
@@ -111,4 +138,22 @@ test("списания без плательщика: сколько всего 
     ]),
     "67 за ноябрь, 37 за декабрь. Без этого удержание не посчитать",
   );
+});
+
+test("очередь: срочное первым, порядок источников внутри сохраняется", () => {
+  const item = (title: string, urgent: boolean) =>
+    ({ kind: "candidates", count: 1, urgent, title, detail: null, href: "/", action: "Открыть" }) as const;
+  const items = [item("а", false), item("б", true), item("в", false), item("г", true)];
+  assert.deepEqual(urgentFirst(items).map((i) => i.title), ["б", "г", "а", "в"]);
+});
+
+test("сколько просрочено и сколько смен без сотрудника сегодня", () => {
+  assert.equal(overdueDetail(0, 5), null);
+  assert.equal(overdueDetail(1, 5), "Из них 1 просрочен");
+  assert.equal(overdueDetail(2, 5), "Из них 2 просрочены");
+  assert.equal(overdueDetail(3, 3), "Все просрочены");
+  assert.equal(overdueDetail(1, 1), "Срок уже прошёл");
+  assert.equal(unassignedShiftsDetail(0, 4, 3), nextDaysText(3));
+  assert.equal(unassignedShiftsDetail(1, 4, 3), "Из них сегодня 1");
+  assert.equal(unassignedShiftsDetail(2, 2, 3), "Сегодня");
 });

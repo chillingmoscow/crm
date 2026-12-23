@@ -38,7 +38,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const hiring: Card[] = [
     { title: "Tilda", provider: "tilda", href: "/settings/integrations/tilda", description: "Анкеты с сайта попадают в кандидатов",
       status: !t ? "Не настроено" : t.enabled ? "Работает" : "Выключено", tone: t?.enabled ? "success" : "neutral",
-      detail: t?.last_received_at ? <>Последняя анкета <LocalDateTime value={t.last_received_at} /></> : t ? "Анкет пока не было" : "Подключите форму сайта" },
+      detail: t?.last_received_at ? <>Последняя анкета <LocalDateTime value={t.last_received_at} variant="dayTime" /></> : t ? "Анкет пока не было" : "Подключите форму сайта" },
     { title: "Telegram", provider: "telegram", href: "/settings/integrations/telegram", description: "Уведомления, чаты сотрудников, задачи и график",
       status: !tg ? "Не настроено" : failed ? "Требует внимания" : "Работает", tone: !tg ? "neutral" : failed ? "warning" : "success",
       detail: failed ? `Не доставлено сообщений: ${failed}` : tg?.bot_username ? `@${tg.bot_username}` : tg ? "Бот подключён" : "Подключите бота организации" },
@@ -50,13 +50,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     { title: "Quick Resto", provider: "quickresto", href: "/settings/integrations/quickresto", description: "Касса, склад и создание сотрудников",
       status: qrReady ? "Работает" : qr?.status === "disabled" ? "Выключено" : qr ? "Требует внимания" : "Не настроено",
       tone: qrReady ? "success" : qr && qr.status !== "disabled" ? "warning" : "neutral",
-      detail: qrReady && qr?.last_tested_at ? <>Проверено <LocalDateTime value={qr.last_tested_at} /></> : qr ? "Подключение не проверено" : "Подключите учётную запись" },
+      detail: qrReady && qr?.last_tested_at ? <>Проверено <LocalDateTime value={qr.last_tested_at} variant="dayTime" /></> : qr ? "Подключение не проверено" : "Подключите учётную запись" },
   ];
 
   const guests: Card[] = [
     { title: "Telegram-бот гостей", provider: "bot", href: "/settings/integrations/bot", description: "Предпочтения гостей из бота в карточке гостя",
       status: botState.label, tone: botState.tone,
-      detail: botError ?? (bot?.last_ok_at ? <>Последний опрос <LocalDateTime value={bot.last_ok_at} /></> : bot ? "Опросов ещё не было" : "Подключите бота гостей") },
+      detail: botError ?? (bot?.last_ok_at ? <>Последний опрос <LocalDateTime value={bot.last_ok_at} variant="dayTime" /></> : bot ? "Опросов ещё не было" : "Подключите бота гостей") },
   ];
 
   return <PageFrame className="flex flex-col gap-6">
@@ -80,8 +80,8 @@ function Group({ title, cards }: { title: string; cards: Card[] }) {
       <IntegrationLogo provider={card.provider} />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-semibold">{card.title}</h3><IntegrationStatus tone={card.tone}>{card.status}</IntegrationStatus></div>
-        <p className="truncate text-[13px] text-muted-foreground">{card.description}</p>
-        <p className="truncate text-xs text-muted-foreground">{card.detail}</p>
+        <p className="break-words text-[13px] text-muted-foreground">{card.description}</p>
+        <p className="break-words text-xs text-muted-foreground">{card.detail}</p>
       </div>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
     </Link>)}</div>

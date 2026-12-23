@@ -5,6 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Field } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
@@ -170,7 +171,14 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
           </Button>
         </div>
       ) : !data ? (
-        <p className="text-sm text-muted-foreground">Загружаем настройки…</p>
+        <div role="status" aria-busy="true" aria-label="Загружаем настройки" className="flex flex-col gap-5">
+          {[0, 1].map((i) => (
+            <div key={i} className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ))}
+        </div>
       ) : (
         <fieldset disabled={!canEdit} className="flex min-w-0 flex-col gap-6">
           <Field

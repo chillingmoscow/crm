@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDayMonth } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { unwrapAction } from "@/lib/actions/result";
 import type { AdeskSync } from "@/lib/payroll/types";
 import { loadPayrollTransactionDetails, retryPayrollAdeskSync } from "../actions";
@@ -50,7 +53,7 @@ function AdeskStatus({
     ? "Ждёт отправки"
     : sync.state === "synced"
       ? posted
-        ? `Отправлена · № ${sync.adesk_id}`
+        ? `Отправлена · ${docNumber(sync.adesk_id)}`
         : "Удалена из Adesk"
       : sync.state === "review"
         ? "Нужна проверка"
@@ -147,10 +150,17 @@ export function PaymentOperation({
   if (error) return <p className="text-sm text-destructive">{error}</p>;
   if (!details && transactionId)
     return (
-      <p role="status" className="flex gap-2 text-sm text-muted-foreground">
-        <Loader2 size={15} className="animate-spin" />
-        Загружаем реквизиты…
-      </p>
+      <div role="status" aria-label="Загружаем реквизиты">
+        <Skeleton className="mb-1 h-4 w-20" />
+        <div className="divide-y border-y">
+          {["w-16", "w-28", "w-32", "w-20"].map((width, i) => (
+            <div key={i} className="flex h-10 items-center justify-between gap-4">
+              <Skeleton className="h-4 w-16" />
+              <Skeleton className={`h-4 ${width}`} />
+            </div>
+          ))}
+        </div>
+      </div>
     );
   if (!details && !sync) return null;
   return (
@@ -158,7 +168,7 @@ export function PaymentOperation({
       {details && (
         <>
           <DetailRow label="Дата">
-            {new Date(details.date).toLocaleDateString("ru-RU", { timeZone })}
+            {formatDayMonth(details.date, undefined, timeZone)}
           </DetailRow>
           <DetailRow label="Счёт">{details.bankName}</DetailRow>
           <DetailRow label="Статья">{details.categoryName}</DetailRow>
@@ -167,7 +177,7 @@ export function PaymentOperation({
               href={`/finance/transactions?id=${details.id}`}
               className="inline-flex items-center gap-1 text-brand hover:underline"
             >
-              № {details.public_id}
+              {docNumber(details.public_id)}
               <ArrowUpRight className="size-3.5" />
             </Link>
           </DetailRow>

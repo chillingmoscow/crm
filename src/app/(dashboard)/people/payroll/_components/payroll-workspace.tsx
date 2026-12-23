@@ -81,11 +81,13 @@ import { AnimatedMoney } from "@/components/shared/animated-money";
 import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { formatAmount, toKopecks } from "@/lib/format/amount";
+import { formatDateCell, formatDayMonth } from "@/lib/format/date";
+import { drawnDays } from "@/lib/payroll/overview-view";
 import { countRu } from "@/lib/format/plural";
 import { downloadBlob, xlsxBlob, type XlsxSheet } from "@/lib/export/xlsx";
 
 const short = (n: number) =>
-  n >= 1000 ? `${formatAmount(n / 1000, 0)} тыс.` : formatAmount(n, 0);
+  n >= 1000 ? `${formatAmount(n / 1000, 0)}\u00a0тыс.` : formatAmount(n, 0);
 const shiftCount = (n: number) => countRu(n, "смена", "смены", "смен");
 const staffCount = (n: number) =>
   countRu(n, "сотрудник", "сотрудника", "сотрудников");
@@ -175,6 +177,8 @@ export function PayrollWorkspace({
   const [cancelId, setCancelId] = useState<string | null>(null);
   const can = (action: string) =>
     data.permissions.includes(`payroll.${action}`);
+  // Без права видеть всех на экране только своя зарплата: слов про команду нет.
+  const seesTeam = can("view");
   // Данные грузятся по одному месяцу (начисления и журнал — только за него).
   // month — месяц загруженных данных, shownMonth — выбранный в переключателе:
   // пока новый месяц грузится, видны прежние цифры, приглушённые.
@@ -369,6 +373,11 @@ export function PayrollWorkspace({
       .reduce((sum, a) => sum + Number(a.salary), 0),
   }));
   const dailyMax = Math.max(...daily.map((d) => d.value), 1);
+  // Ещё не наступившие дни без сумм на графике не рисуем: это не ноль, а отсутствие данных.
+  const drawn = drawnDays(daily, month, data.asOfDate);
+  const chartPoints = daily
+    .slice(0, drawn)
+    .map((d, i) => ({ x: (i / (days - 1)) * 720, y: 135 - (d.value / dailyMax) * 122 }));
   const payments = data.payments.filter((p) =>
     data.allocations.some(
       (a) => a.payment_id === p.id && a.month === monthStart,
@@ -385,25 +394,23 @@ export function PayrollWorkspace({
             role,
       ),
   );
-  const peakDay = daily.reduce(
-    (best, d, i) => (d.value > daily[best].value ? i : best),
-    0,
-  );
-  const selectedPoint = daily[hoverDay ?? peakDay];
+  const peakDay = daily
+    .slice(0, drawn)
+    .reduce((best, d, i) => (d.value > daily[best].value ? i : best), 0);
+  // Выбранный день — только из нарисованных.
+  const activeDay = hoverDay === null || !drawn ? null : Math.min(hoverDay, drawn - 1);
+  const selectedPoint = daily[activeDay ?? peakDay];
   // График — одна остановка фокуса (role="slider"): день выбирают стрелками,
   // а пальцем или мышью — по всей площади графика, ближайший к точке день.
   const chartDayLabel = (day: number) =>
-    new Date(`${month}-${String(day).padStart(2, "0")}T12:00:00Z`).toLocaleDateString(
-      "ru-RU",
-      { day: "numeric", month: "long", timeZone: "UTC" },
-    );
+    formatDayMonth(`${month}-${String(day).padStart(2, "0")}`) ?? "";
   const chartDayAt = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = rect.width ? (event.clientX - rect.left) / rect.width : 0;
-    return Math.min(days - 1, Math.max(0, Math.round(ratio * (days - 1))));
+    return Math.max(0, Math.min(drawn - 1, Math.round(ratio * (days - 1))));
   };
   const chartKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const from = hoverDay ?? peakDay;
+    const from = activeDay ?? peakDay;
     const step: Record<string, number> = {
       ArrowRight: 1,
       ArrowUp: 1,
@@ -415,7 +422,7 @@ export function PayrollWorkspace({
     let next: number | null = null;
     if (event.key in step) next = from + step[event.key];
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = days - 1;
+    else if (event.key === "End") next = drawn - 1;
     else if (event.key === "Escape" && hoverDay !== null) {
       event.preventDefault();
       setHoverDay(null);
@@ -423,7 +430,7 @@ export function PayrollWorkspace({
     }
     if (next === null) return;
     event.preventDefault();
-    setHoverDay(Math.min(days - 1, Math.max(0, next)));
+    setHoverDay(Math.max(0, Math.min(drawn - 1, next)));
   };
   const groups = componentGroups(current);
 
@@ -739,7 +746,7 @@ export function PayrollWorkspace({
                   <OverviewToggle
                     open={overviewOpen}
                     onOpenChange={setOverviewOpen}
-                    ariaLabel="Обзор: график и стоимость команды"
+                    ariaLabel={seesTeam ? "Обзор: график и стоимость команды" : "Обзор: график начислений"}
                   />
                 )
               }
@@ -762,12 +769,12 @@ export function PayrollWorkspace({
             <MetricStrip label="Итоги за месяц">
               <Metric
                 primary
-                label="Начислено команде"
+                label={seesTeam ? "Начислено команде" : "Начислено"}
                 icon={<ArrowUpRight size={15} />}
-                ariaLabel="Начислено команде: состав начислений"
+                ariaLabel={`${seesTeam ? "Начислено команде" : "Начислено"}: состав начислений`}
                 onClick={() => setComposition(true)}
                 value={<AnimatedMoney value={total} />}
-                hint={`${staffCount(active.length)} · ${shiftCount(shifts)}`}
+                hint={seesTeam ? `${staffCount(active.length)} · ${shiftCount(shifts)}` : shiftCount(shifts)}
               />
               <Metric
                 label="Выплачено"
@@ -806,7 +813,7 @@ export function PayrollWorkspace({
                 className="mt-6"
                 icon={CalendarX2}
                 title={`За ${title} начислений нет`}
-                description="Начисления появятся после первых смен месяца. Выплату или запись можно добавить и сейчас."
+                description={`Начисления появятся после первых смен месяца.${tableActions ? " Выплату или запись можно добавить и сейчас." : ""}`}
                 action={tableActions || undefined}
               />
             ) : null}
@@ -818,31 +825,22 @@ export function PayrollWorkspace({
                   <div className={s.sectionTitle}>
                     <div>
                       <h2>Динамика начислений</h2>
-                      <p>Зарплата команды по дням</p>
+                      <p>{seesTeam ? "Зарплата команды по дням" : "По дням месяца"}</p>
                     </div>
                     <span className={s.legend}>
                       <i /> Начислено
                     </span>
                   </div>
                   <div className={s.chartHeading}>
-                    <strong><Money value={selectedPoint.value} /></strong>
+                    <strong><Money value={drawn ? selectedPoint.value : null} /></strong>
                     <span>
-                      {String(selectedPoint.day).padStart(2, "0")}{" "}
-                      {new Date(`${monthStart}T12:00:00Z`)
-                        .toLocaleDateString("ru-RU", {
-                          month: "long",
-                          day: "numeric",
-                          timeZone: "UTC",
-                        })
-                        .split(" ")
-                        .slice(1)
-                        .join(" ")}
+                      {drawn ? chartDayLabel(selectedPoint.day) : "Начислений ещё нет"}
                     </span>
-                    <small>
-                      {hoverDay === null
-                        ? "Максимум за месяц"
-                        : "За выбранный день"}
-                    </small>
+                    {drawn > 0 && (
+                      <small>
+                        {activeDay === null ? "Максимум за месяц" : "За выбранный день"}
+                      </small>
+                    )}
                   </div>
                   <div className={s.chart}>
                     <div className={s.chartLabels}>
@@ -856,9 +854,9 @@ export function PayrollWorkspace({
                       tabIndex={0}
                       aria-label="День на графике начислений"
                       aria-valuemin={1}
-                      aria-valuemax={days}
+                      aria-valuemax={Math.max(1, drawn)}
                       aria-valuenow={selectedPoint.day}
-                      aria-valuetext={`${chartDayLabel(selectedPoint.day)}: ${formatRub(selectedPoint.value)}`}
+                      aria-valuetext={drawn ? `${chartDayLabel(selectedPoint.day)}: ${formatRub(selectedPoint.value)}` : "Начислений ещё нет"}
                       onFocus={() => setHoverDay((d) => d ?? peakDay)}
                       onKeyDown={chartKeyDown}
                       onPointerDown={(event) => {
@@ -920,18 +918,19 @@ export function PayrollWorkspace({
                             strokeDasharray="3 5"
                           />
                         ))}
-                        <path
-                          d={`M 0 135 ${daily.map((d, i) => `L ${(i / (days - 1)) * 720} ${135 - (d.value / dailyMax) * 122}`).join(" ")} L 720 135 Z`}
-                          fill="url(#payroll-fill)"
-                          className="chart-fill-in"
-                        />
+                        {chartPoints.length > 0 && (
+                          <path
+                            d={`M 0 135 ${chartPoints.map((p) => `L ${p.x} ${p.y}`).join(" ")} L ${chartPoints[chartPoints.length - 1].x} 135 Z`}
+                            fill="url(#payroll-fill)"
+                            className="chart-fill-in"
+                          />
+                        )}
+                        {/* Один день линии не даёт: показываем точкой. */}
+                        {chartPoints.length === 1 && activeDay === null && (
+                          <circle cx={chartPoints[0].x} cy={chartPoints[0].y} r="4" fill="hsl(var(--brand))" />
+                        )}
                         <polyline
-                          points={daily
-                            .map(
-                              (d, i) =>
-                                `${(i / (days - 1)) * 720},${135 - (d.value / dailyMax) * 122}`,
-                            )
-                            .join(" ")}
+                          points={chartPoints.map((p) => `${p.x},${p.y}`).join(" ")}
                           fill="none"
                           stroke="hsl(var(--brand))"
                           strokeWidth="2.3"
@@ -940,21 +939,19 @@ export function PayrollWorkspace({
                           className="chart-line-draw"
                           strokeLinejoin="round"
                         />
-                        {hoverDay !== null && (
+                        {activeDay !== null && (
                           <>
                             <line
-                              x1={(hoverDay / (days - 1)) * 720}
-                              x2={(hoverDay / (days - 1)) * 720}
+                              x1={chartPoints[activeDay].x}
+                              x2={chartPoints[activeDay].x}
                               y1="0"
                               y2="145"
                               stroke="hsl(var(--brand) / .5)"
                               strokeDasharray="3 3"
                             />
                             <circle
-                              cx={(hoverDay / (days - 1)) * 720}
-                              cy={
-                                135 - (daily[hoverDay].value / dailyMax) * 122
-                              }
+                              cx={chartPoints[activeDay].x}
+                              cy={chartPoints[activeDay].y}
                               r="4"
                               fill="hsl(var(--brand))"
                               stroke="hsl(var(--card))"
@@ -978,10 +975,10 @@ export function PayrollWorkspace({
                 <div className={s.distribution}>
                   <div className={s.sectionTitle}>
                     <div>
-                      <h2>Стоимость команды</h2>
-                      <p>Начисления по должностям</p>
+                      <h2>{seesTeam ? "Стоимость команды" : "Начислено"}</h2>
+                      <p>{seesTeam ? "Начисления по должностям" : "По должностям за месяц"}</p>
                     </div>
-                    <Users size={17} />
+                    {seesTeam && <Users size={17} />}
                   </div>
                   <div className={s.roleBars}>
                     {(allRoles || perRole.length <= ROLE_BARS ? perRole : perRole.slice(0, ROLE_BARS)).map((r, i) => (
@@ -1036,7 +1033,7 @@ export function PayrollWorkspace({
                   </div>
                   <div className={s.average}>
                     <span>
-                      В среднем за смену<small>Без сотрудников на окладе</small>
+                      В среднем за смену{seesTeam && <small>Без сотрудников на окладе</small>}
                     </span>
                     <strong>
                       <Money
@@ -1106,6 +1103,7 @@ export function PayrollWorkspace({
                   data={data}
                   month={monthStart}
                   rows={tableRows}
+                  monthRows={active}
                   query={query}
                   onQuery={setQuery}
                   onExport={() => void exportRows()}
@@ -1150,14 +1148,14 @@ export function PayrollWorkspace({
               Состав начислений
             </DialogTitle>
             <DialogDescription className={s.dialogDescription}>
-              {`Команда заведения · ${title}`}
+              {seesTeam ? `Команда заведения · ${title}` : `За ${title}`}
             </DialogDescription>
             <div className={s.dialogBody}>
               <div className={s.employeeTotal}>
                 <span>Начислено за месяц</span>
                 <strong><Money value={total} /></strong>
                 <small>
-                  {`${staffCount(active.length)} · ${shiftCount(shifts)}`}
+                  {seesTeam ? `${staffCount(active.length)} · ${shiftCount(shifts)}` : shiftCount(shifts)}
                 </small>
               </div>
               <CompositionList groups={groups} />
@@ -1216,7 +1214,6 @@ export function PayrollWorkspace({
 }
 
 const PLAN_MONTHS = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
-const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
 
 /** Итоги плана выплат вместо итогов месяца — пока открыта вкладка «План выплат». */
 function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
@@ -1238,7 +1235,7 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
         primary
         label={title}
         value={<AnimatedMoney value={view ? total : null} />}
-        hint={window ? `${dm(window.from)} – ${dm(window.to)} · ${state}` : "План выплаты ещё не сформирован"}
+        hint={window ? `${formatDateCell(window.from)} – ${formatDateCell(window.to)} · ${state}` : "План выплаты ещё не сформирован"}
       />
       <Metric
         label="Выдано"

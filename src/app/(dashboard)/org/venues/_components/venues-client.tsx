@@ -132,18 +132,21 @@ export function VenuesClient({
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
               <Building2 className="size-4" />
             </span>
-            <Link
-              href={`/org/venues/${v.id}`}
-              className="min-w-0 truncate font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={v.name}
-            >
-              {v.name}
-            </Link>
-            {v.imported_from_quickresto ? (
-              <StatusBadge tone="neutral" tip="Заведение пришло из Quick Resto" className="shrink-0">
-                Quick Resto
-              </StatusBadge>
-            ) : null}
+            {/* Бейдж не сжимает название: не помещается рядом — уходит на вторую строку. */}
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <Link
+                href={`/org/venues/${v.id}`}
+                className="max-w-full truncate font-medium transition-colors duration-200 hover:text-brand"
+                data-tip={v.name}
+              >
+                {v.name}
+              </Link>
+              {v.imported_from_quickresto ? (
+                <StatusBadge tone="neutral" tip="Заведение пришло из Quick Resto" className="shrink-0">
+                  Quick Resto
+                </StatusBadge>
+              ) : null}
+            </span>
           </span>
         );
       },

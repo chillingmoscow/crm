@@ -111,6 +111,7 @@ import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-mone
 import { ShiftHeatmap, formatHours } from "@/components/people/shift-heatmap";
 import { tenureLabel } from "@/lib/people/staff-activity";
 import { countRu } from "@/lib/format/plural";
+import { formatDateCell } from "@/lib/format/date";
 import type { StaffMonthStats } from "@/lib/people/staff-card-stats";
 import type { ShiftHeatmapData } from "@/lib/people/staff-card-stats";
 import { getStaffShiftHeatmap } from "../activity-actions";
@@ -177,6 +178,8 @@ interface Props {
   uvrId: string;
   /** Сегодняшняя дата в часовом поясе заведения (YYYY-MM-DD). */
   venueToday: string;
+  /** Пояс заведения: даты одинаковы на сервере и в браузере. */
+  timezone: string;
   roleId: string;
   roleName: string;
   /** code текущей роли. owner (системная) через staff-UI не меняется —
@@ -345,6 +348,7 @@ export function StaffDetailPage({
   roleId,
   roleRequiresMedicalBook = true,
   venueToday,
+  timezone,
   roleName,
   roleCode,
   departmentId,
@@ -1071,18 +1075,7 @@ export function StaffDetailPage({
     return { name: last, uploadedAt: null };
   };
 
-  const formatDate = (iso: string | null) => {
-    if (!iso) return "—";
-    try {
-      return new Date(iso).toLocaleDateString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      });
-    } catch {
-      return "—";
-    }
-  };
+  const formatDate = (iso: string | null) => formatDateCell(iso, timezone) ?? "—";
 
   // ── Боковая панель ───────
   // Последние события в панели видны сразу, без открытия «Журнала».
@@ -1465,13 +1458,7 @@ export function StaffDetailPage({
                     label="Дата рождения"
                     hint={
                       profile.birth_date_set_at
-                        ? `Изменено ${new Date(
-                            profile.birth_date_set_at,
-                          ).toLocaleDateString("ru-RU", {
-                            day: "2-digit",
-                            month: "2-digit",
-                            year: "numeric",
-                          })}`
+                        ? `Изменено ${formatDate(profile.birth_date_set_at)}`
                         : undefined
                     }
                   >
@@ -1950,7 +1937,7 @@ export function StaffDetailPage({
                             )}
                           </div>
                           <div className="flex flex-col gap-0.5 min-w-0">
-                            <p className="text-[13px] font-medium text-foreground truncate">
+                            <p className="break-words text-[13px] font-medium text-foreground">
                               {name}
                             </p>
                             <p className="text-xs text-muted-foreground">
@@ -1974,7 +1961,7 @@ export function StaffDetailPage({
                             <button
                               type="button"
                               onClick={() => setDocToDelete({ path, name })}
-                              className="absolute top-2 right-2 size-6 rounded-md bg-background/90 border border-border text-muted-foreground hover:text-destructive flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
+                              className="touch-target absolute top-2 right-2 size-6 rounded-md bg-background/90 border border-border text-muted-foreground hover:text-destructive flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
                               aria-label={`Удалить документ: ${name}`}
                             >
                               <X className="w-3.5 h-3.5" />

@@ -125,14 +125,14 @@ export function CounterpartyOperations({
           ) : (
             <ul className="flex flex-col divide-y" aria-label={countRu(operations.length, "операция", "операции", "операций")}>
               {operations.map((operation) => {
-                const meta = [operation.categoryName ?? "Без статьи", operation.accountName].filter(Boolean).join(" · ");
+                const meta = [operation.categoryName ?? "Без статьи", operation.accountName].filter(Boolean).join(", ");
                 return (
                   <li key={operation.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                     <span className="w-20 shrink-0 text-[13px] tabular-nums text-muted-foreground">
                       {formatDateCell(operation.date)}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm" data-tip={meta}>
+                      <span className="block break-words text-sm">
                         {meta}
                       </span>
                       {operation.description ? (

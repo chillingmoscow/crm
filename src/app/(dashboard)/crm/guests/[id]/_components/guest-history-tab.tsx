@@ -7,7 +7,9 @@ import { DrawerAvatar, DrawerTimeline, DrawerTimelineItem } from "@/components/u
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { cn } from "@/lib/utils";
 import { guestFields, guestHistoryActions, type GuestData, type GuestHistory } from "@/lib/guests/types";
-import { dateTime, showValue } from "../../_components/guest-ui";
+import { useRenderTimeZone } from "@/components/shared/local-date-time";
+import { formatDayMonthTime } from "@/lib/format/date";
+import { showValue } from "../../_components/guest-ui";
 
 /** Основания, которые ставит сама карточка: в ленте их не повторяем. */
 const SYSTEM_REASONS = new Set(["Изменено в карточке гостя", "Создание карточки гостя"]);
@@ -51,6 +53,8 @@ export function GuestHistoryTab({
   loadingMore: boolean;
   onMore: () => void;
 }) {
+  // Вкладку открывают и по ссылке: первый рендер — в том же поясе, что на сервере.
+  const timeZone = useRenderTimeZone();
   if (!history.length)
     return <EmptyState icon={History} title="Истории пока нет" description="Здесь появятся изменения карточки гостя" />;
   return (
@@ -64,7 +68,7 @@ export function GuestHistoryTab({
               last={index === history.length - 1}
               avatar={<DrawerAvatar name={h.actor_name} />}
               title={guestHistoryActions[h.action] ?? "Карточка обновлена"}
-              meta={`${h.actor_name} · ${dateTime(h.created_at)}`}
+              meta={`${h.actor_name} · ${formatDayMonthTime(h.created_at, new Date(), timeZone)}`}
             >
               {h.reason && !SYSTEM_REASONS.has(h.reason) && <p className="text-muted-foreground">{h.reason}</p>}
               {fields.length > 0 && (

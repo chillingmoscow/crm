@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { countNewCandidates } from "@/app/(dashboard)/people/candidates/actions";
 import { unwrapAction } from "@/lib/actions/result";
+import { pageLoaded } from "@/lib/page-loaded";
 
 export function useNewCandidateCount(
   accountId: string | null,
@@ -22,6 +23,8 @@ export function useNewCandidateCount(
     const refresh = async (notifyList = false) => {
       const current = ++request;
       try {
+        await pageLoaded();
+        if (cancelled || request !== current) return;
         const next = unwrapAction(await countNewCandidates());
         if (!cancelled && request === current) {
           setCount(next);

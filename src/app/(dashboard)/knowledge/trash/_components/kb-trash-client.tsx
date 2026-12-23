@@ -169,7 +169,7 @@ export function KbTrashClient({ rows }: { rows: TrashRow[] }) {
                 <Link
                   href={`/knowledge/${r.slug}`}
                   onClick={(e) => e.stopPropagation()}
-                  className="truncate font-medium transition-colors hover:text-brand"
+                  className="line-clamp-2 break-words font-medium transition-colors hover:text-brand"
                 >
                   {r.title || "Без названия"}
                 </Link>

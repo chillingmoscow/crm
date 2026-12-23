@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useHydrated } from "@/hooks/use-hydrated";
+import { formatDateCell } from "@/lib/format/date";
 
 /**
  * Момент времени в часовом поясе пользователя — без расхождения при гидратации.
@@ -23,7 +24,7 @@ const FIXED_ZONE = "Europe/Moscow";
 export type LocalDateTimeVariant =
   /** «20.11.2026, 14:30» — по умолчанию. */
   | "datetime"
-  /** «20.11.2026» — дата в ячейке таблицы. */
+  /** «20 ноя», другой год — «20 ноя 2025»: дата в ячейке таблицы. */
   | "date"
   /** «16 ноября, 14:30» (год — только если не текущий) — в лентах и журналах. */
   | "dayTime";
@@ -33,12 +34,7 @@ function format(value: string, variant: LocalDateTimeVariant, timeZone?: string)
   if (Number.isNaN(date.getTime())) return value;
   const zone = timeZone ? { timeZone } : {};
   if (variant === "date") {
-    return date.toLocaleDateString("ru-RU", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      ...zone,
-    });
+    return formatDateCell(date, timeZone) ?? value;
   }
   if (variant === "dayTime") {
     const year = (d: Date) =>

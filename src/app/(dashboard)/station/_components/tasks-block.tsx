@@ -104,7 +104,7 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
                           <span className="min-w-0 flex-[1_1_8.5rem]">
                             <span className="line-clamp-2 break-words text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
-                            <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+                            <span className="block break-words text-xs text-muted-foreground">{sub}</span>
                           </span>
                           <StatusBadge tone={STATUS_TONE[o.status]} className="shrink-0">
                             {taskStatus[o.status]}

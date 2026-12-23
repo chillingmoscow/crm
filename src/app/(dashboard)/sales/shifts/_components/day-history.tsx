@@ -6,6 +6,7 @@ import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { formatRub } from "@/components/shared/money";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatDayMonth } from "@/lib/format/date";
+import { docNumber } from "@/lib/format/number";
 import { salesErrorText } from "@/lib/sales/errors";
 import type { CashMovement } from "@/lib/sales/cash-movements";
 import type { CashControlReport } from "@/lib/sales/cash-control";
@@ -67,28 +68,28 @@ function movementAmount(m: CashMovement) {
 function movementLines(entry: MovementHistoryEntry, older?: MovementHistoryEntry) {
   if (!entry.items.length) return ["Кассовых операций не было"];
   if (!older)
-    return entry.items.map((m) => `№${m.id} · ${movementName(m)}, ${movementAmount(m)}`);
+    return entry.items.map((m) => `${docNumber(m.id)}: ${movementName(m)}, ${movementAmount(m)}`);
   const before = new Map(older.items.map((m) => [m.id, m]));
   const now = new Set(entry.items.map((m) => m.id));
   const lines: string[] = [];
   for (const m of entry.items) {
     const was = before.get(m.id);
-    if (!was) lines.push(`Новая операция: №${m.id} · ${movementName(m)}, ${movementAmount(m)}`);
+    if (!was) lines.push(`Новая операция ${docNumber(m.id)}: ${movementName(m)}, ${movementAmount(m)}`);
     else if (was.amountCents !== m.amountCents || was.type !== m.type || was.comment !== m.comment)
-      lines.push(`Изменена операция №${m.id}: ${movementAmount(was)} → ${movementAmount(m)}`);
+      lines.push(`Изменена операция ${docNumber(m.id)}: ${movementAmount(was)} → ${movementAmount(m)}`);
   }
   for (const m of older.items)
-    if (!now.has(m.id)) lines.push(`Пропала операция №${m.id} · ${movementName(m)}`);
+    if (!now.has(m.id)) lines.push(`Пропала операция ${docNumber(m.id)}: ${movementName(m)}`);
   return lines.length ? lines : ["Операции перечитаны, изменений нет"];
 }
 
 function reportLine(r: CashControlReport) {
-  const open = `открытие — расчёт ${money(r.openExpected)}, у кассира ${money(r.openDeclared)}`;
+  const open = `Открытие: расчёт ${money(r.openExpected)}, у кассира ${money(r.openDeclared)}`;
   const close =
     r.status === "CLOSED"
-      ? `; закрытие — расчёт ${money(r.closeExpected)}, у кассира ${money(r.closeDeclared)}`
+      ? `. Закрытие: расчёт ${money(r.closeExpected)}, у кассира ${money(r.closeDeclared)}`
       : "";
-  return `${r.terminal} · смена №${r.shiftNumber ?? r.id}: ${open}${close}`;
+  return `${r.terminal}, смена ${docNumber(r.shiftNumber ?? r.id)}. ${open}${close}`;
 }
 
 /**
@@ -191,7 +192,7 @@ export function DayHistory({
             : e.kind === "import"
               ? "Смена перенесена из прежнего учёта"
               : complete
-                ? "Показатели обновлены из Quick Resto · смена завершена"
+                ? "Показатели обновлены из Quick Resto, смена завершена"
                 : "Промежуточное обновление из Quick Resto",
         lines: [
           ...(e.kind === "adjustment" ? eventChangeLines(e) : []),
@@ -236,7 +237,7 @@ export function DayHistory({
           </span>
         ),
         lines: [
-          `создано ${r.created_count} · исправлено ${r.corrected_count} · связано ${r.linked_count} · отменено ${r.cancelled_count}`,
+          `Создано: ${r.created_count}, исправлено: ${r.corrected_count}, связано: ${r.linked_count}, отменено: ${r.cancelled_count}`,
           ...(r.message ? [salesErrorText(r.message, "Не удалось провести операции. Нужна проверка")] : []),
         ],
         meta: "автоматически",

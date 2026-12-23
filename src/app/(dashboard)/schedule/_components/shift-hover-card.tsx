@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type FocusEvent, type ReactElement } from "react";
-import { Clock } from "lucide-react";
+import { Clock, Sprout } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ColorDot } from "@/components/ui/color-dot";
 import { personInitials } from "@/lib/format/initials";
@@ -21,6 +21,8 @@ export type ShiftHoverInfo = {
   template?: { name: string; color: string | null } | null;
   draft: boolean;
   running: boolean;
+  /** «Сегодня первая смена» / «Первая смена»; null — не первая. */
+  firstShift?: string | null;
   /** Отметка выхода — только у тех, кому её и так видно в сетке. */
   attendance?: ShiftAttendanceMark;
 };
@@ -123,7 +125,7 @@ export function ShiftHoverCard({
           <Avatar56 name={info.name} src={info.avatar} />
           <div className="min-w-0">
             <p className="break-words text-sm font-semibold leading-snug">{info.name}</p>
-            {info.role && <p className="truncate text-xs text-muted-foreground">{info.role}</p>}
+            {info.role && <p className="break-words text-xs text-muted-foreground">{info.role}</p>}
           </div>
         </div>
         <div className="mt-3 space-y-1.5 border-t pt-3 text-[13px]">
@@ -133,11 +135,11 @@ export function ShiftHoverCard({
             <span className="text-muted-foreground">· {info.hours.toLocaleString("ru")} ч</span>
           </p>
           {info.template && (
-            <p className="flex min-w-0 items-center gap-2">
-              <span className="flex size-3.5 shrink-0 items-center justify-center">
+            <p className="flex min-w-0 items-start gap-2">
+              <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center">
                 <ColorDot color={info.template.color} size="sm" />
               </span>
-              <span className="truncate">{info.template.name}</span>
+              <span className="min-w-0 break-words">{info.template.name}</span>
             </p>
           )}
           {info.running && (
@@ -146,6 +148,12 @@ export function ShiftHoverCard({
                 <LiveDot />
               </span>
               Идёт сейчас
+            </p>
+          )}
+          {info.firstShift && (
+            <p className="flex items-center gap-2 font-medium text-brand">
+              <Sprout aria-hidden className="size-3.5 shrink-0" />
+              {info.firstShift}
             </p>
           )}
           {attendance && (

@@ -51,6 +51,6 @@ test("несколько отметок: число в заголовке, пе�
   ];
   const text = shiftlessMarksText(pickShiftlessMarks(rows, names, opts), "2026-11-30", TZ)!;
   assert.equal(text.title, "4\u00a0отметки без смены");
-  assert.equal(text.detail, "Иван Петров, 28.11 19:00 · Иван Петров, 19:52 · Анна, 20:10 и ещё 1");
+  assert.equal(text.detail, "Иван Петров, 28\u00a0ноя, 19:00; Иван Петров, 19:52; Анна, 20:10 и ещё 1");
   assert.equal(shiftlessMarksText([], "2026-11-30", TZ), null);
 });

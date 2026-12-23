@@ -241,10 +241,10 @@ export function GroupsDrawer({
                   ) : (
                     <div className="flex items-center gap-3">
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium" data-tip={group.name}>
+                        <p className="break-words text-sm font-medium">
                           {group.name}
                         </p>
-                        <p className="truncate text-[13px] text-muted-foreground">
+                        <p className="text-[13px] text-muted-foreground">
                           {[
                             group.count > 0 ? countRu(group.count, ...noun) : `${noun[2].charAt(0).toLocaleUpperCase("ru")}${noun[2].slice(1)} нет`,
                             kindField && group.kind !== undefined ? kindField.describe(group.kind) : null,

@@ -379,7 +379,7 @@ export function RecurringPage({
           className="whitespace-nowrap tabular-nums"
           data-tip={row.original.amount_varies ? "Сумма меняется: указывается при проведении" : undefined}
         >
-          {row.original.amount_varies ? <span className="text-muted-foreground">~</span> : null}
+          {row.original.amount_varies ? <span className="text-muted-foreground">около </span> : null}
           <TxAmount
             value={signedTxAmount(row.original)}
             currency={row.original.accountCurrency}
@@ -582,7 +582,7 @@ export function RecurringPage({
               title: item.name,
               value: (
                 <>
-                  {item.amount_varies ? <span className="text-muted-foreground">~</span> : null}
+                  {item.amount_varies ? <span className="text-muted-foreground">около </span> : null}
                   <TxAmount
                     value={signedTxAmount(item)}
                     currency={item.accountCurrency}

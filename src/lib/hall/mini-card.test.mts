@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  departureWindow, editOccupancy, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
+  departureWindow, editOccupancy, editPeriodFor, extendBase, extendOptions, moveRanking, rebaseEdit, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
+import { nextOnTables } from "./reservations.ts";
 import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -15,15 +16,12 @@ const res = (id: string, over: Partial<HallReservation> = {}): HallReservation =
   state: "booked", confirmed: true, arrivedMin: null, finishedMin: null, channel: "call", ...over,
 });
 
-test("seated summary: timer from arrival, booking length and arrival time, bar tone", () => {
+test("seated summary: timer from arrival, booking length and arrival time", () => {
   const r = res("r", { state: "seated", startMin: 19 * 60 + 30, arrivedMin: 19 * 60 + 34, durationMin: 150 });
   const s = seatedSummary(r, 20 * 60 + 57);
   assert.equal(s.elapsed, "1:23");
   assert.equal(s.line, "из 2:30 · пришли в 19:34");
-  assert.equal(s.tone, "normal");
-  assert.equal(seatedSummary(r, 21 * 60 + 50).tone, "warning"); // 10 минут до конца
   const over = seatedSummary(r, 22 * 60 + 20);
-  assert.equal(over.tone, "danger");
   assert.equal(over.line, "+0:20 сверх резерва");
   assert.equal(over.progress, 1);
 });

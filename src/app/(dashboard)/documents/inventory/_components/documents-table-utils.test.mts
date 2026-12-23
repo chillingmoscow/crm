@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatDateCell } from "../../../../../lib/format/date.ts";
+import { formatDateFull } from "../../../../../lib/format/date.ts";
 import {
   actTimeZones,
   combineSort,
-  formatDate,
   getDocHref,
   groupsByDate,
   netResultsTotal,
@@ -59,11 +58,6 @@ test("getDocHref: без права view_results → форма (fill-only не 
 test("getDocHref: не-results-состояние → форма", () => {
   const doc = { id: "d3", processed: false, results_has_line_amounts: false, status: "assigned" };
   assert.equal(getDocHref(doc, true), "/documents/inventory/d3");
-});
-
-test("formatDate: null → тире, валидная дата → ru-формат", () => {
-  assert.equal(formatDate(null), "—");
-  assert.match(formatDate("2026-05-22T00:00:00Z"), /^\d{2}\.\d{2}\.\d{4}$/);
 });
 
 test("toIsoDate: локальная дата → yyyy-mm-dd", () => {
@@ -134,8 +128,8 @@ test("actTimeZones: день акта — в поясе заведения, бе
   ]);
   // 01:30 МСК 24.11 — на сервере в UTC это ещё 23.11.
   const night = "2026-11-23T22:30:00Z";
-  assert.equal(formatDateCell(night, zoneOf("msk")), "24.11.2026");
-  assert.equal(formatDateCell(night, zoneOf("nsk")), "24.11.2026");
+  assert.equal(formatDateFull(night, zoneOf("msk")), "24.11.2026");
+  assert.equal(formatDateFull(night, zoneOf("nsk")), "24.11.2026");
   assert.equal(zoneOf("none"), "Europe/Moscow");
   assert.equal(zoneOf(null), "Europe/Moscow");
   assert.equal(zoneOf("broken"), "Europe/Moscow");

@@ -29,6 +29,7 @@ type LoginForm = z.infer<typeof loginSchema>;
 /** Ошибки, с которыми на вход возвращают /auth/callback и /auth/confirm. */
 const URL_ERRORS: Record<string, string> = {
   auth_callback_error: "Ссылка устарела или уже использована. Войдите с паролем или запросите новую ссылку.",
+  link_check_failed: "Не удалось проверить ссылку. Войдите с паролем через минуту. Если не получится, запросите новую ссылку.",
 };
 
 export default function LoginPage() {

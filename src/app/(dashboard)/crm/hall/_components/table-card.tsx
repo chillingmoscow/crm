@@ -6,7 +6,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
+import { carriedDay, seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
 import { checksText, partyText } from "@/lib/hall/cash-seating";
 import { cashierCaption } from "@/lib/hall/open-orders";
@@ -14,6 +14,7 @@ import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, t
 import { hookahMixText } from "@/lib/hall/hookah";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
+import { statusTone } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
@@ -84,7 +85,7 @@ export type CardDrag = {
  * тело (гость или ближайший резерв) и нижняя строка — у всех одинаковые.
  *
  * - Сидят: кольцо времени вокруг аватара, имя целиком, «3 гостя · 22:30–01:30»
- *   (засиделись — «+0:05» красным); крупного таймера нет — кольцо и статус
+ *   (засиделись — «+0:05» жёлтым, красным — когда стол уже ждут следующие); крупного таймера нет — кольцо и статус
  *   говорят то же.
  * - Ждём / опаздывают / скоро: гость и «резерв на 23:37 · 2 гостя».
  * - Пожелания — третьей строкой тела; следующий резерв стола — в нижней строке,
@@ -252,14 +253,14 @@ export function TableCard({
 
   if (kind === "closed" && canAct && isToday && onReopen) {
     action = (
-      <Button size="sm" variant="outline" className="h-8 shrink-0" status={reopening ? "pending" : undefined} onClick={stop(onReopen)}>
+      <Button size="sm" variant="outline" className="relative h-8 shrink-0 after:absolute after:-inset-1 after:content-['']" status={reopening ? "pending" : undefined} onClick={stop(onReopen)}>
         Вернуть в работу
       </Button>
     );
   }
   if (kind === "waiting" && main && canAct) {
     action = (
-      <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
+      <Button size="sm" variant="outline" className="relative h-8 shrink-0 after:absolute after:-inset-1 after:content-['']" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
         Пришли
       </Button>
     );
@@ -416,7 +417,7 @@ function CardBody({ model, onOpen, reason }: {
   let avatar: ReactNode;
   let meta: ReactNode;
   if (kind === "seated" && timer) {
-    const ring = timer.over ? "danger" : timer.ending ? "warning" : "normal";
+    const ring = model.tone === "danger" ? "danger" : timer.over || timer.ending ? "warning" : "normal";
     avatar = (
       <TimeRing progress={timer.progress} tone={ring}>
         <GuestAvatar guest={guest} />
@@ -425,7 +426,7 @@ function CardBody({ model, onOpen, reason }: {
     meta = (
       <>
         {partyText(main)} ·{" "}
-        <span className={cn("tabular-nums", timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
+        <span className={cn("tabular-nums", ring === "warning" && WARN_TEXT, ring === "danger" && "text-destructive")}>
           {formatClock(main.arrivedMin ?? main.startMin)}
           –{timer.until}{timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}
         </span>
@@ -450,12 +451,14 @@ function CardBody({ model, onOpen, reason }: {
           ) : (
             <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} companions={main.companions} />
           )}
-          <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
+          {/* На планшете карточка уже: время переносится на вторую строку, а не обрезается. С
+              пожеланиями тело 92 px вмещает её только при плотных строках. */}
+          <p className={cn("line-clamp-2 text-[13px] text-muted-foreground", main.wishes ? "leading-tight" : "leading-snug")}>{meta}</p>
         </div>
       </div>
       {main.wishes && (
         // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
-        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
+        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-tight text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
           <span className="truncate">{main.wishes}</span>
         </p>
@@ -476,13 +479,15 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
   onRowMenu?: (e: MouseEvent, r: HallDayReservation) => void;
 }) {
   const all = model.main ? [model.main, ...model.others] : model.others;
+  // Время вышло, а стол вот-вот нужен следующим: срочно у каждой засидевшейся компании, не только у первой.
+  const overUrgent = statusTone("over", { nextStartMin: model.following?.startMin ?? null, nowMin }) === "danger";
   const shown = all.length > 2 ? all.slice(0, 1) : all;
   const rest = all.slice(shown.length);
   return (
     <div className="-mt-1.5 flex min-w-0 flex-col gap-1">
       {shown.map((r) => {
         // Забытые гости прошлого дня — с датой, иначе их не отличить от сегодняшних.
-        const day = r.carriedFrom ? `${r.carriedFrom.slice(8)}.${r.carriedFrom.slice(5, 7)}, ` : "";
+        const day = r.carriedFrom ? `${carriedDay(r.carriedFrom)}, ` : "";
         const since = `${day}${formatClock(r.arrivedMin ?? r.startMin)}`;
         // Прошлый день и незакрытый стол — без «сейчас»: только с какого времени сидят.
         const timer = model.kind === "seated" ? seatedTimer(r, nowMin) : null;
@@ -503,7 +508,7 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
               </span>
               <span className="block text-xs leading-tight tabular-nums text-muted-foreground">
                 {partyText(r)}, {timer ? (
-                  <span className={cn(timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
+                  <span className={cn(timer.over && overUrgent ? "text-destructive" : (timer.ending || timer.over) && WARN_TEXT)}>
                     {since}–{timer.until}
                   </span>
                 ) : `с ${since}`}
@@ -535,6 +540,8 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
     </div>
   );
 }
+
+const WARN_TEXT = "text-amber-700 dark:text-amber-400";
 
 /** «Акцент»: мягкий фон и полоса слева цветом статуса. */
 const ACCENT: Record<TableCardModel["tone"], string> = {
@@ -995,7 +1002,7 @@ export function GuestBriefLine({ guest, favourites = true, className }: {
   );
 }
 
-/** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */
+/** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца и после → красное, если стол уже ждут. */
 function TimeRing({ progress, tone, children }: { progress: number; tone: "normal" | "warning" | "danger"; children: ReactNode }) {
   return (
     <span className="relative flex size-11 shrink-0 items-center justify-center">

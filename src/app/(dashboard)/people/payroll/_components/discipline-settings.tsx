@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { formatDayMonth } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -192,7 +193,7 @@ export function DisciplineSettings() {
     <div id="automatic-payroll-rules" className="scroll-mt-6">
       <ProfileSection
         title="Автоматические правила"
-        description={`Действуют с ${saved.valid_from.split("-").reverse().join(".")}, прежние записи сохраняются`}
+        description={`Действуют с ${formatDayMonth(saved.valid_from.slice(0, 10))}, прежние записи сохраняются`}
       >
         <SettingsList>
           <SettingsRow

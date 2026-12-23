@@ -3,13 +3,14 @@
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { UseFormRegisterReturn } from "react-hook-form";
-import { AlertCircle, ArrowLeft, Eye, EyeOff, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Clock, Eye, EyeOff, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { statusTones, type StatusTone } from "@/components/ui/status-badge";
-import { passwordStrength, type PasswordRule } from "@/lib/auth/password";
+import { passwordStrength, PASSWORD_RULE_TEXT } from "@/lib/auth/password";
 
 /**
  * Заголовок формы входа: необязательная иконка, заголовок 28px, пояснение.
@@ -76,6 +77,52 @@ export function BackToLogin() {
       <ArrowLeft className="size-4" aria-hidden />
       Вернуться ко входу
     </Link>
+  );
+}
+
+/**
+ * Ссылка из письма не сработала: вместо формы, которую нельзя отправить, —
+ * что случилось и что делать дальше (`children` — кнопка).
+ */
+export function LinkExpired({
+  title = "Ссылка устарела",
+  description,
+  children,
+}: {
+  title?: string;
+  description: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="motion-rise">
+      <AuthHeader icon={<Clock />} tone="warning" title={title} description={description} />
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Ссылку не удалось проверить (нет связи, много попыток): её можно открыть ещё
+ * раз. `href` — адрес ссылки, если проверял её сервер; без него страница
+ * проверяет ссылку сама, и хватает обновить её.
+ */
+export function LinkCheckFailed({ href }: { href?: string }) {
+  return (
+    <LinkExpired
+      title="Не удалось проверить ссылку"
+      description="Проверьте интернет и попробуйте ещё раз через минуту. Ссылка из письма ещё может работать."
+    >
+      {href ? (
+        // Обычная ссылка, а не Link: одноразовый адрес нельзя подгружать заранее.
+        <Button asChild className="w-full">
+          <a href={href}>Попробовать ещё раз</a>
+        </Button>
+      ) : (
+        <Button className="w-full" onClick={() => window.location.reload()}>
+          Попробовать ещё раз
+        </Button>
+      )}
+    </LinkExpired>
   );
 }
 
@@ -178,19 +225,11 @@ const STRENGTH = [
 ] as const;
 
 /**
- * Полоска надёжности пароля под полем. Пустое поле — правило пароля
- * (`rule`); пока правило не выполнено — «Слабый пароль» и чего не хватает.
+ * Полоска надёжности пароля под полем. Пустое поле — правило пароля;
+ * пока правило не выполнено — «Слабый пароль» и чего не хватает.
  */
-export function PasswordStrength({
-  password,
-  rule,
-  rules,
-}: {
-  password: string;
-  rule: string;
-  rules: readonly PasswordRule[];
-}) {
-  const { level, unmet } = passwordStrength(password, rules);
+export function PasswordStrength({ password }: { password: string }) {
+  const { level, unmet } = passwordStrength(password);
   const spec = level ? STRENGTH[level - 1] : null;
   return (
     <span className="grid gap-1">
@@ -204,7 +243,7 @@ export function PasswordStrength({
         />
       </span>
       <span className={spec?.text}>
-        {spec ? (unmet ? `${spec.label} · нужно ${unmet.need}` : spec.label) : rule}
+        {spec ? (unmet ? `${spec.label}: нужно ${unmet.need}` : spec.label) : PASSWORD_RULE_TEXT}
       </span>
     </span>
   );

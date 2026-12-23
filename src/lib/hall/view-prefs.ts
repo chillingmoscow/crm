@@ -8,13 +8,39 @@
 /**
  * Сколько столов в ряд можно выбрать; null — «Авто». Шести нет: карточка уже
  * ~300px не вмещает гостя и время. Выбранное число — потолок: на узком экране
- * карточки не сжимаются уже `HALL_CARD_MIN_PX`, ряд становится короче.
+ * карточки не сжимаются уже `HALL_CARD_MIN_PX` (кроме двух в ряд на планшете), ряд
+ * становится короче.
  */
 export const HALL_COLUMN_OPTIONS = [3, 4, 5] as const;
 /** Самая узкая карточка, в которую помещается всё: аватар, имя, время, статус. */
 export const HALL_CARD_MIN_PX = 300;
 /** «Авто»: комфортная ширина карточки — столько, сколько влезает по ~340px. */
 export const HALL_CARD_AUTO_PX = 340;
+/**
+ * Планшет вертикально: рядом с открытым меню остаётся ~460–530px, и по 300px вставал один
+ * стол в ряд. Там карточки сжимаются до половины ряда, но не уже этого; телефону
+ * (до ~430px) двух таких не хватает — он остаётся при одном столе в ряд.
+ */
+export const HALL_CARD_TIGHT_PX = 212;
+/** Зазор между карточками (`gap-x-4`). */
+export const HALL_CARD_GAP_PX = 16;
+
+/** Сколько карточек помещается в ряд шириной `width` (та же раскладка, что у `hallGridColumns`). */
+export function hallColumnsFit(width: number): number {
+  const by = (min: number) => Math.max(1, Math.floor((width + HALL_CARD_GAP_PX) / (min + HALL_CARD_GAP_PX)));
+  return Math.max(by(HALL_CARD_MIN_PX), Math.min(2, by(HALL_CARD_TIGHT_PX)));
+}
+
+/**
+ * Столбцы сетки столов: «Авто» — сколько влезает карточек комфортной ширины; выбранное число —
+ * потолок. Только CSS, без замеров: сервер сразу отдаёт нужную раскладку. `50% - 9px` — половина
+ * ряда без зазора (и пиксель запаса на округление).
+ */
+export function hallGridColumns(columns: HallColumns): string {
+  const min = (px: number) => `min(100%, clamp(${HALL_CARD_TIGHT_PX}px, 50% - 9px, ${px}px))`;
+  if (!columns) return `repeat(auto-fill, minmax(${min(HALL_CARD_AUTO_PX)}, 1fr))`;
+  return `repeat(auto-fill, minmax(max(${min(HALL_CARD_MIN_PX)}, calc((100% - ${columns - 1} * 1rem) / ${columns})), 1fr))`;
+}
 export type HallColumns = (typeof HALL_COLUMN_OPTIONS)[number] | null;
 
 export const HALL_COLUMNS_COOKIE = "sheerly_hall_columns";

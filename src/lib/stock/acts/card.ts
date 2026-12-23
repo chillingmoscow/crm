@@ -35,6 +35,8 @@ export type StockActCard = {
     productId: string;
     name: string;
     unitName: string | null;
+    /** Вид позиции каталога (блюдо, ингредиент…) — для значка вместо фото. */
+    productKind: string | null;
     quantity: number;
     catalogPhotoUrl: string | null;
     /** Фото из каталога крупно (просмотр по нажатию); null — как `catalogPhotoUrl`. */
@@ -106,6 +108,8 @@ export type CardSources = {
   catalogPhotos: Map<string, string>;
   /** `ingredients.id` → адрес фото из каталога крупно. */
   catalogPhotosFull?: Map<string, string>;
+  /** `ingredients.id` → вид позиции. */
+  productKinds?: Map<string, string>;
   /** Подсказка плательщика считается только если переданы правила (очередь ответственного). */
   hint: null | {
     rules: { teamReasons: string[]; masterReasons: string[] };
@@ -185,6 +189,7 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         productId: line.product_id,
         name: line.product_name,
         unitName: line.unit_name,
+        productKind: src.productKinds?.get(line.product_id) ?? null,
         quantity: Number(line.quantity),
         catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
         catalogPhotoFullUrl: src.catalogPhotosFull?.get(line.product_id) ?? null,

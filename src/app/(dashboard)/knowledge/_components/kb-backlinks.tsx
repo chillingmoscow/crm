@@ -28,13 +28,13 @@ export function KbBacklinks({ rows }: KbBacklinksProps) {
           <li key={row.id}>
             <Link
               href={`/knowledge/${row.slug}`}
-              className="group/title flex min-h-9 items-center gap-2.5 rounded-md px-2 text-sm transition-colors hover:bg-accent"
+              className="group/title flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-accent"
             >
               <KbPageIcon icon={row.icon} color={row.icon_color} size={16} />
-              <span className="flex-1 truncate transition-colors group-hover/title:text-brand">
+              <span className="line-clamp-2 min-w-0 flex-1 break-words transition-colors group-hover/title:text-brand">
                 {row.title || "Без названия"}
               </span>
-              <ArrowUpRight className="size-3.5 text-muted-foreground" />
+              <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" />
             </Link>
           </li>
         ))}

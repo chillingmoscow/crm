@@ -71,14 +71,18 @@ export async function loadPayoutAlerts(): Promise<{ items: PayoutAlertItem[]; er
   return { items, error: null };
 }
 
+/** Карточки, за которыми не выданные людям деньги: на главной такие — срочные. */
+const URGENT_KINDS: PayoutAlertItem["kind"][] = ["failed", "short", "transfer"];
+
 /** Сколько карточек выплат ждут разбора — для счётчика «На разбор». */
-export async function countPayoutAlerts(): Promise<number> {
+export async function countPayoutAlerts(onlyUrgent = false): Promise<number> {
   if (!(await canSee())) return 0;
   const supabase = await createClient();
-  const { count, error } = await asLooseDb(supabase)
+  const open = asLooseDb(supabase)
     .from("payroll_payout_alerts")
     .select("id", { count: "exact", head: true })
     .eq("status", "open");
+  const { count, error } = await (onlyUrgent ? open.in("kind", URGENT_KINDS) : open);
   if (error) {
     if (isMissingTable(error)) console.warn(`[payout-inbox] пропуск счётчика: ${error.message}`);
     else console.error(`[payout-inbox] count: ${error.message}`);

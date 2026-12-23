@@ -1,3 +1,4 @@
+import { withoutNumberSign } from "../format/number.ts";
 import { writeoffKindLabels, type StoredWriteoff } from "./writeoffs";
 import { writeoffCounts, type WriteoffPoolAssignment } from "./writeoff-pools";
 export type WriteoffPoolFilter =
@@ -74,7 +75,7 @@ export function filterWriteoffs<T extends WriteoffRow>(
   search: string,
   pool: WriteoffPoolFilter = "all",
 ) {
-  const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+  const needle = withoutNumberSign(search).normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   return rows.filter(
     (r) =>
       r.date.startsWith(month.slice(0, 7)) &&

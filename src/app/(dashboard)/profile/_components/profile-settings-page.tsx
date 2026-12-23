@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -15,6 +15,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { SaveBar } from "@/components/shared/save-bar";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { errorText } from "@/lib/actions/error-text";
+import { formatDateCell } from "@/lib/format/date";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
@@ -57,6 +61,28 @@ const schema = z.object({
 });
 
 type FormValues = z.infer<typeof schema>;
+
+/** Обязательные поля в порядке на странице. */
+const REQUIRED_FIELDS = ["first_name", "last_name", "gender"] as const;
+
+/** Показать поле: «Сохранить» внизу экрана, а поле может быть выше и не видно. */
+function showField(id: string) {
+  const control = document.getElementById(id);
+  control?.focus({ preventScroll: true });
+  control?.scrollIntoView({ block: "center" });
+}
+
+function formValues(profile: OwnProfile): FormValues {
+  return {
+    first_name:  profile.first_name ?? "",
+    last_name:   profile.last_name ?? "",
+    phone:       profile.phone ?? "",
+    telegram_id: profile.telegram_id ?? "",
+    gender:      genderFormValue(profile.gender),
+    birth_date:  profile.birth_date ?? "",
+    address:     profile.address ?? "",
+  };
+}
 
 interface Props {
   profile:        OwnProfile;
@@ -177,22 +203,23 @@ export function ProfileSettingsPage({
 
   const photoInputRef = useRef<HTMLInputElement>(null);
 
-  const { register, handleSubmit, control, formState: { errors } } =
+  const { register, handleSubmit, control, reset, formState: { errors } } =
     useForm<FormValues>({
       resolver: zodResolver(schema),
-      defaultValues: {
-        first_name:  profile.first_name ?? "",
-        last_name:   profile.last_name ?? "",
-        phone:       profile.phone ?? "",
-        telegram_id: profile.telegram_id ?? "",
-        gender:      genderFormValue(profile.gender),
-        birth_date:  profile.birth_date ?? "",
-        address:     profile.address ?? "",
-      },
+      // Первое поле с ошибкой показывает onInvalid: «Пол» — список, сам он
+      // фокус от формы не получает.
+      shouldFocusError: false,
+      defaultValues: formValues(profile),
     });
+
+  // Записанные значения — точка отсчёта полосы «Сохранить».
+  const [saved, setSaved] = useState(() => formValues(profile));
 
   // Live-следим за полями, чтобы прогресс-бар двигался по мере ввода.
   const watchedValues = useWatch({ control });
+  const dirty = (Object.keys(saved) as (keyof FormValues)[]).some(
+    (key) => (watchedValues[key] ?? "") !== (saved[key] ?? ""),
+  );
 
   const completion = useMemo(() => {
     const isFilled: Record<string, boolean> = {
@@ -227,12 +254,24 @@ export function ProfileSettingsPage({
   const displayName =
     [profile.first_name, profile.last_name].filter(Boolean).join(" ") || email;
 
+  // Второй Enter до перерисовки: `isPending` ещё старый, поэтому флаг — в ref.
+  const savingRef = useRef(false);
+
+  const onInvalid = (invalid: FieldErrors<FormValues>) => {
+    const first = REQUIRED_FIELDS.find((name) => invalid[name]);
+    if (first) showField(first);
+    toast.error("Профиль не сохранён. Заполните обязательные поля.");
+  };
+
   const onSave = (values: FormValues) => {
+    if (savingRef.current) return;
     // Старое значение в другом формате не мешает сохранить остальное.
-    if ((values.phone ?? "") !== (profile.phone ?? "") && !isPhoneComplete(values.phone)) {
+    if ((values.phone ?? "") !== (saved.phone ?? "") && !isPhoneComplete(values.phone)) {
+      showField("phone");
       toast.error(PHONE_INCOMPLETE);
       return;
     }
+    savingRef.current = true;
     startTransition(async () => {
       const result = await updateOwnProfile({
         first_name:  values.first_name,
@@ -242,8 +281,12 @@ export function ProfileSettingsPage({
         gender:      values.gender as Gender,
         birth_date:  values.birth_date || null,
         address:     values.address || null,
+      }).finally(() => {
+        savingRef.current = false;
       });
-      if (result.error) { toast.error(result.error); return; }
+      if (result.error) { toast.error(errorText(result.error, "Не удалось сохранить профиль. Попробуйте ещё раз.")); return; }
+      // Поправленное, пока шло сохранение, остаётся в полях как новое изменение.
+      setSaved(values);
       // Один тост: либо праздничный (с конфетти) если только что достигли 100%,
       // либо обычный «обновлено».
       if (completion.pct === 100 && prevCompletionRef.current < 100) {
@@ -380,7 +423,7 @@ export function ProfileSettingsPage({
       )}
 
       <form
-        onSubmit={handleSubmit(onSave)}
+        onSubmit={handleSubmit(onSave, onInvalid)}
         className="flex w-full flex-col gap-5"
       >
         {/* Личные данные с фото */}
@@ -437,7 +480,7 @@ export function ProfileSettingsPage({
                       });
                       if (!ok) return;
                       const result = await updateOwnProfile({ avatar_url: null });
-                      if (result.error) { toast.error(result.error); return; }
+                      if (result.error) { toast.error(errorText(result.error, "Не удалось удалить фото. Попробуйте ещё раз.")); return; }
                       setAvatarUrl(null);
                       toast.success("Фото удалено");
                     }}
@@ -492,10 +535,7 @@ export function ProfileSettingsPage({
               label="Дата рождения"
               hint={
                 profile.birth_date_set_at
-                  ? `Изменено ${new Date(profile.birth_date_set_at).toLocaleDateString(
-                      "ru-RU",
-                      { day: "2-digit", month: "2-digit", year: "numeric" },
-                    )}`
+                  ? `Изменено ${formatDateCell(profile.birth_date_set_at, "Europe/Moscow")}`
                   : undefined
               }
             >
@@ -545,9 +585,7 @@ export function ProfileSettingsPage({
               <Label className="text-[13px] font-medium inline-flex items-center gap-2">
                 Email
                 {!emailConfirmed && (
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/15 text-[10px] font-medium text-amber-700 dark:text-amber-300 leading-none">
-                    Не подтверждён
-                  </span>
+                  <StatusBadge tone="warning">Не подтверждён</StatusBadge>
                 )}
               </Label>
               <div className="flex items-center gap-2">
@@ -614,12 +652,14 @@ export function ProfileSettingsPage({
           </div>
         </FormSection>
 
-        <div className="flex justify-end pt-1">
-          <Button type="submit" disabled={isPending}>
-            {isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Сохранить
-          </Button>
-        </div>
+        {/* Enter в поле сохраняет; видимая кнопка — в полосе внизу. */}
+        <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
+        <SaveBar
+          dirty={dirty}
+          saving={isPending}
+          onSave={() => void handleSubmit(onSave, onInvalid)()}
+          onReset={() => reset(saved)}
+        />
       </form>
 
       {/* Photo upload modal */}
@@ -652,11 +692,11 @@ export function ProfileSettingsPage({
             {photoFile ? (
               <>
                 <FileText className="w-8 h-8 text-brand" />
-                <p className="text-[13px] font-medium text-foreground truncate max-w-full">
+                <p className="text-[13px] font-medium text-foreground max-w-full break-words">
                   {photoFile.name}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {(photoFile.size / 1024 / 1024).toFixed(2)} МБ — нажмите, чтобы выбрать другой файл
+                <p className="text-xs text-muted-foreground">
+                  {(photoFile.size / 1024 / 1024).toFixed(2)} МБ. Нажмите, чтобы выбрать другой файл
                 </p>
               </>
             ) : (
@@ -665,7 +705,7 @@ export function ProfileSettingsPage({
                 <p className="text-[13px] text-muted-foreground">
                   Перетащите файл сюда или нажмите для выбора
                 </p>
-                <p className="text-[11px] text-muted-foreground/70">JPG, PNG до 5 МБ</p>
+                <p className="text-xs text-muted-foreground">JPG, PNG до 5 МБ</p>
               </>
             )}
           </button>

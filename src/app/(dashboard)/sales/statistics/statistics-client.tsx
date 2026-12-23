@@ -41,7 +41,7 @@ import {
 import { csvCell } from "@/lib/sales/csv";
 import { salesErrorText } from "@/lib/sales/errors";
 import { formatDayMonth } from "@/lib/format/date";
-import { countRu } from "@/lib/format/plural";
+import { countRu, pluralRu } from "@/lib/format/plural";
 import {
   buildStatisticsRows,
   type StatisticsRow,
@@ -262,7 +262,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
         enableHiding: false,
         cell: ({ row }) => {
           const r = row.original;
-          const sub = `${countRu(r.native!.shifts, "смена", "смены", "смен")}${r.native!.preliminary ? ` · предварительных ${r.native!.preliminary}` : ""}`;
+          const sub = `${countRu(r.native!.shifts, "смена", "смены", "смен")}${r.native!.preliminary ? `, предварительных ${r.native!.preliminary}` : ""}`;
           return (
             <div className="min-w-0">
               <button
@@ -413,7 +413,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       setData(next);
       setRefreshOpen(false);
       toast.success(
-        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}${queued.skipped ? ` · ещё ${queued.skipped} уже обновляются` : ""}`,
+        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}${queued.skipped ? `, ещё ${queued.skipped} уже ${pluralRu(queued.skipped, "обновляется", "обновляются", "обновляются")}` : ""}`,
       );
     } catch (e) {
       toast.error(salesErrorText(e instanceof Error ? e.message : null, "Не удалось запросить отчёты"));
@@ -643,8 +643,8 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
               <li key={r.id}>
                 <span className="first-letter:uppercase">
                   {monthLabel(r.month.slice(0, 7))}
-                </span>{" "}
-                · {reportKinds[r.kind] ?? "Отчёт"}:{" "}
+                </span>
+                , {reportKinds[r.kind] ?? "Отчёт"}:{" "}
                 {salesErrorText(r.last_error)}
               </li>
             ))}

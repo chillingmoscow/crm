@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { AmountInput } from "@/components/finance/amount-input";
+import { amountsError } from "@/lib/format/amount-expression";
 import { TableControlPin } from "@/components/shared/table";
 import { formatAmount } from "@/lib/format/amount";
 
@@ -69,7 +70,7 @@ function AmountRangeEditor({
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (swapped) return;
+        if (swapped || amountsError(min, max)) return;
         onChange({ min, max });
       }}
     >

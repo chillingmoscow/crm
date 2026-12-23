@@ -1,15 +1,25 @@
 "use client";
 
-import { Package } from "lucide-react";
-
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+
+import { ProductKindIcon } from "./product-kind";
 
 /** Фото, открытое крупно. */
 export type ViewedPhoto = { url: string; name: string };
 
-/** Фото позиции: каталог Quick Resto или загруженное вручную; без фото — значок. */
-export function ProductPhoto({ url, name, className }: { url: string | null; name: string; className?: string }) {
+/** Фото позиции: каталог Quick Resto или загруженное вручную; без фото — значок вида. */
+export function ProductPhoto({
+  url,
+  name,
+  kind,
+  className,
+}: {
+  url: string | null;
+  name: string;
+  kind?: string | null;
+  className?: string;
+}) {
   return (
     <span
       className={cn(
@@ -21,7 +31,7 @@ export function ProductPhoto({ url, name, className }: { url: string | null; nam
         // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media с кэшем браузера
         <img src={url} alt={name} loading="lazy" className="size-full object-cover" />
       ) : (
-        <Package className="size-5" aria-hidden />
+        <ProductKindIcon kind={kind} className="size-5" />
       )}
     </span>
   );
@@ -32,6 +42,7 @@ export function PhotoButton({
   url,
   fullUrl,
   name,
+  kind,
   label = `Открыть фото: ${name}`,
   className,
   onOpen,
@@ -40,11 +51,12 @@ export function PhotoButton({
   /** Крупный адрес для просмотра; без него — тот же `url`. */
   fullUrl?: string | null;
   name: string;
+  kind?: string | null;
   label?: string;
   className?: string;
   onOpen: (photo: ViewedPhoto) => void;
 }) {
-  if (!url) return <ProductPhoto url={null} name={name} className={className} />;
+  if (!url) return <ProductPhoto url={null} name={name} kind={kind} className={className} />;
   return (
     <button
       type="button"

@@ -25,6 +25,7 @@
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
+import { docNumber } from "../../format/number.ts";
 import { planQrDocuments, type QrDocumentPlan } from "./plan.ts";
 import {
   actMarker,
@@ -552,7 +553,7 @@ class ActSync {
       const doc = await this.port.read(target);
       if (!doc.deleted) {
         if (doc.processed)
-          throw new Error(`Акт ${doc.documentNumber ?? target} уже проведён в Quick Resto — удалить его можно только там`);
+          throw new Error(`Акт ${docNumber(doc.documentNumber ?? target)} уже проведён в Quick Resto — удалить его можно только там`);
         await this.port.remove(doc);
         this.noteRemoved(doc);
       }
@@ -584,7 +585,7 @@ class ActSync {
     }
     if (doc.processed) {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-      this.out.fail(new Error(`Акт ${number ?? documentId} уже проведён в Quick Resto — правка в него не попадёт`), false);
+      this.out.fail(new Error(`Акт ${docNumber(number ?? documentId)} уже проведён в Quick Resto — правка в него не попадёт`), false);
       return "done" as const;
     }
     // Шаблону сменили склад «куда»: шапка документа уже не та — пересоздаём.

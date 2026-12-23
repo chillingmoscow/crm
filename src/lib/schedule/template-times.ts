@@ -37,10 +37,10 @@ export function templateTimesFor(
   return v ? { start_time: v.start_time, end_time: v.end_time } : null;
 }
 
-const DAY_NAMES = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"] as const;
+export const DAY_NAMES = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"] as const;
 
 /** «Пн–Чт», «Пт, Сб», «Пн, Ср, Пт»: подряд идущие дни (от трёх) — через тире. */
-function daysText(days: number[]): string {
+export function daysText(days: number[]): string {
   const parts: string[] = [];
   for (let i = 0; i < days.length; ) {
     let end = i;

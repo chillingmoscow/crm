@@ -72,6 +72,7 @@ test("tableState seated with next → ending", () => {
 test("statusLabel / tone", () => {
   assert.equal(statusLabel("late", 12), "Опаздывают 12 мин");
   assert.equal(statusLabel("noshow_prompt", 30), "Не пришли? · 30 мин");
+  assert.equal(statusLabel("noshow_prompt", 312), "Не пришли? · 5 ч");
   assert.equal(statusLabel("over", 45), "Время вышло");
   assert.equal(statusLabel("due", 0), "Ждём сейчас");
   assert.equal(statusLabel("soon", 20), "Скоро придут");
@@ -80,7 +81,14 @@ test("statusLabel / tone", () => {
   assert.equal(statusLabel("free", 0), "Свободен");
   assert.equal(statusLabel("closed", 0), "Не используется");
   assert.equal(statusTone("free"), "success");
-  assert.equal(statusTone("late_red"), "danger");
+  assert.equal(statusTone("late_red"), "warning");
+  assert.equal(statusTone("noshow_prompt"), "danger");
+  // «Время вышло» — красным, только если до следующего резерва стола не больше 15 минут.
+  assert.equal(statusTone("over"), "warning");
+  assert.equal(statusTone("over", { nextStartMin: null, nowMin: 1300 }), "warning");
+  assert.equal(statusTone("over", { nextStartMin: 1316, nowMin: 1300 }), "warning");
+  assert.equal(statusTone("over", { nextStartMin: 1315, nowMin: 1300 }), "danger");
+  assert.equal(statusTone("over", { nextStartMin: 1290, nowMin: 1300 }), "danger");
 });
 test("fitsTable small", () => {
   const r = fitsTable(table("t1"), [], { startMin: 1230, durationMin: 120, partySize: 6 });

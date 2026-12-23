@@ -468,7 +468,7 @@ export function actStatusView(status: string, inProgress = false): ActStatusView
     case "posted":
       return { label: "Проведён", tone: "success", editable: false, resend: false };
     case "rejected":
-      return { label: "Отклонён", tone: "danger", editable: false, resend: false };
+      return { label: "Отклонён", tone: "warning", editable: false, resend: false };
     case "saved":
     case "send_failed":
     case "send_unknown":

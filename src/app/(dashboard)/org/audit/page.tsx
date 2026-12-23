@@ -42,6 +42,7 @@ export default async function OrgAuditPage({
   const can = await getCachedPermissionChecker();
   if (!can("org.view_audit")) redirect("/");
   const canRestoreKb = can("kb.delete_pages");
+  const canOpenSettings = can("settings.manage_integrations");
 
   const timeZone = await activeVenueTimeZone();
   const [{ events, hasMore, error }, staffOptions] = await Promise.all([
@@ -65,6 +66,7 @@ export default async function OrgAuditPage({
       error={error}
       staffOptions={staffOptions}
       canRestoreKb={Boolean(canRestoreKb)}
+      canOpenSettings={canOpenSettings}
       timeZone={timeZone}
     />
   );

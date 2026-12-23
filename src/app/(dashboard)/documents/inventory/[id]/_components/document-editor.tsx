@@ -11,7 +11,6 @@ import {
   Eye,
   Loader2,
   Lock,
-  Package,
   PackageOpen,
   SearchX,
   WifiOff,
@@ -35,6 +34,7 @@ import {
   TableFilterChip,
   TableSortPicker,
 } from "@/components/shared/table";
+import { ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
@@ -84,6 +84,8 @@ type EditorItem = {
   actualAmount: number | null;
   submittedAmount: number | null;
   imageUrl: string | null;
+  /** Вид позиции каталога — для значка вместо фото. */
+  kind: string | null;
   groupId: string | null;
   groupPath: string | null;
   needsRecount: boolean;
@@ -432,7 +434,7 @@ const ItemRow = memo(function ItemRow({
         </button>
       ) : (
         <div className="flex size-11 items-center justify-center rounded-md border bg-muted text-muted-foreground sm:size-14">
-          <Package className="size-5" aria-hidden />
+          <ProductKindIcon kind={item.kind} className="size-5" />
         </div>
       )}
       <div className="min-w-0">
@@ -1139,13 +1141,20 @@ export function InventoryDocumentEditor({
               Офлайн
             </StatusBadge>
           ) : null}
-          {draftLabel ? <span className="basis-full sm:basis-auto">{draftLabel}</span> : null}
+          {draftLabel ? <span className="whitespace-nowrap">{draftLabel}</span> : null}
+          {/* CSV — работа с файлом за компьютером: на телефоне кнопок нет. */}
           {!readOnly ? (
             <>
-              <Button type="button" variant="ghost" size="sm" onClick={exportCsv}>
+              <Button type="button" variant="ghost" size="sm" className="hidden sm:inline-flex" onClick={exportCsv}>
                 Скачать CSV
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => csvInputRef.current?.click()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="hidden sm:inline-flex"
+                onClick={() => csvInputRef.current?.click()}
+              >
                 Загрузить CSV
               </Button>
               <input
@@ -1329,7 +1338,7 @@ export function InventoryDocumentEditor({
       <Dialog open={previewImage !== null} onOpenChange={(open) => { if (!open) setPreviewImage(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="truncate text-base">{previewImage?.name}</DialogTitle>
+            <DialogTitle className="break-words pr-8 text-base">{previewImage?.name}</DialogTitle>
           </DialogHeader>
           {previewImage ? (
             <img

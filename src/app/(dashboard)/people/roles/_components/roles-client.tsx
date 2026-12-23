@@ -103,28 +103,29 @@ type Props = {
 
 // ── Columns ──────────────────────────────────────────────────
 
-type ColKey = "name" | "department" | "staff" | "permissions" | "qr_import";
+type ColKey = "name" | "department" | "staff" | "permissions" | "imported";
 
 const labels: Record<ColKey, string> = {
   name: "Должность",
   department: "Подразделение",
   staff: "Сотрудники",
   permissions: "Права",
-  qr_import: "Из Quick Resto",
+  imported: "Из Quick Resto",
 };
 const columnConfig = [
   { id: "name", defaultSize: 320 },
   { id: "department", defaultSize: 200 },
   { id: "staff", defaultSize: 160 },
-  { id: "permissions", defaultSize: 220 },
-  { id: "qr_import", defaultSize: 140 },
+  { id: "permissions", defaultSize: 140 },
+  // Признак есть у единиц, поэтому по умолчанию он метка у названия, а не столбец.
+  { id: "imported", defaultSize: 140, defaultVisible: false },
 ];
 const sortFields: ColKey[] = [
   "name",
   "department",
   "staff",
   "permissions",
-  "qr_import",
+  "imported",
 ];
 const collator = new Intl.Collator("ru", { sensitivity: "base", numeric: true });
 
@@ -285,11 +286,10 @@ export function RolesClient({
               <RoleIcon className="size-4" />
             </span>
             <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <Link
                   href={`/people/roles/${role.id}`}
-                  className="truncate font-medium transition-colors duration-200 hover:text-brand"
-                  data-tip={role.name}
+                  className="min-w-0 max-w-full break-words font-medium transition-colors duration-200 hover:text-brand"
                 >
                   {role.name}
                 </Link>
@@ -297,6 +297,9 @@ export function RolesClient({
                   <StatusBadge icon={<Lock />} className="shrink-0">
                     Системная
                   </StatusBadge>
+                )}
+                {importedSet.has(role.id) && (
+                  <StatusBadge className="shrink-0">Из Quick Resto</StatusBadge>
                 )}
               </div>
               {desc && (
@@ -322,8 +325,7 @@ export function RolesClient({
         return name ? (
           <Link
             href={`/people/departments/${row.original.department_id}`}
-            className="block truncate transition-colors duration-200 hover:text-brand"
-            data-tip={name}
+            className="block break-words transition-colors duration-200 hover:text-brand"
           >
             {name}
           </Link>
@@ -348,37 +350,23 @@ export function RolesClient({
     {
       id: "permissions",
       header: labels.permissions,
-      size: 220,
-      minSize: 160,
+      size: 140,
+      minSize: 110,
       accessorFn: (r) => grantedByRole.get(r.id) ?? 0,
       cell: ({ getValue }) => {
         const granted = getValue() as number;
-        const pct = total > 0 ? Math.round((granted / total) * 100) : 0;
-        return (
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium tabular-nums">
-                {granted} из {total}
-              </span>
-              <span
-                className={`tabular-nums ${pct === 100 ? "text-brand" : "text-muted-foreground"}`}
-              >
-                {pct}%
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-brand"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          </div>
+        return granted === total ? (
+          <span>Все права</span>
+        ) : (
+          <span className="tabular-nums">
+            {granted} <span className="text-muted-foreground">из {total}</span>
+          </span>
         );
       },
     },
     {
-      id: "qr_import",
-      header: labels.qr_import,
+      id: "imported",
+      header: labels.imported,
       size: 140,
       minSize: 120,
       accessorFn: (r) => (importedSet.has(r.id) ? 1 : 0),
@@ -596,8 +584,11 @@ export function RolesClient({
                   meta: [
                     role.department_id ? departmentNameById.get(role.department_id) : null,
                     countRu(staffByRole[role.id]?.length ?? 0, "сотрудник", "сотрудника", "сотрудников"),
-                    `прав ${grantedByRole.get(role.id) ?? 0} из ${total}`,
+                    (grantedByRole.get(role.id) ?? 0) === total
+                      ? "все права"
+                      : `прав ${grantedByRole.get(role.id) ?? 0} из ${total}`,
                     role.venue_id === null ? "системная" : null,
+                    importedSet.has(role.id) ? "из Quick Resto" : null,
                   ],
                 };
               },

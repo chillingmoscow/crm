@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { withoutNumberSign } from "@/lib/format/number";
 import { financeSource } from "@/lib/sales/finance-source";
 import { businessDate } from "@/lib/sales/time";
 import { normalizeSupplyCompanies } from "@/lib/supplies/source";
@@ -46,7 +47,7 @@ export async function loadSupplies(
     p_venue: s.venueId,
     p_from: f.month + "-01",
     p_to: last,
-    p_search: f.search,
+    p_search: withoutNumberSign(f.search),
     p_paid: f.paid,
     p_provider: f.provider,
     p_store: f.store,

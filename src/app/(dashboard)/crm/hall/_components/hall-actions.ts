@@ -73,6 +73,8 @@ export const guestCardActions: GuestCardActions = {
 };
 /** Заметки гостя для карточки резерва. */
 export const loadGuestNotes = track(guests.loadGuestNotes);
+/** Портрет гостя — для номера визита в карточке сидящего резерва. */
+export const loadGuestPortrait = track(guests.loadGuestPortrait);
 
 /** Предзагрузка карточки гостя при наведении на его имя (`prefetchGuest`). */
 export function prefetchHallGuest(venueId: string, guestId: string) {

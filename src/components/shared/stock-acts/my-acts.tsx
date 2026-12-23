@@ -17,6 +17,7 @@ import { formatInventoryQuantity } from "@/lib/format/amount";
 import { ACT_SECTION, actStatusView, type ActKind } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import { formatSmall, isActInProgress } from "@/lib/stock/acts/processing";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import {
   deleteStockAct as deleteStockActRaw,
@@ -127,7 +128,7 @@ export function MyActs({
                       {formatDayMonthTime(card.occurredAt, new Date(), timezone) ?? "—"}
                     </p>
                     {card.qrNumbers.length > 0 && (
-                      <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.join(", ")}</p>
+                      <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.map(docNumber).join(", ")}</p>
                     )}
                   </div>
                   <StatusBadge tone={view.tone} className="shrink-0">
@@ -144,6 +145,7 @@ export function MyActs({
                           url={line.catalogPhotoUrl}
                           fullUrl={line.catalogPhotoFullUrl}
                           name={line.name}
+                          kind={line.productKind}
                           className="size-9 rounded-md"
                           onOpen={setViewer}
                         />

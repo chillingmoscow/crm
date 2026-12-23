@@ -7,7 +7,7 @@ import { z } from "zod";
 import { KeyRound, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { PASSWORD_MIN_LENGTH, PASSWORD_TWO_LETTERS } from "@/lib/auth/password";
+import { isPasswordAcceptable, PASSWORD_RULE_TEXT } from "@/lib/auth/password";
 import {
   AuthAlert,
   AuthHeader,
@@ -15,15 +15,9 @@ import {
   PasswordStrength,
 } from "./auth-ui";
 
-const PASSWORD_RULE = "Минимум 8 символов и 2 буквы";
-const PASSWORD_RULES = [PASSWORD_MIN_LENGTH, PASSWORD_TWO_LETTERS];
-
 const schema = z
   .object({
-    password: z
-      .string()
-      .refine(PASSWORD_MIN_LENGTH.test, PASSWORD_RULE)
-      .refine(PASSWORD_TWO_LETTERS.test, PASSWORD_RULE),
+    password: z.string().refine(isPasswordAcceptable, PASSWORD_RULE_TEXT),
     confirm_password: z.string(),
   })
   .refine((d) => d.password === d.confirm_password, {
@@ -35,23 +29,19 @@ type NewPasswordValues = z.infer<typeof schema>;
 
 /**
  * Новый пароль: при восстановлении по ссылке из письма и при первом входе
- * по приглашению. `onSave` возвращает текст ошибки или `null`.
+ * по приглашению. Показывать только после проверки ссылки: по устаревшей
+ * вместо формы стоит `LinkExpired`. `onSave` возвращает текст ошибки или `null`.
  */
 export function NewPasswordForm({
   title,
   description,
   submitLabel,
-  ready,
-  error: initialError,
   email,
   onSave,
 }: {
   title: string;
   description: string;
   submitLabel: string;
-  /** Ссылка проверена, пароль можно сохранять. */
-  ready: boolean;
-  error?: string | null;
   /** Почта аккаунта — для менеджера паролей (скрытое поле username). */
   email?: string | null;
   onSave: (password: string) => Promise<string | null>;
@@ -72,7 +62,6 @@ export function NewPasswordForm({
   const password = watch("password") ?? "";
 
   const onSubmit = async (data: NewPasswordValues) => {
-    if (!ready) return;
     setLoading(true);
     setError(null);
     const message = await onSave(data.password);
@@ -82,13 +71,11 @@ export function NewPasswordForm({
     }
   };
 
-  const shownError = error ?? initialError;
-
   return (
     <>
       <AuthHeader icon={<KeyRound />} title={title} description={description} />
 
-      {shownError && <AuthAlert>{shownError}</AuthAlert>}
+      {error && <AuthAlert>{error}</AuthAlert>}
 
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-6">
         {/* Менеджер паролей сохраняет новый пароль к этой почте, а не
@@ -104,7 +91,7 @@ export function NewPasswordForm({
           error={errors.password?.message}
           hint={
             errors.password ? undefined : (
-              <PasswordStrength password={password} rule={PASSWORD_RULE} rules={PASSWORD_RULES} />
+              <PasswordStrength password={password} />
             )
           }
         />
@@ -115,7 +102,7 @@ export function NewPasswordForm({
           registration={register("confirm_password")}
           error={errors.confirm_password?.message}
         />
-        <Button type="submit" disabled={loading || !ready} className="w-full">
+        <Button type="submit" disabled={loading} className="w-full">
           {loading && <Loader2 className="size-4 animate-spin" aria-hidden />}
           {submitLabel}
         </Button>

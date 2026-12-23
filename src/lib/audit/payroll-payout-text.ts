@@ -4,6 +4,8 @@
 // деньги и строка плана выплат не меняются. Чистый модуль без JSX — его гоняет
 // node --test, разметку добавляет payroll-payout.tsx.
 
+import { formatMoney } from "../format/amount.ts";
+
 export const HAND_OUT_AUDIT_CODES = [
   "payroll.payout_plan.handed_out",
   "payroll.payout_plan.hand_out_cancelled",
@@ -14,7 +16,7 @@ export const HAND_OUT_AUDIT_CODES = [
 export function auditMoney(value: unknown): string | null {
   const n = Number(value);
   if (value == null || !Number.isFinite(n)) return null;
-  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
+  return formatMoney(n, "RUB", 2);
 }
 
 export function handOutPhrase(code: string, details: Record<string, unknown>): string {

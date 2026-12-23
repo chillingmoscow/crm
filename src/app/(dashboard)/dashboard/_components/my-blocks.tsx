@@ -129,10 +129,10 @@ export async function MyShiftsBlock({ hideEmpty = false, rest = false }: { hideE
                 </span>
                 <span className="min-w-0 flex-1">
                   {/* Ночная смена, начатая вчера, — «Идёт сейчас», а не «Вчера». */}
-                  <span className={cn("block truncate text-sm font-medium", live && "text-emerald-700 dark:text-emerald-400")}>
+                  <span className={cn("block text-sm font-medium", live && "text-emerald-700 dark:text-emerald-400")}>
                     {live ? "Идёт сейчас" : dayLabel(s.startsAt, ctx.calendarDay, ctx.timezone)}
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground tabular-nums">
+                  <span className="block break-words text-xs text-muted-foreground tabular-nums">
                     {timeIn(s.startsAt, ctx.timezone)}–{timeIn(s.endsAt, ctx.timezone)}
                     {s.title ? ` · ${s.title}` : ""}
                   </span>
@@ -209,14 +209,17 @@ export async function MyTasksBlock({ hideEmpty = false }: { hideEmpty?: boolean 
               <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
                 <ListChecks className="size-4" aria-hidden />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block break-words text-sm font-medium">{t.title}</span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {relativeDayLabel(t.businessDay, ctx.businessDay) ?? formatDayMonth(t.businessDay)}
-                  {t.deadlineAt ? ` · до ${timeIn(t.deadlineAt, ctx.timezone)}` : ""}
+              {/* На телефоне статус под названием, чтобы не сжимать его. */}
+              <span className="flex min-w-0 flex-1 flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="min-w-0 sm:flex-1">
+                  <span className="block break-words text-sm font-medium">{t.title}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {relativeDayLabel(t.businessDay, ctx.businessDay) ?? formatDayMonth(t.businessDay)}
+                    {t.deadlineAt ? ` · до ${timeIn(t.deadlineAt, ctx.timezone)}` : ""}
+                  </span>
                 </span>
+                <StatusBadge tone={TASK_TONE[t.status] ?? "neutral"}>{taskStatus[t.status]}</StatusBadge>
               </span>
-              <StatusBadge tone={TASK_TONE[t.status] ?? "neutral"}>{taskStatus[t.status]}</StatusBadge>
             </li>
           ))}
         </ul>

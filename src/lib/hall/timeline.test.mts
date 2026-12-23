@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { barBox, barLanes, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
+import { barBox, barLanes, minuteAtX, openScrollLeft, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
 import { fitsTable } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -243,4 +243,26 @@ test("overstay tail is cut by the next booking, not by guests sharing the table"
   const bars = tableBars(table(), [over, joined], 1200, true);
   assert.equal(bars[0].cut, false);
   assert.equal(bars[0].to, 1200);
+});
+
+test("open scroll: today goes to now with an hour of the past, another day to its first booking", () => {
+  const width = 780; // 60px на час
+  assert.equal(openScrollLeft([{ from: 900 }], 1200, true, RANGE, width), 300); // 20:00 → слева 19:00
+  assert.equal(openScrollLeft([], 1200, true, RANGE, width), 300);
+  // Только открылись: прошлого ещё нет — начало оси, а не минус.
+  assert.equal(openScrollLeft([], 860, true, RANGE, width), 0);
+  // Другой день: полчаса до первого резерва; резервов нет — начало оси.
+  assert.equal(openScrollLeft([{ from: 1320 }, { from: 1200 }], 1500, false, RANGE, width), 330);
+  assert.equal(openScrollLeft([], 1500, false, RANGE, width), 0);
+  // «Сейчас» вне оси — как другой день.
+  assert.equal(openScrollLeft([{ from: 1200 }], 400, true, RANGE, width), 330);
+  assert.equal(openScrollLeft([{ from: 1200 }], 1200, true, RANGE, 0), 0);
+});
+
+test("overstay tail is urgent only when the table is needed by the next guests", () => {
+  const seated = res({ id: "s", state: "seated", startMin: 1100, arrivedMin: 1100, durationMin: 120 }); // до 1220
+  assert.equal(tableBars(table(), [seated], 1250, true)[0].urgent, false);
+  assert.equal(tableBars(table(), [seated, res({ id: "n", startMin: 1300 })], 1250, true)[0].urgent, false);
+  assert.equal(tableBars(table(), [seated, res({ id: "n", startMin: 1260 })], 1250, true)[0].urgent, true);
+  assert.equal(tableBars(table(), [seated, res({ id: "n", startMin: 1240 })], 1250, true)[0].urgent, true);
 });

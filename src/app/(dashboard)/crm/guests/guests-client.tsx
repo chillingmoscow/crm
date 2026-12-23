@@ -11,7 +11,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem, HeartHandshake } from "lucide-react";
+import { ChevronDown, Plus, Settings, RefreshCw, Archive, SearchX, Users, Combine, Gem, HeartHandshake } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ProfileTabsList, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import tabStyle from "@/components/shared/workspace-tabs.module.css";
 import {
@@ -50,7 +51,7 @@ import {
 import { formatRub } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { countRu } from "@/lib/format/plural";
-import { formatDateCell, formatDayMonthShort } from "@/lib/format/date";
+import { formatDateCell, formatDayMonthShort, formatDayMonthTime } from "@/lib/format/date";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import {
   defaultGuestRules,
@@ -86,8 +87,8 @@ import {
   type TasteConfig,
 } from "@/lib/guests/taste";
 import {
-  GUEST_TABS,
   GUEST_TAB_LABELS,
+  splitGuestTabs,
   type GuestStatusRules,
   guestTabExplanation,
   compactGuestStatusRules,
@@ -128,11 +129,11 @@ const saveGuestTaste = async (...a: Parameters<typeof saveGuestTasteAction>) =>
   unwrapAction(await saveGuestTasteAction(...a));
 /** Дата и время в поясе заведения (как время задания «Обновить базу»); пояса нет — браузера. */
 const dateTime = (v: string, timeZone?: string | null) => {
-  const opts: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
   try {
-    return new Date(v).toLocaleString("ru-RU", timeZone ? { ...opts, timeZone } : opts);
+    return formatDayMonthTime(v, new Date(), timeZone ?? undefined);
   } catch {
-    return new Date(v).toLocaleString("ru-RU", opts);
+    // Пояс, которого не знает браузер, — пояс браузера.
+    return formatDayMonthTime(v);
   }
 };
 // ── Столбцы списка ───────────────────────────────────────────
@@ -174,8 +175,10 @@ const labels: Record<ColKey, string> = {
 const allColumns = [
   { id: "photo", defaultSize: 72 },
   { id: "name", defaultSize: 260 },
-  { id: "status", defaultSize: 140 },
+  // Телефон — сразу за именем, как на вкладках статусов: на планшете таблица прокручивается вбок,
+  // и дальше по ряду номер обрезался краем экрана.
   { id: "phone", defaultSize: 180 },
+  { id: "status", defaultSize: 140 },
   { id: "group", defaultSize: 180 },
   { id: "discount", defaultSize: 100 },
   { id: "checks", defaultSize: 100 },
@@ -275,6 +278,11 @@ export function GuestsClient({
   const [tab, setTab] = useState<GuestTab>(initialTab),
     [counts, setCounts] = useState<GuestStatusCounts | null>(initialCounts),
     [tabRules, setTabRules] = useState<GuestStatusRules | null>(initialStatusRules);
+  // Пустые вкладки — под «Ещё». Чисел не было при открытии страницы — ряд остаётся целым, даже
+  // когда они придут, и открытая вкладка из ряда не уходит: иначе он прыгал бы под пальцем.
+  const [openedTabs, setOpenedTabs] = useState<GuestTab[]>([initialTab]);
+  if (!openedTabs.includes(tab)) setOpenedTabs([...openedTabs, tab]);
+  const tabRow = useMemo(() => splitGuestTabs(initialCounts && counts, openedTabs), [initialCounts, counts, openedTabs]);
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
     [regularFilter, setRegularFilter] = useState<YesNo>(""),
@@ -741,17 +749,9 @@ export function GuestsClient({
       id: "name",
       header: labels.name,
       size: 300,
-      minSize: 200,
+      minSize: 160,
       enableHiding: false,
       cell: ({ row }) => <GuestNameCell g={row.original} today={data.today} />,
-    },
-    {
-      // Статус по визитам в этом заведении; пусто — визитов нет или ещё не посчитан.
-      id: "status",
-      header: labels.status,
-      size: 140,
-      minSize: 120,
-      cell: ({ row }) => <GuestStatusCell g={row.original} today={data.today} />,
     },
     ...(initial.canDetails
       ? [
@@ -771,6 +771,14 @@ export function GuestsClient({
         ]
       : []),
     {
+      // Статус по визитам в этом заведении; пусто — визитов нет или ещё не посчитан.
+      id: "status",
+      header: labels.status,
+      size: 140,
+      minSize: 120,
+      cell: ({ row }) => <GuestStatusCell g={row.original} today={data.today} />,
+    },
+    {
       id: "group",
       header: labels.group,
       size: 180,
@@ -778,9 +786,7 @@ export function GuestsClient({
       cell: ({ row }) => {
         const title = row.original.data.groupTitle;
         return title ? (
-          <span className="block truncate" data-tip={title}>
-            {title}
-          </span>
+          <span className="block break-words">{title}</span>
         ) : (
           EMPTY
         );
@@ -1023,7 +1029,8 @@ export function GuestsClient({
                     label="Настройки гостей"
                     onClick={() => void settings()}
                   >
-                    <Settings2 />
+                    {/* Шестерёнка, а не ползунки: ползунки рядом — «Столбцы». */}
+                    <Settings />
                   </TableIconButton>
                 )}
               </>
@@ -1041,15 +1048,40 @@ export function GuestsClient({
       />
       {!archived && (
         // Вкладки по статусам (507): пресет фильтра того же списка; числа — по всей живой базе
-        // заведения, без поиска и фильтров. На телефоне ряд прокручивается.
-        <Tabs value={tab} onValueChange={(v) => changeTab(v as GuestTab)} className={tabStyle.tabs}>
-          <TabsList aria-label="Гости по статусам">
-            {GUEST_TABS.map((t) => (
+        // заведения, без поиска и фильтров. На телефоне ряд прокручивается, «Ещё» — всегда на виду.
+        <Tabs
+          value={tab}
+          onValueChange={(v) => changeTab(v as GuestTab)}
+          className={cn(tabStyle.tabs, "flex min-w-0 gap-5 shadow-[inset_0_-1px_0_hsl(var(--border))]")}
+        >
+          <TabsList aria-label="Гости по статусам" className="w-auto min-w-0">
+            {tabRow.shown.map((t) => (
               <TabsTrigger key={t} value={t} className="tabular-nums">
                 {counts ? `${GUEST_TAB_LABELS[t]} (${counts[t].toLocaleString("ru-RU")})` : GUEST_TAB_LABELS[t]}
               </TabsTrigger>
             ))}
           </TabsList>
+          {tabRow.more.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1 pb-3.5 pt-3 text-[13px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-foreground"
+                >
+                  Ещё
+                  <ChevronDown className="size-3.5" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Сейчас здесь никого нет</DropdownMenuLabel>
+                {tabRow.more.map((t) => (
+                  <DropdownMenuItem key={t} onSelect={() => changeTab(t)} className="max-sm:min-h-10">
+                    {GUEST_TAB_LABELS[t]}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </Tabs>
       )}
       {!archived && tabExplanation && (

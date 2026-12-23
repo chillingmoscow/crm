@@ -85,6 +85,7 @@ export function CandidateBoard({
   reloadKey,
   onStatusSaved,
   onListChanged,
+  onShowInTable,
   onTotal,
   initial,
 }: {
@@ -97,6 +98,8 @@ export function CandidateBoard({
   onStatusSaved: (saved: CandidateStatusUpdate) => void;
   /** Список изменился не сменой этапа (найм): перечитать и таблицу, и доску. */
   onListChanged: () => void;
+  /** Открыть таблицу с фильтром по этапу: на доске видна только часть колонки. */
+  onShowInTable: (status: CandidateStatus) => void;
   /** Сколько анкет на доске — для счётчика в шапке страницы. */
   onTotal: (total: number) => void;
   /**
@@ -446,9 +449,14 @@ export function CandidateBoard({
                 )}
                 {column && column.total > rows.length && (
                   <p className="px-2 pt-1 text-center text-xs text-muted-foreground">
-                    {status === "rejected"
-                      ? `Последние ${rows.length} из ${column.total}, остальные — в таблице`
-                      : `Показаны ${rows.length} из ${column.total}, остальные — в таблице`}
+                    {status === "rejected" ? "Последние" : "Показаны"} {rows.length} из {column.total}.{" "}
+                    <button
+                      type="button"
+                      className="touch-target rounded-sm font-medium text-brand underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => onShowInTable(status)}
+                    >
+                      Все в таблице
+                    </button>
                   </p>
                 )}
               </BoardColumn>
@@ -640,13 +648,13 @@ function CardBody({
           href={`/people/candidates/${candidate.id}`}
           data-candidate-link={lifted ? undefined : candidate.id}
           onClick={(e) => e.stopPropagation()}
-          className="truncate text-[13px] font-medium leading-5 transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
+          className="line-clamp-2 break-words text-[13px] font-medium leading-5 transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:outline-none"
           data-tip={candidate.full_name}
           data-tip-overflow
         >
           {candidate.full_name}
         </Link>
-        <span className="truncate text-[11px] leading-4 text-muted-foreground">
+        <span className="line-clamp-2 break-words text-[11px] leading-4 text-muted-foreground">
           {candidate.desired_position || "Должность не указана"}
         </span>
         {age && (

@@ -7,16 +7,15 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { Money } from "@/components/shared/money";
-import { EmployeeIdentity } from "@/components/shared/employee-identity";
+import { formatDayMonth } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { kpiResult, type KpiAnswers } from "@/lib/payroll/kpi";
 import type { KpiMonthPerson, KpiMonthView } from "@/lib/payroll/kpi-month";
 import { transferMonthLabel } from "@/lib/payroll/transfer-reason";
 import { loadKpiMonth } from "../kpi-actions";
+import { PayrollEmployeeCell } from "./payroll-employee-cell";
 import { KpiChecklistDialog } from "./kpi-checklist-dialog";
 
-const dayLabel = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
 const pct = (n: number) => `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })}%`;
 const points = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "пункта" : "пунктов");
 
@@ -45,11 +44,13 @@ function PersonCard({ person, view, onOpen }: { person: KpiMonthPerson; view: Kp
       : <StatusBadge tone="warning">Не подведены</StatusBadge>;
   return (
     <li className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-4">
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <EmployeeIdentity
+      {/* Статус, который не помещается рядом с именем, уходит на вторую строку. */}
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <PayrollEmployeeCell
           name={person.name}
-          role={person.since ? `${person.roleName} с ${dayLabel(person.since)}` : person.roleName}
+          role={person.since ? `${person.roleName} с ${formatDayMonth(person.since)}` : person.roleName}
           avatarUrl={person.avatarUrl}
+          tone={person.tone}
         />
         {status}
       </div>

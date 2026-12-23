@@ -17,6 +17,7 @@ import {
   loadAutomationSettings,
   saveAutomationSettings,
 } from "../automation-actions";
+import { formatDayMonthTime } from "@/lib/format/date";
 import { unwrapAction } from "@/lib/actions/result";
 import { selectClass } from "./select-class";
 import { formatRub } from "@/components/shared/money";
@@ -119,12 +120,7 @@ function RolesField({
 }
 /** Сумма из настроек: копейки — только если они заданы. */
 const money = (n: number) => formatRub(n, { fraction: !Number.isInteger(n) });
-const date = (value: string) =>
-  new Date(value).toLocaleString("ru-RU", {
-    timeZone: "Europe/Moscow",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
+const date = (value: string) => formatDayMonthTime(value, undefined, "Europe/Moscow") ?? "—";
 
 export function AutomationSettings({ venueId }: { venueId: string }) {
   const [record, setRecord] = useState<Extract<

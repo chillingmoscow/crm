@@ -119,7 +119,11 @@
   justify-content: space-between;
   font-size: 12px;
   color: hsl(var(--muted-foreground));
-  width: 39px;
+  /* «156 тыс.» в одну строку; под этой шириной отступ .chartDates. */
+  width: 52px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   padding: 0 0 4px;
 }
 /* График — одна фокусируемая область (role="slider"): день выбирается по
@@ -143,11 +147,12 @@
 .chartDates {
   display: flex;
   justify-content: space-between;
-  padding: 10px 0 0 50px;
+  padding: 10px 0 0 64px;
   font-size: 12px;
   color: hsl(var(--muted-foreground));
 }
 .distribution {
+  min-width: 0;
   padding: 23px 24px 15px;
 }
 .roleBars {
@@ -158,6 +163,8 @@
 }
 .roleBars > button {
   display: block;
+  width: 100%;
+  min-width: 0;
   text-align: left;
   border: 0;
   background: transparent;
@@ -179,14 +186,19 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: hsl(var(--muted-foreground));
 }
 .roleBars i {
+  flex-shrink: 0;
   height: 5px;
   width: 5px;
   border-radius: 50%;
 }
 .roleBars strong {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -565,17 +577,23 @@
   .chartHeading > span {
     font-size: 12px;
   }
-  .chartLabels {
-    font-size: 12px;
-    width: 30px;
-  }
-  .chartDates {
-    padding-left: 42px;
-  }
   /* В две колонки сумма на телефоне не помещалась и уходила за край. */
   .roleBars {
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    gap: 0;
+  }
+  /* Зона нажатия 40px: строка с полосой ниже, добираем полями. */
+  .roleBars > button {
+    padding: 6px 0;
+  }
+  .roleBars > .moreRoles {
+    min-height: 40px;
+  }
+  .selectedRole {
+    outline-offset: 2px;
+  }
+  .appliedFilter {
+    min-height: 40px;
   }
   .roleBars strong {
     font-size: 12px;

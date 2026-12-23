@@ -128,15 +128,6 @@ export function getDocHref(
   return `/documents/inventory/${doc.id}`;
 }
 
-export function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString("ru-RU");
-  } catch {
-    return iso;
-  }
-}
-
 export function toIsoDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");

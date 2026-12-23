@@ -8,6 +8,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getCachedPermissions } from "@/lib/supabase/server";
 import { canFillInventoryAct, isInventoryFormLocked } from "@/lib/inventory/act-status";
+import { docNumber } from "@/lib/format/number";
 import { countRu, pluralRu } from "@/lib/format/plural";
 import { countMissingSubmitItems } from "@/lib/inventory/submit-completeness";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
@@ -545,7 +546,7 @@ export async function submitInventoryDocumentDraft(input: {
       venueId: document.venue_id,
       documentId: document.id,
       type: "inventory.document.ready_for_review",
-      title: `Акт № ${document.document_number} готов к проверке`,
+      title: `Акт ${docNumber(document.document_number)} готов к проверке`,
       body: syncResult.resultsFound
         ? "Исполнитель завершил акт. Проверьте итоги и при необходимости верните на пересчёт."
         : "Исполнитель завершил акт, но Quick Resto не вернул построчные итоги — нужна проверка.",

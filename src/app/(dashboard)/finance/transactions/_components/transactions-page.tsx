@@ -71,6 +71,7 @@ import {
 } from "@/lib/finance/transaction-query";
 import { formatDateCell, formatWeekdayDayMonth } from "@/lib/format/date";
 import { formatAmount, type AmountRoundingScale } from "@/lib/format/amount";
+import { docNumber } from "@/lib/format/number";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import type {
@@ -89,7 +90,6 @@ import {
   RecurringFormSheet,
   type RecurringFormMode,
 } from "../../recurring/_components/recurring-form-sheet";
-import { InboxPlaque } from "../../_components/inbox-plaque";
 import { TRANSACTION_CREATE_OPTIONS } from "../../_components/transaction-create-options";
 import {
   AccountCell,
@@ -185,8 +185,6 @@ type Props = {
   dadataEnabled: boolean;
   /** Пояс аккаунта: какой это день у операции. */
   timeZone: string;
-  /** Сколько ожидаемых платежей ждут разбора — красная плашка над шапкой. */
-  inboxCount?: number;
 };
 
 /** Строка списка: операция и число её файлов (`finance_transactions_page`). */
@@ -211,7 +209,6 @@ export function TransactionsPage({
   amountRoundingScale,
   dadataEnabled,
   timeZone,
-  inboxCount = 0,
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -933,15 +930,19 @@ export function TransactionsPage({
   if (breakdownColumn && mixedCurrency)
     // Недостоверную сумму не показываем: прочерк и причина текстом.
     totals[breakdownColumn] = (
-      <span className="block truncate text-muted-foreground">
+      <span className="block whitespace-normal text-muted-foreground">
         Счета в разных валютах: итог не сложить. Отберите один счёт или валюту
       </span>
     );
   else if (breakdownColumn && result.income > 0 && result.expense > 0)
     totals[breakdownColumn] = (
-      <span className="block truncate text-muted-foreground">
-        Приход +{formatAmount(result.income, amountRoundingScale)} {currencySymbol(totalCurrency)} · Расход −
-        {formatAmount(result.expense, amountRoundingScale)} {currencySymbol(totalCurrency)}
+      <span className="flex flex-wrap gap-x-4 text-muted-foreground">
+        <span className="whitespace-nowrap">
+          Приход +{formatAmount(result.income, amountRoundingScale)} {currencySymbol(totalCurrency)}
+        </span>
+        <span className="whitespace-nowrap">
+          Расход −{formatAmount(result.expense, amountRoundingScale)} {currencySymbol(totalCurrency)}
+        </span>
       </span>
     );
 
@@ -989,7 +990,6 @@ export function TransactionsPage({
   return (
     <PageFrame className="flex min-w-0 flex-col gap-4">
       <Breadcrumbs items={[{ label: "Финансы" }, { label: "Транзакции" }]} />
-      <InboxPlaque count={inboxCount} />
       <TablePageHeader
         title={deletedMode ? "Удалённые операции" : "Транзакции"}
         count={count}
@@ -1337,7 +1337,7 @@ export function TransactionsPage({
         selectedCount={selected.length}
         onClear={() => setRowSelection({})}
         summary={
-          <span className="truncate text-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {selectedMixedCurrency
               ? "Счета в разных валютах: сумму не сложить"
               : [
@@ -1349,7 +1349,7 @@ export function TransactionsPage({
                     : null,
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join(", ")}
           </span>
         }
         actions={
@@ -1412,7 +1412,7 @@ export function TransactionsPage({
           deleteTarget && deleteTarget.length > 1
             ? `Удалить ${countRu(deleteTarget.length, "операцию", "операции", "операций")}?`
             : deleteTarget?.[0]
-              ? `Удалить операцию №${deleteTarget[0].public_id}?`
+              ? `Удалить операцию ${docNumber(deleteTarget[0].public_id)}?`
               : "Удалить операцию?"
         }
         description={

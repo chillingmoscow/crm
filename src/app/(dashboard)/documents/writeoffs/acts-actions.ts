@@ -398,9 +398,9 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
     ),
   ];
   const [products, authors, reasons, stores] = await Promise.all([
-    read<{ id: string; primary_image_file_id: string | null }>(
+    read<{ id: string; kind: string; primary_image_file_id: string | null }>(
       "ingredients",
-      "id,primary_image_file_id",
+      "id,kind,primary_image_file_id",
       "id",
       productIds,
     ),
@@ -478,6 +478,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
     fileUrls,
     catalogPhotos,
     catalogPhotosFull,
+    productKinds: new Map(products.map((p) => [p.id, p.kind])),
     hint,
   });
 }

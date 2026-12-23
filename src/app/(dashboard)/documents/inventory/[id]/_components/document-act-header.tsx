@@ -10,6 +10,7 @@ import { ProfileHeader } from "@/components/shared/profile-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProfileTabsList, Tabs, TabsTrigger } from "@/components/ui/tabs";
 import { OverviewToggle, TabsRow } from "@/components/shared/overview-toggle";
+import { docNumber } from "@/lib/format/number";
 import { useActOverview } from "./act-overview-context";
 
 type Tab = "overview" | "form" | "results" | "history" | "danger";
@@ -93,12 +94,12 @@ export function DocumentActHeader({
         items={[
           { label: "Документы" },
           { label: "Акты инвентаризации", href: "/documents/inventory" },
-          { label: `Акт № ${documentNumber}` },
+          { label: `Акт ${docNumber(documentNumber)}` },
         ]}
       />
 
       <ProfileHeader
-        name={`Акт № ${documentNumber}`}
+        name={`Акт ${docNumber(documentNumber)}`}
         avatar={
           <div
             aria-hidden
@@ -121,7 +122,7 @@ export function DocumentActHeader({
               tip="Акт пересчёта: позиции вынесены из другого акта на дату пересчёта"
               className="hover:bg-brand/15"
             >
-              Пересчёт по акту № {recountParent.documentNumber}
+              Пересчёт по акту {docNumber(recountParent.documentNumber)}
             </StatusBadge>
           </Link>
         ) : null}

@@ -156,7 +156,7 @@ function AddPosition({
                   }}
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">{p.name}</p>
+                    <p className="break-words text-sm">{p.name}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {TARGET_LABEL[p.target]}
                       {p.path && ` · ${p.path}`}
@@ -327,7 +327,7 @@ export function UpsellRulesTab({
                   <div className="min-w-0 flex-1">
                     <label
                       htmlFor={`upsell-rate-${key}`}
-                      className="block truncate text-sm font-medium"
+                      className="block break-words text-sm font-medium"
                     >
                       {item?.name ?? l.name}
                     </label>

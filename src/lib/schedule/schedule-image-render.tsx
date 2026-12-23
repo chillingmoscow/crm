@@ -27,7 +27,7 @@ const C = {
   card: "#ffffff",
   foreground: "#09090b", // --foreground
   muted: "#f4f4f5", // --muted
-  mutedForeground: "#71717a", // --muted-foreground
+  mutedForeground: "#65656d", // --muted-foreground
   border: "#e4e4e7", // --border
 };
 /** --palette-{c}-bg; синий — bg-brand/10 поверх фона. */

@@ -216,6 +216,7 @@ export function StaffTable({
   fired,
   showFired,
   invitations,
+  timezone,
   roles,
   departments,
   preferenceKey,
@@ -243,6 +244,8 @@ export function StaffTable({
   fired: FiredStaffMember[];
   showFired: boolean;
   invitations: PendingInvitation[];
+  /** Пояс заведения для дат. */
+  timezone: string;
   roles: { id: string; name: string }[];
   departments: { id: string; name: string }[];
   preferenceKey: string;
@@ -416,7 +419,7 @@ export function StaffTable({
           <Button
             variant="ghost"
             size="icon"
-            className="size-7 text-muted-foreground hover:text-destructive"
+            className="touch-target size-7 text-muted-foreground hover:text-destructive"
             aria-label={`Отменить приглашение: ${row.original.invitation.email}`}
             disabled={isPending}
             onClick={() => {
@@ -709,7 +712,7 @@ export function StaffTable({
                 value(row, "role"),
                 value(row, "department"),
                 row.kind === "fired" && row.member.fired_at
-                  ? `уволен ${formatDateCell(row.member.fired_at)}`
+                  ? `уволен ${formatDateCell(row.member.fired_at, timezone)}`
                   : null,
               ],
               badges: renderBadges(row),

@@ -126,7 +126,7 @@ const labels: Record<ColKey, string> = {
 const activityColumns: ColKey[] = ["operations", "lastDate", "expense", "income"];
 const columnConfig = [
   { id: "name", defaultSize: 300 },
-  { id: "inn", defaultSize: 140 },
+  { id: "inn", defaultSize: 156 },
   { id: "status", defaultSize: 130 },
   // Группы остались для правил разнесения; статус и тип — основная разбивка.
   { id: "group", defaultSize: 170, defaultVisible: false },
@@ -425,13 +425,14 @@ export function CounterpartiesClient({
     {
       id: "inn",
       header: labels.inn,
-      size: 140,
-      minSize: 120,
+      // 12 цифр ИНН предпринимателя помещаются целиком и при самом узком столбце.
+      size: 156,
+      minSize: 148,
       accessorFn: (row) => row.inn ?? undefined,
       sortUndefined: "last",
       cell: ({ row }) =>
         row.original.inn ? (
-          <span className="block truncate tabular-nums" data-tip={row.original.kpp ? `КПП ${row.original.kpp}` : undefined}>
+          <span className="whitespace-nowrap tabular-nums" data-tip={row.original.kpp ? `КПП ${row.original.kpp}` : undefined}>
             {row.original.inn}
           </span>
         ) : (
@@ -843,8 +844,7 @@ export function CounterpartiesClient({
               canManage ? (
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                   <Plus className="size-4" />
-                  <span className="sm:hidden">Добавить</span>
-                  <span className="hidden sm:inline">Новый контрагент</span>
+                  <span className="max-sm:sr-only">Новый контрагент</span>
                 </Button>
               ) : null
             }

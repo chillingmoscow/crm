@@ -70,14 +70,20 @@ export function SaveBar({
   const barSaved = open ? saved : lastSaved.current;
   return (
     <>
+      {/* Телефон: полоса закреплена к экрану и места не занимает — без отступа она закрыла бы
+          последнее поле, когда страница докручена до конца. */}
+      {shown ? <div aria-hidden className="h-24 shrink-0 sm:hidden" /> : null}
       {shown ? (
         <div
           role="region"
           aria-label={barSaved ? "Изменения сохранены" : "Несохранённые изменения"}
+          data-save-bar
           data-state={open ? "open" : "closed"}
           inert={!open}
           className={cn(
-            "motion-float-up sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-3 shadow-md backdrop-blur",
+            // До 640px `sticky` не прилипает (`overflow-x: hidden` у body, docs/mobile-web.md),
+            // поэтому там полоса `fixed`. Держать её вне блоков с `transform`.
+            "motion-float-up sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-20 max-sm:fixed max-sm:inset-x-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-3 shadow-md backdrop-blur",
             className,
           )}
         >

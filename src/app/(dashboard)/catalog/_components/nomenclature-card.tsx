@@ -2,7 +2,6 @@
 
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Package } from "lucide-react";
 import { toast } from "sonner";
 
 import { Field } from "@/components/ui/field";
@@ -17,6 +16,7 @@ import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { SaveBar } from "@/components/shared/save-bar";
+import { ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import type {
   CounterpartyOption,
   IngredientDetail,
@@ -74,7 +74,7 @@ function ReadRow({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function PhotoTile({ url }: { url: string | null }) {
+function PhotoTile({ url, kind }: { url: string | null; kind: string }) {
   return (
     <span className="flex size-14 items-center justify-center overflow-hidden rounded-[14px] bg-muted text-muted-foreground">
       {url ? (
@@ -82,7 +82,7 @@ function PhotoTile({ url }: { url: string | null }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt="" className="size-full object-cover" />
       ) : (
-        <Package className="size-7" aria-hidden />
+        <ProductKindIcon kind={kind} className="size-7" />
       )}
     </span>
   );
@@ -213,7 +213,7 @@ export function NomenclatureCard({
         <ProfileHeader
           name={item.name}
           wrapName
-          avatar={<PhotoTile url={item.imageUrl} />}
+          avatar={<PhotoTile url={item.imageUrl} kind={config.kind} />}
           avatarEdit={
             canOpenPhoto
               ? {
@@ -350,6 +350,7 @@ export function NomenclatureCard({
         onOpenChange={setPhotoOpen}
         productId={item.id}
         name={item.name}
+        kind={config.kind}
         imageUrl={item.imageUrl}
         canManage={canManage}
       />

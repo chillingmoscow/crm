@@ -19,7 +19,7 @@ export function currencySymbol(currency: string | null | undefined): string {
 
 /**
  * Сумма операции по правилам `Money` (design-system «Деньги»): знак и цвет
- * через `signedAmountClass`, валюта отдельным серым символом меньшего кегля.
+ * через `signedAmountClass`, валюта тем же кеглем и цветом, что и число.
  * Отличие от `Money` — валюта счёта и точность из настройки аккаунта
  * «Округление сумм»: счета бывают не в рублях.
  */
@@ -48,9 +48,7 @@ export function TxAmount({
     >
       {sign}
       {formatAmount(Math.abs(value), scale)}
-      <span className="ml-0.5 text-[0.85em] font-normal text-muted-foreground">
-        {currencySymbol(currency)}
-      </span>
+      {`\u00a0${currencySymbol(currency)}`}
     </span>
   );
 }

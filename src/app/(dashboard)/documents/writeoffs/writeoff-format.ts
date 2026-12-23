@@ -1,5 +1,6 @@
 import type { StatusTone } from "@/components/ui/status-badge";
 import { formatDayMonthTime } from "@/lib/format/date";
+import { withoutNumberSign } from "@/lib/format/number";
 import {
   filterWriteoffs,
   type WriteoffPoolFilter,
@@ -9,7 +10,8 @@ import type { JournalRow } from "@/lib/stock/writeoff-acts";
 /** Тон статуса акта или записи: один для таблицы, карточек и панели. */
 export function writeoffStatusTone(status: string): StatusTone {
   if (status === "Проведён") return "success";
-  if (status.startsWith("Удал") || status === "Нет в источнике") return "danger";
+  // Пропал в Quick Resto — стоит проверить, но срочного действия нет; удалённый никого не ждёт.
+  if (status === "Нет в источнике") return "warning";
   return "neutral";
 }
 
@@ -61,7 +63,7 @@ export function applyWriteoffConditions(
   search: string,
 ): JournalRow[] {
   const base: JournalRow[] = filterWriteoffs(rows, month, "", pool || "all");
-  const needle = search.normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
+  const needle = withoutNumberSign(search).normalize("NFKC").toLocaleLowerCase("ru-RU").trim();
   if (!needle) return base;
   const hits = new Set(
     filterWriteoffs(base, month, search, "all").map((r) => r.id),

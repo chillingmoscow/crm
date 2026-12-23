@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button";
 import { getActiveFinanceLegalEntityId } from "@/lib/finance/active-legal-entity";
 import { listBankAccounts } from "@/lib/finance/bank-accounts";
 import { listFinanceCategories } from "@/lib/finance/categories";
-import { countInbox } from "@/lib/finance/recurring";
+import { countInboxParts } from "@/lib/finance/recurring";
 import {
   comparisonWindows,
   formatChange,
@@ -101,15 +101,15 @@ export default async function FinanceDashboardPage({
 
   const sp = await searchParams;
 
-  const [{ rows: legalEntities }, { rows: venues }, cookieLegalEntityId, scale, timeZone, inboxCount] =
+  const [{ rows: legalEntities }, { rows: venues }, cookieLegalEntityId, scale, timeZone, inboxParts] =
     await Promise.all([
       listLegalEntities(),
       listAccountVenues({ liveOnly: true }),
       getActiveFinanceLegalEntityId(),
       getActiveAccountAmountRoundingScale(),
       getActiveAccountTimezone(),
-      // Плашка «N платежей ждут разбора» — тем, кто может разобрать.
-      canCreate ? countInbox().catch(() => 0) : Promise.resolve(0),
+      // Строка «N платежей ждут разбора» — тем, кто может разобрать.
+      canCreate ? countInboxParts().catch(() => null) : null,
     ]);
 
   // «Сегодня» — в поясе аккаунта, а не сервера (на проде он в UTC): иначе с
@@ -215,7 +215,6 @@ export default async function FinanceDashboardPage({
     <>
       <Breadcrumbs items={[{ label: "Финансы" }, { label: "Дашборд" }]} />
       <PageFrame>
-        <InboxPlaque count={inboxCount} className="mb-4" />
         <DashboardShell
           today={todayIso}
           period={period}
@@ -238,7 +237,13 @@ export default async function FinanceDashboardPage({
               : []
           }
         >
-          <MetricStrip label="Итоги за период">
+          {inboxParts && <InboxPlaque parts={inboxParts} />}
+          {/* На телефоне под «На счетах» — доходы и расходы парой, поток отдельной
+              строкой: три миллионные суммы в ряд упираются в край экрана. */}
+          <MetricStrip
+            label="Итоги за период"
+            className="max-sm:[&>div]:!grid-cols-2 max-sm:[&>div>:last-child]:!col-span-2"
+          >
             <Metric
               primary
               label="На счетах"
@@ -252,7 +257,7 @@ export default async function FinanceDashboardPage({
                     ? "Не удалось загрузить"
                     : venueId
                       ? "Сейчас, по всем заведениям"
-                      : `Сейчас · ${countRu(balance?.rows.length ?? 0, "счёт", "счёта", "счетов")}`
+                      : `Сейчас, ${countRu(balance?.rows.length ?? 0, "счёт", "счёта", "счетов")}`
               }
             />
             <Metric
@@ -328,7 +333,7 @@ export default async function FinanceDashboardPage({
                       ))}
                       {flow.rest ? (
                         <CategoryBar
-                          label={`Остальные · ${countRu(flow.rest.categories, "статья", "статьи", "статей")}`}
+                          label={`Ещё ${countRu(flow.rest.categories, "статья", "статьи", "статей")}`}
                           amount={flow.rest.amount}
                           count={flow.rest.count}
                           share={flow.rest.share}
@@ -553,11 +558,11 @@ function CategoryBar({
         <span className="flex min-w-0 items-center gap-2">
           <CategoryColorDot color={color} size="md" />
           {href ? (
-            <Link href={href} className="min-w-0 truncate transition-colors duration-200 hover:text-brand" data-tip={label} data-tip-overflow>
+            <Link href={href} className="min-w-0 break-words transition-colors duration-200 hover:text-brand">
               {label}
             </Link>
           ) : (
-            <span className={cn("min-w-0 truncate", muted && "text-muted-foreground")}>{label}</span>
+            <span className={cn("min-w-0 break-words", muted && "text-muted-foreground")}>{label}</span>
           )}
         </span>
         <Money value={amount} scale={scale} className="shrink-0 font-medium" />
@@ -597,8 +602,8 @@ function AccountList({
                 <Icon className="size-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{account.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="block break-words text-sm">{account.name}</span>
+                <span className="block break-words text-xs text-muted-foreground">
                   {le ? `${type.label} · ${le}` : type.label}
                 </span>
               </span>
@@ -687,10 +692,10 @@ function RecentRow({
           <Icon className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm" data-tip={title} data-tip-overflow>
+          <span className="line-clamp-2 break-words text-sm" data-tip={title} data-tip-overflow>
             {title}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className="block break-words text-xs text-muted-foreground">
             {before}
             {showCategory ? (
               <>

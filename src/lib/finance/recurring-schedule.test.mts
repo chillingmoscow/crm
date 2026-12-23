@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   defaultScheduleFromDate,
   describeSchedule,
+  effectiveDueDate,
   overdueDays,
   scheduleFromTemplate,
 } from "./recurring-schedule.ts";
@@ -49,6 +50,14 @@ test("overdueDays", () => {
   assert.equal(overdueDays("2026-12-05", "2026-12-01"), 0);
   assert.equal(overdueDays("2026-02-27", "2026-03-02"), 3);
   assert.equal(overdueDays("2026-10-24", "2026-10-26"), 2);
+});
+
+test("просрочка перенесённого платежа — от дня переноса", () => {
+  const overdue = (postponed_to: string | null) =>
+    overdueDays(effectiveDueDate({ due_date: "2026-12-05", postponed_to }), "2026-12-10");
+  assert.equal(overdue(null), 5);
+  assert.equal(overdue("2026-12-10"), 0);
+  assert.equal(overdue("2026-12-08"), 2);
 });
 
 test("defaultScheduleFromDate", () => {

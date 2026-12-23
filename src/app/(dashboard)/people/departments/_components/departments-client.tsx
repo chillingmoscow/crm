@@ -199,8 +199,7 @@ export function DepartmentsClient({
             <div className="min-w-0">
               <Link
                 href={`/people/departments/${d.id}`}
-                className="block truncate font-medium transition-colors duration-200 hover:text-brand"
-                data-tip={d.name}
+                className="block break-words font-medium transition-colors duration-200 hover:text-brand"
               >
                 {d.name}
               </Link>
@@ -226,9 +225,7 @@ export function DepartmentsClient({
         return name ? (
           <span className="flex min-w-0 items-center gap-1.5">
             <Crown className="size-3.5 shrink-0 text-amber-500" aria-hidden />
-            <span className="truncate" data-tip={name}>
-              {name}
-            </span>
+            <span className="min-w-0 break-words">{name}</span>
           </span>
         ) : (
           <span className="text-muted-foreground">—</span>

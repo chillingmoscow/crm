@@ -1,4 +1,5 @@
 import type { StatusTone } from "@/components/ui/status-badge";
+import { docNumber } from "../format/number.ts";
 import type { StockActCard } from "./acts/card.ts";
 import { actStatusView } from "./acts/form.ts";
 import { isPendingAct } from "./acts/pending.ts";
@@ -16,6 +17,18 @@ export type ActsView = "all" | "pending" | "mine";
 
 /** Строка журнала с актом Sheerly, если документ оформлен в приложении. */
 export type JournalRow = WriteoffRow & { act?: StockActCard; statusTone?: StatusTone };
+
+/** Имя строки журнала, пока Quick Resto не дал номер. */
+export const NO_NUMBER = "Без номера";
+
+/**
+ * Номер акта для показа: «№ АС3310», у акта из двух документов — «№ АС3310, № АС3311».
+ * `row.name` остаётся как есть: по нему акт ищут и сопоставляют с журналом.
+ */
+export function writeoffNumber(name: string): string {
+  if (!name || name === NO_NUMBER) return docNumber(null);
+  return name.split(", ").map(docNumber).join(", ");
+}
 
 /** Дата акта по календарю заведения. */
 function dayIn(value: string, timezone: string): string {
@@ -62,7 +75,7 @@ export function mergeActs(
     merged.push({
       id: `act:${act.id}`,
       date: dayIn(act.occurredAt, timezone),
-      name: act.qrNumbers.join(", ") || "Без номера",
+      name: act.qrNumbers.join(", ") || NO_NUMBER,
       operator: null,
       reason: act.reason ?? "—",
       store: "—",

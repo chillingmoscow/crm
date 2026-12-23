@@ -112,7 +112,7 @@ export function ResultsTopDifferences({
                 {entry.kind === "adjustment" ? (
                   // Строки в таблице у корректировки нет — ссылаться некуда.
                   <span
-                    className="min-w-0 flex-1 truncate text-sm"
+                    className="min-w-0 flex-1 break-words text-sm"
                     data-tip={entry.name}
                     data-tip-sub="Пересорт покрыл позицию товаром с другой себестоимостью, разница входит в недостачу"
                   >
@@ -126,7 +126,7 @@ export function ResultsTopDifferences({
                   data-tip={entry.name}
                   data-tip-sub="Показать строку в таблице"
                 >
-                  <span className="truncate">{entry.name}</span>
+                  <span className="min-w-0 break-words">{entry.name}</span>
                   <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-brand" />
                 </button>
                 )}

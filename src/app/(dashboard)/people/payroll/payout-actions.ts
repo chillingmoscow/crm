@@ -56,6 +56,8 @@ export type PayoutRowView = PlannedRow & {
   name: string;
   role: string;
   avatarUrl: string | null;
+  /** Цвет подразделения: круг под инициалами. */
+  tone: string | null;
   /** Сейчас на смене: точка на аватаре, чтобы выдавать деньги тому, кто в зале. */
   onShift: boolean;
   issued: number;
@@ -164,7 +166,7 @@ async function planView(s: PayrollScope, schedule: PayoutScheduleCode, firstCtx:
   const employees = new Map(ctx.data.employees.map((e) => [e.id, e]));
   const person = (id: string) => {
     const e = employees.get(id);
-    return { name: e?.name ?? "Сотрудник", role: e?.role_name ?? "", avatarUrl: e?.avatar_url ?? null, onShift: e?.on_shift ?? false };
+    return { name: e?.name ?? "Сотрудник", role: e?.role_name ?? "", avatarUrl: e?.avatar_url ?? null, tone: e?.department_color ?? null, onShift: e?.on_shift ?? false };
   };
   const rows: PayoutRowView[] = saved
     ? (await planRows(s, saved.id)).map((row) => {

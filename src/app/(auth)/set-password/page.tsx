@@ -1,13 +1,15 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/client";
-import { isRateLimited, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
+import { isRateLimited, linkFailure, RATE_LIMIT_MESSAGE } from "@/lib/auth/auth-errors";
 import { safeAuthRedirectPath } from "@/lib/auth/redirects";
+import { Button } from "@/components/ui/button";
 import { useAuthLeave } from "../_components/auth-shell";
-import { AuthLoading } from "../_components/auth-ui";
+import { AuthLoading, LinkCheckFailed, LinkExpired } from "../_components/auth-ui";
 import { NewPasswordForm } from "../_components/new-password-form";
 
 function mapSupabaseError(error: { message: string; status?: number; code?: string }) {
@@ -22,30 +24,33 @@ function mapSupabaseError(error: { message: string; status?: number; code?: stri
 function SetPasswordContent() {
   const searchParams = useSearchParams();
   const leave = useAuthLeave();
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [sessionReady, setSessionReady] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [link, setLink] = useState<"checking" | "ready" | "expired" | "retry">("checking");
   const [email, setEmail] = useState<string | null>(null);
+  const failed = searchParams.has("error");
 
-  // Сессию ставит /auth/confirm по ссылке из приглашения.
+  // Сессию ставит /auth/confirm по ссылке из приглашения. По устаревшей он
+  // возвращает сюда с `?error=`, даже если в браузере открыт чей-то вход.
   useEffect(() => {
+    if (failed) return;
     let mounted = true;
     const check = async () => {
       const supabase = createClient();
-      const { data } = await supabase.auth.getSession();
+      const { data, error } = await supabase.auth.getSession();
       if (!mounted) return;
-      if (data.session) {
-        setEmail(data.session.user.email ?? null);
-        setSessionReady(true);
+      if (error && linkFailure(error) === "retry") {
+        setLink("retry");
+        return;
       }
-      else setLinkError("Ссылка для приглашения недействительна или устарела.");
-      setChecking(false);
+      setEmail(data.session?.user.email ?? null);
+      setLink(data.session ? "ready" : "expired");
     };
-    void check();
+    void check().catch(() => {
+      if (mounted) setLink("retry");
+    });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [failed]);
 
   const save = async (password: string) => {
     const supabase = createClient();
@@ -57,15 +62,29 @@ function SetPasswordContent() {
     return null;
   };
 
-  if (checking) return <AuthLoading label="Проверяем приглашение" />;
+  if (failed || link === "expired") {
+    return (
+      <LinkExpired
+        title="Приглашение не открылось"
+        description="Ссылка устарела или уже использована. Попросите того, кто вас пригласил, отправить приглашение ещё раз: в разделе «Сотрудники»."
+      >
+        <p className="mb-6 text-sm text-muted-foreground">
+          Уже создали пароль? Тогда новая ссылка не нужна, просто войдите.
+        </p>
+        <Button asChild className="w-full">
+          <Link href="/login">Войти</Link>
+        </Button>
+      </LinkExpired>
+    );
+  }
+  if (link === "retry") return <LinkCheckFailed />;
+  if (link === "checking") return <AuthLoading label="Проверяем приглашение" />;
 
   return (
     <NewPasswordForm
       title="Создайте пароль"
       description="С ним вы будете входить в Sheerly."
       submitLabel="Продолжить"
-      ready={sessionReady}
-      error={linkError}
       email={email}
       onSave={save}
     />

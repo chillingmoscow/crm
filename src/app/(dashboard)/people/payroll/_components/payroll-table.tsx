@@ -25,8 +25,35 @@ import {
 } from "@/components/shared/table";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { hideEmptyColumns } from "@/lib/payroll/overview-view";
 
 const noHiddenColumns: string[] = [];
+
+/**
+ * Пустые столбцы, которые человек сам включил в настройке столбцов. Хранится отдельно от
+ * общей видимости: там «включён» стоит у всех столбцов сразу и выбора не показывает.
+ */
+function useShownEmptyColumns(tableId: string) {
+  const key = `sheerly.table.${tableId}.shown-empty`;
+  const [shown, setShown] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const saved: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+      setShown(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : []);
+    } catch {
+      setShown([]);
+    }
+  }, [key]);
+  const save = (next: string[]) => {
+    setShown(next);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Хранилище недоступно: выбор действует до перезагрузки.
+    }
+  };
+  return [shown, save] as const;
+}
 
 /** Чипы фильтров для ряда условий; `active` — выбран хотя бы один фильтр. */
 export type PayrollTableFilters = {
@@ -65,6 +92,7 @@ export function PayrollTable<T>({
   defaultSort = "employee",
   defaultSortDesc,
   hiddenColumns = noHiddenColumns,
+  emptyColumns = noHiddenColumns,
   toolbarTargetId,
   externalSearch,
   filters,
@@ -91,6 +119,8 @@ export function PayrollTable<T>({
   defaultSort?: string;
   defaultSortDesc?: boolean;
   hiddenColumns?: string[];
+  /** Столбцы без данных за период: скрыты, пока их не включили в настройке столбцов. */
+  emptyColumns?: string[];
   toolbarTargetId?: string;
   externalSearch?: { value: string; onChange: (value: string) => void };
   filters?: PayrollTableFilters;
@@ -127,12 +157,23 @@ export function PayrollTable<T>({
     () =>
       Object.keys(labels).map((id) => ({
         id,
-        defaultSize: id === "employee" ? 220 : 130,
+        defaultSize: id === "employee" ? 240 : 130,
         defaultVisible: !hiddenColumns.includes(id),
       })),
     [labels, hiddenColumns],
   );
   const st = useTableState({ tableId: id, columns: config });
+  const [shownEmpty, setShownEmpty] = useShownEmptyColumns(id);
+  const emptyKey = emptyColumns.join("|");
+  const columnVisibility = useMemo(
+    () => hideEmptyColumns(st.columnVisibility, emptyKey ? emptyKey.split("|") : [], shownEmpty),
+    [st.columnVisibility, emptyKey, shownEmpty],
+  );
+  const toggleColumn = (columnId: string, visible: boolean) => {
+    st.setColumnVisibility((old) => ({ ...old, [columnId]: visible }));
+    if (visible && emptyColumns.includes(columnId)) setShownEmpty([...new Set([...shownEmpty, columnId])]);
+    else if (!visible && shownEmpty.includes(columnId)) setShownEmpty(shownEmpty.filter((id) => id !== columnId));
+  };
   const [filtersOpen, setFiltersOpen] = useState(false);
   const searchValue = externalSearch?.value ?? st.search;
   const setSearch = (v: string) => {
@@ -226,7 +267,7 @@ export function PayrollTable<T>({
           ? [{ id: defaultSort, desc: defaultSortDesc ?? defaultSort === "date" }]
           : [],
       pagination: st.pagination,
-      columnVisibility: st.columnVisibility,
+      columnVisibility,
       columnOrder: selection ? ["select", ...st.columnOrder] : st.columnOrder,
       columnSizing: st.columnSizing,
       ...(selection ? { rowSelection: selection.value } : {}),
@@ -297,15 +338,16 @@ export function PayrollTable<T>({
                 canHide: c.id !== nameColumn,
                 width: c.getSize(),
               }))}
-              onVisibilityChange={(id, v) =>
-                table.getColumn(id)?.toggleVisibility(v)
-              }
+              onVisibilityChange={toggleColumn}
               onMoveColumn={(a, b) =>
                 st.setColumnOrder((old) =>
                   arrayMove(old, old.indexOf(a), old.indexOf(b)),
                 )
               }
-              onReset={st.resetColumns}
+              onReset={() => {
+                st.resetColumns();
+                setShownEmpty([]);
+              }}
             />
           ),
         }}
@@ -429,7 +471,7 @@ export function PayrollTable<T>({
     />
   );
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 [&>.motion-expand:first-child:not([data-open=true])+*]:!mt-0">
       {toolbarTargetId
         ? toolbarTarget
           ? createPortal(controls, toolbarTarget)

@@ -262,12 +262,14 @@ export function VenueDetailPage({
           </ProfileHeader>
 
           <Tabs value={tab} onValueChange={(v) => openTab(v as TabKey)}>
-            <ProfileTabsList>
+            {/* Семь вкладок: отступы уже обычных, чтобы ряд поместился рядом с
+                боковой панелью на экране 1440. На узком экране ряд листается. */}
+            <ProfileTabsList className="[&>button]:px-3">
               <TabsTrigger value="main">Основное</TabsTrigger>
               {available.tables && <TabsTrigger value="tables">Столы</TabsTrigger>}
               {available.payroll && <TabsTrigger value="payroll">Оплата труда</TabsTrigger>}
               {available.inventory && <TabsTrigger value="inventory">Инвентаризация</TabsTrigger>}
-              {available.workstations && <TabsTrigger value="workstations">Рабочие станции</TabsTrigger>}
+              {available.workstations && <TabsTrigger value="workstations">Станции</TabsTrigger>}
               {available.audit && <TabsTrigger value="audit">Журнал</TabsTrigger>}
               {available.danger && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
             </ProfileTabsList>

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImagePlus, Loader2, Package, Trash2 } from "lucide-react";
+import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ProductKindIcon } from "@/components/shared/stock-acts/product-kind";
 import { removeInventoryProductImage } from "@/app/(dashboard)/inventory/_actions/catalog";
 
 import { useCatalogPhotoUpload } from "./use-catalog-photo-upload";
@@ -29,6 +30,7 @@ export function NomenclaturePhotoDialog({
   onOpenChange,
   productId,
   name,
+  kind,
   imageUrl,
   canManage,
 }: {
@@ -36,6 +38,7 @@ export function NomenclaturePhotoDialog({
   onOpenChange: (open: boolean) => void;
   productId: string;
   name: string;
+  kind: string;
   imageUrl: string | null;
   canManage: boolean;
 }) {
@@ -71,7 +74,7 @@ export function NomenclaturePhotoDialog({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Фото позиции</DialogTitle>
-            <DialogDescription className="truncate">{name}</DialogDescription>
+            <DialogDescription className="break-words">{name}</DialogDescription>
           </DialogHeader>
           <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground">
             {imageUrl ? (
@@ -80,7 +83,7 @@ export function NomenclaturePhotoDialog({
               <img src={imageUrl} alt={name} className="size-full object-contain" />
             ) : (
               <div className="flex flex-col items-center gap-2 text-sm">
-                <Package className="size-8" aria-hidden />
+                <ProductKindIcon kind={kind} className="size-8" />
                 Фото пока нет
               </div>
             )}

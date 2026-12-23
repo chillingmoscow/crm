@@ -127,8 +127,8 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Сотрудник только с просмотром: видит, «Передал(а)» — отказ.
  perform pg_temp.as_user(current_setting('test.m'));
  if not pg_temp.shown(ra) then raise exception 'Viewer does not see the alert';end if;
- perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,ra,'hookah'),'Нет права менять брони');
- perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,true)',va,ra),'Нет права менять брони');
+ perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,ra,'hookah'),'Нет права менять резервы');
+ perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,true)',va,ra),'Нет права менять резервы');
 
  -- «Передал(а)» — пропадает; повтор не ошибка; одна строка подтверждения.
  perform pg_temp.as_user(current_setting('test.u'));

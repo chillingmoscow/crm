@@ -1,3 +1,4 @@
+import { formatAmount } from "../format/amount.ts";
 import { countRu } from "../format/plural.ts";
 import { formatClock } from "./time.ts";
 
@@ -120,7 +121,7 @@ export function clockIn(at: Date, tz: string): string {
 
 /** «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42»; гостей на кассе не указали — без них. */
 export function cashierText(o: { total: number; guests: number; openedAt: string; count?: number }, tz: string): string {
-  const money = `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(o.total))} ₽`;
+  const money = `${formatAmount(o.total, 0)}\u00a0₽`;
   const parts = ["Занят по кассе", ...((o.count ?? 1) > 1 ? [countRu(o.count!, "чек", "чека", "чеков")] : []), money];
   if (o.guests > 0) parts.push(countRu(o.guests, "гость", "гостя", "гостей"));
   parts.push(`с ${clockIn(new Date(o.openedAt), tz)}`);

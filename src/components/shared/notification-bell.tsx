@@ -57,6 +57,7 @@ import {
   type NotificationClock,
 } from "@/components/shared/notification-row";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
+import { pageLoaded } from "@/lib/page-loaded";
 import { stackNotifications } from "@/lib/notifications/stack";
 import { NotificationSettings } from "@/components/shared/notification-settings";
 import { useWorkstationMode } from "@/components/shared/workstation/workstation-mode";
@@ -234,6 +235,7 @@ export function NotificationBell({
       const {
         data: { user },
       } = await supabase.auth.getUser();
+      await pageLoaded();
       if (cancelled || !user) return;
 
       if (!servedInitial) await loadInitial("active");

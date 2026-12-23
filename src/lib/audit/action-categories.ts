@@ -143,11 +143,12 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // двигает (`payroll.payout_plan.handed_out` / `hand_out_cancelled`).
     ".handed_out",
     ".hand_out_cancelled",
-    // Акты из Sheerly: «Кто платит», отмена проведения, сбой отправки (`stock.acts.*`).
+    // Акты из Sheerly: «Кто платит», отмена проведения, сбой отправки и проведения (`stock.acts.*`).
     // `.created` и `.updated`, `.posted`, `.rejected`, `.deleted`, `_saved` уже выше.
     ".payer_set",
     ".unposted",
     ".send_failed",
+    ".post_failed",
   ],
   // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
   deleted: [".deleted", ".archived", ".cancelled", ".revoked"],

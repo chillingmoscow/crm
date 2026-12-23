@@ -20,7 +20,7 @@ export const PALETTE_ACTION_PERMISSIONS = {
   reservation: ["crm.view_reservations", "crm.manage_reservations"],
   // documents/writeoffs, documents/cooking и documents/processing: раздел и форма открыты тому, кто оформляет акты.
   writeoff: ["stock.create_acts"],
-  cooking: ["stock.create_acts"],
+  cooking: ["stock.create_cooking"],
   processing: ["stock.create_processing"],
   // people/staff/page.tsx: view_staff, панель — canInvite.
   casual: ["people.view_staff", "people.invite_staff"],

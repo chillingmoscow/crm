@@ -6,6 +6,8 @@ import {
   FilePlus2,
   ImagePlus,
   RotateCcw,
+  ShieldPlus,
+  ShieldX,
   Store,
   Trash2,
   Truck,
@@ -38,6 +40,17 @@ const KINDS: Record<string, { gen: string; dat: string; slug: string }> = {
     slug: "semi-products",
   },
 };
+
+/** Правило исключения: позиция или вся группа. */
+function exclusionTarget(e: AuditEvent) {
+  const name = String(e.details.name ?? "") || "без названия";
+  return (
+    <>
+      {e.details.target === "group" ? "группу " : "позицию "}
+      <strong className="font-medium">«{name}»</strong>
+    </>
+  );
+}
 
 function kindOf(e: AuditEvent) {
   return KINDS[String(e.details.kind ?? "")] ?? KINDS.ingredient;
@@ -208,6 +221,24 @@ export const catalogAuditSpecs: Record<string, AuditEventSpec> = {
           : ""}
     </>
   )),
+  "inventory.exclusion.created": spec(ShieldX, INFO, (e) => <>исключил(а) из инвентаризации {exclusionTarget(e)}</>),
+  "inventory.exclusion.deleted": {
+    ...spec(ShieldPlus, DANGER, (e) => <>убрал(а) из исключений инвентаризации {exclusionTarget(e)}</>),
+    buildDetails: (e) =>
+      e.details.reason ? (
+        <p className="text-xs text-muted-foreground">Основание: {String(e.details.reason)}</p>
+      ) : null,
+  },
+  "inventory.exclusion.applied": spec(ShieldX, INFO, () => <>применил(а) исключения к прошлым актам инвентаризации</>),
+  "inventory.exclusion.period_changed": {
+    ...spec(CalendarDays, INFO, () => <>изменил(а) дату, с которой исключения меняют акты инвентаризации</>),
+    buildDetails: (e) => (
+      <p className="text-xs text-muted-foreground">
+        {e.details.before ? formatAuditDate(e.details.before) : "Без ограничения"} →{" "}
+        {e.details.after ? formatAuditDate(e.details.after) : "Без ограничения"}
+      </p>
+    ),
+  },
   "inventory.document_date_updated": spec(
     CalendarDays,
     INFO,

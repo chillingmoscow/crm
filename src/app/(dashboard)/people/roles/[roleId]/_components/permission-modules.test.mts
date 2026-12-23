@@ -24,7 +24,7 @@ import { NAV_SECTIONS } from "../../../../../../components/shared/nav-sections.t
 const DB_PERMISSIONS: Record<string, string[]> = {
   "crm": ["crm.adjust_loyalty_balance", "crm.cancel_reservation", "crm.delete_reservations", "crm.manage_guests", "crm.manage_loyalty", "crm.manage_reservations", "crm.view_guest_details", "crm.view_guests", "crm.view_loyalty", "crm.view_reservations"],
   "finance": ["finance.create_transaction", "finance.delete_attachments", "finance.delete_bank_account", "finance.delete_category", "finance.delete_counterparty", "finance.delete_transaction", "finance.export", "finance.manage_bank_accounts", "finance.manage_categories", "finance.manage_counterparties", "finance.manage_posting_rules", "finance.update_any_transaction", "finance.update_transaction", "finance.upload_attachments", "finance.view_all_legal_entities", "finance.view_all_venues", "finance.view_attachments", "finance.view_bank_accounts", "finance.view_categories", "finance.view_counterparties", "finance.view_dashboard", "finance.view_transactions"],
-  "inventory_documents": ["inventory.adjust_results", "inventory.assign_writeoff_pool", "inventory.comment_results", "inventory.fill_assigned_documents", "inventory.finalize_results", "inventory.manage_documents", "inventory.post_deductions", "inventory.recount_documents", "inventory.use_ai_suggestions", "inventory.view_documents", "inventory.view_results", "stock.create_acts", "stock.create_processing", "stock.post_acts"],
+  "inventory_documents": ["inventory.adjust_results", "inventory.assign_writeoff_pool", "inventory.comment_results", "inventory.fill_assigned_documents", "inventory.finalize_results", "inventory.manage_documents", "inventory.post_deductions", "inventory.recount_documents", "inventory.use_ai_suggestions", "inventory.view_documents", "inventory.view_results", "stock.create_acts", "stock.create_cooking", "stock.create_processing", "stock.post_acts", "stock.post_cooking", "stock.post_processing"],
   "inventory_integration": ["inventory.sync_quickresto"],
   "inventory_products": ["inventory.manage_products", "inventory.view_products"],
   "inventory_scope": ["inventory.view_all_venues"],
@@ -165,7 +165,14 @@ test("раскладка по спецификации: своё у зарпла
     ["own", ["stock.create_acts"]],
     ["full", ["stock.create_acts", "stock.post_acts"]],
   ]);
-  assert.deepEqual(sub("processing").levels.map((l) => [l.id, [...l.codes]]), [["own", ["stock.create_processing"]]]);
+  assert.deepEqual(sub("cooking").levels.map((l) => [l.id, [...l.codes]]), [
+    ["own", ["stock.create_cooking"]],
+    ["full", ["stock.create_cooking", "stock.post_cooking"]],
+  ]);
+  assert.deepEqual(sub("processing").levels.map((l) => [l.id, [...l.codes]]), [
+    ["own", ["stock.create_processing"]],
+    ["full", ["stock.create_processing", "stock.post_processing"]],
+  ]);
 });
 
 test("опасные права — только на верхнем уровне, должности — отдельно от сотрудников", () => {

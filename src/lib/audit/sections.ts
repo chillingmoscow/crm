@@ -48,6 +48,8 @@ export const AUDIT_SECTIONS: { id: string; name: string }[] = [
   { id: "ingredient_group", name: "Группы номенклатуры" },
   { id: "store", name: "Склады" },
   { id: "inventory_document", name: "Акты инвентаризации" },
+  { id: "stock_act", name: "Акты списаний, приготовлений и переработки" },
+  { id: "inventory_exclusion", name: "Исключения из инвентаризации" },
   { id: "stock_writeoff_source", name: "Списания" },
   { id: "guest", name: "Гости" },
   { id: "integration", name: "Интеграции" },

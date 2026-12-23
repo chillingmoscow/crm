@@ -5,7 +5,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getHomeContext } from "@/lib/home/context";
-import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
+import { ACT_PERMISSIONS, ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
 import { getCachedPermissionChecker, getCachedUser } from "@/lib/supabase/server";
 import {
   loadActFormOptions,
@@ -24,8 +24,8 @@ export async function StockActsPage({ kind }: { kind: ActKind }) {
   if (!(await getCachedUser())) redirect("/login");
   const section = ACT_SECTION[kind];
   const can = await getCachedPermissionChecker();
-  const canCreate = can(kind === "processing" ? "stock.create_processing" : "stock.create_acts");
-  const canPost = can("stock.post_acts");
+  const canCreate = can(ACT_PERMISSIONS[kind].create);
+  const canPost = can(ACT_PERMISSIONS[kind].post);
   const ctx = canCreate || canPost ? await getHomeContext() : null;
   if (!ctx)
     return (

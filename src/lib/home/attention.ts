@@ -72,10 +72,10 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
-  // Акты из Sheerly ждут того, кто их проводит.
+  // Акты из Sheerly ждут того, кто проводит этот вид.
   stock_writeoffs: (can) => can("stock.post_acts"),
-  stock_cooking: (can) => can("stock.post_acts"),
-  stock_processing: (can) => can("stock.post_acts"),
+  stock_cooking: (can) => can("stock.post_cooking"),
+  stock_processing: (can) => can("stock.post_processing"),
   // Разносит тот, у кого есть право; журнал со списком — за `inventory.view_results`.
   writeoff_payers: (can) => can("inventory.assign_writeoff_pool") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),

@@ -155,6 +155,19 @@ export async function refreshInventoryDocumentResults(input: {
       };
     }
 
+    await writeInventoryResultEvent({
+      admin,
+      accountId: ctx.accountId,
+      userId: ctx.user.id,
+      documentId: document.id,
+      eventType: "results_refreshed",
+      message:
+        syncResult.skippedStaleDeletion > 0
+          ? "Обновил итоги из Quick Resto, список позиций пришёл неполным"
+          : "Обновил итоги из Quick Resto",
+      payload: { documentId: document.id, processed: Boolean(qrDocument.processed) },
+    });
+
     revalidatePath("/documents/inventory");
     revalidatePath(`/documents/inventory/${document.id}`);
     revalidatePath(`/documents/inventory/${document.id}/results`);

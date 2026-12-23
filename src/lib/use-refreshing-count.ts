@@ -3,20 +3,22 @@
 import { useEffect, useState } from "react";
 
 /**
- * Счётчик для бейджа меню: начальное число приходит с сервера (layout),
+ * Число (или набор чисел) для бейджей меню: начальное приходит с сервера (layout),
  * дальше перечитывается при возврате на вкладку и по событию окна `event`
- * (если экран сообщает об изменении). Образец — `useInboxCount`.
+ * (если экран сообщает об изменении). `off` — значение без права, постоянная ссылка.
+ * Образец — `useInboxCount`.
  */
-export function useRefreshingCount(
-  load: () => Promise<number>,
+export function useRefreshingValue<T>(
+  load: () => Promise<T>,
   enabled: boolean,
-  initialCount: number,
+  initialCount: T,
+  off: T,
   event?: string,
-): number {
+): T {
   const [count, setCount] = useState(initialCount);
 
   useEffect(() => {
-    setCount(enabled ? initialCount : 0);
+    setCount(enabled ? initialCount : off);
     if (!enabled) return;
     let cancelled = false;
     let request = 0;
@@ -42,7 +44,16 @@ export function useRefreshingCount(
       window.removeEventListener("focus", schedule);
       if (event) window.removeEventListener(event, schedule);
     };
-  }, [load, enabled, initialCount, event]);
+  }, [load, enabled, initialCount, off, event]);
 
-  return enabled ? count : 0;
+  return enabled ? count : off;
+}
+
+export function useRefreshingCount(
+  load: () => Promise<number>,
+  enabled: boolean,
+  initialCount: number,
+  event?: string,
+): number {
+  return useRefreshingValue(load, enabled, initialCount, 0, event);
 }

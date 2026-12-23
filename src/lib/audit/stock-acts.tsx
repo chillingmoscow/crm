@@ -31,6 +31,7 @@ const LOOK: Record<string, [LucideIcon, string]> = {
   "stock.acts.posted": [CheckCircle2, SUCCESS],
   "stock.acts.unposted": [RotateCcw, WARNING],
   "stock.acts.send_failed": [TriangleAlert, WARNING],
+  "stock.acts.post_failed": [TriangleAlert, WARNING],
   "stock.acts.settings_saved": [Settings2, INFO],
 };
 

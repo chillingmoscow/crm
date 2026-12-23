@@ -363,23 +363,41 @@ const DOCUMENTS: PermissionGroupDef = {
     },
     { id: "supplies", label: "Приходные накладные", levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
     {
-      // Один подраздел на два пункта меню: право оформлять у списания и приготовления общее.
       id: "writeoffs",
-      label: "Акты списаний и приготовлений",
+      label: "Акты списаний",
       note: "Журнал списаний открывается правом «Акты инвентаризации: Своё»",
       levels: levels(
         { id: "own", description: "Оформляет свои акты, до проведения меняет и удаляет их", add: ["stock.create_acts"] },
         {
           id: "full",
-          description: "Проводит, отклоняет и отменяет акты всей команды, включая переработку",
+          description: "Проводит, отклоняет и отменяет списания всей команды",
           add: ["stock.post_acts"],
+        },
+      ),
+    },
+    {
+      id: "cooking",
+      label: "Акты приготовлений",
+      levels: levels(
+        { id: "own", description: "Оформляет свои акты, до проведения меняет и удаляет их", add: ["stock.create_cooking"] },
+        {
+          id: "full",
+          description: "Проводит, отклоняет и отменяет приготовления всей команды",
+          add: ["stock.post_cooking"],
         },
       ),
     },
     {
       id: "processing",
       label: "Акты переработки",
-      levels: levels({ id: "own", description: "Оформляет переработку: свои акты проводятся сразу", add: ["stock.create_processing"] }),
+      levels: levels(
+        { id: "own", description: "Оформляет переработку: свои акты проводятся сразу", add: ["stock.create_processing"] },
+        {
+          id: "full",
+          description: "Видит переработки всей команды, отменяет, исправляет и проводит их",
+          add: ["stock.post_processing"],
+        },
+      ),
     },
   ],
 };

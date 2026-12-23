@@ -1,7 +1,11 @@
-// Фразы журнала актов из Sheerly (`stock.acts.*`, миграции 526 и 533 и src/lib/stock/acts/runtime.ts).
+// Фразы журнала актов из Sheerly (`stock.acts.*`, миграции 526, 533, 537 и src/lib/stock/acts/runtime.ts).
+// Номер, позиции, причину и комментарий записи несут с 537; у более старых — только «Позиций: N».
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет stock-acts.tsx.
 // Автора действия ставит лента перед фразой («Система» для событий без автора); «(а)» согласует
 // с полом автора gender.ts.
+
+import { docNumber } from "../format/number.ts";
+import { formatComponentQuantity } from "../stock/acts/form.ts";
 
 export const STOCK_ACT_VERBS = [
   "created",
@@ -12,6 +16,7 @@ export const STOCK_ACT_VERBS = [
   "posted",
   "unposted",
   "send_failed",
+  "post_failed",
   "settings_saved",
 ] as const;
 export type StockActVerb = (typeof STOCK_ACT_VERBS)[number];
@@ -39,6 +44,81 @@ function plural(n: number, one: string, few: string, many: string): string {
   return many;
 }
 
+/** Позиций в записи журнала: переработка переносит по 30–40, вся лента уехала бы вниз. */
+const SHOWN_ITEMS = 8;
+
+type Item = { name: string; quantity: number; unit: string | null };
+
+function itemsOf(v: unknown): Item[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((raw) => {
+    const i = (raw ?? {}) as Record<string, unknown>;
+    return str(i.name) ? [{ name: str(i.name), quantity: Number(i.quantity), unit: str(i.unit) || null }] : [];
+  });
+}
+
+const amount = (i: Item) => formatComponentQuantity(i.quantity, i.unit);
+
+function capped(lines: string[]): string[] {
+  if (lines.length <= SHOWN_ITEMS) return lines;
+  const rest = lines.length - SHOWN_ITEMS;
+  return [...lines.slice(0, SHOWN_ITEMS), `И ещё ${rest} ${plural(rest, "позиция", "позиции", "позиций")}`];
+}
+
+/** «2026-12-23 18:05» (часы заведения) → «23.12.2026, 18:05». */
+function wallDate(v: unknown): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(str(v));
+  return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]}` : "";
+}
+
+/** Содержимое акта: дата, причина, комментарий, позиции. */
+function contents(d: Record<string, unknown>): string[] {
+  const items = itemsOf(d.items);
+  if (items.length === 0) return Number(d.lines) > 0 ? [`Позиций: ${Number(d.lines)}`] : [];
+  const field = (label: string, value: string) => (value ? [`${label}: ${value}`] : []);
+  return [
+    ...field("Дата акта", wallDate(d.occurredAt)),
+    ...field("Причина", str(d.reasonTitle)),
+    ...field("Комментарий", str(d.comment)),
+    ...capped(items.map((i) => `${i.name} — ${amount(i)}`)),
+  ];
+}
+
+/** Что поменяла правка; без прежнего содержимого (записи до 537) — нынешнее. */
+function edits(d: Record<string, unknown>): string[] {
+  if (!d.before || typeof d.before !== "object") return contents(d);
+  const was = d.before as Record<string, unknown>;
+  const field = (label: string, b: string, a: string) => (a === b ? [] : [`${label}: ${b || "—"} → ${a || "—"}`]);
+  // Одна позиция может стоять в акте дважды: сравниваем по порядку среди одноимённых.
+  const keyed = (list: Item[]) => {
+    const seen = new Map<string, number>();
+    return new Map(
+      list.map((i) => {
+        const n = seen.get(i.name) ?? 0;
+        seen.set(i.name, n + 1);
+        return [`${i.name}\u0000${n}`, i] as const;
+      }),
+    );
+  };
+  const before = keyed(itemsOf(was.items));
+  const after = keyed(itemsOf(d.items));
+  const items: string[] = [];
+  for (const [key, i] of after) {
+    const old = before.get(key);
+    if (!old) items.push(`Добавлено: ${i.name} — ${amount(i)}`);
+    else if (amount(old) !== amount(i)) items.push(`${i.name}: ${amount(old)} → ${amount(i)}`);
+  }
+  for (const [key, i] of before) if (!after.has(key)) items.push(`Убрано: ${i.name} — ${amount(i)}`);
+  const lines = [
+    ...field("Дата акта", wallDate(was.occurredAt), wallDate(d.occurredAt)),
+    ...field("Причина", str(was.reasonTitle), str(d.reasonTitle)),
+    ...field("Комментарий", str(was.comment), str(d.comment)),
+    ...field("Фото", String(Number(was.photos) || 0), String(Number(d.photos) || 0)),
+    ...capped(items),
+  ];
+  return lines.length > 0 ? lines : ["Содержимое не изменилось"];
+}
+
 function reasonsChanged(before: unknown, after: unknown): number {
   const map = (v: unknown) => {
     const list = Array.isArray(v) ? v : [];
@@ -52,25 +132,31 @@ function reasonsChanged(before: unknown, after: unknown): number {
 }
 
 export function stockActPhrase(code: string, d: Record<string, unknown>): StockActPhrase {
-  const [noun, genitive] = KINDS[str(d.kind)] ?? KINDS.writeoff;
+  const number = str(d.number) ? ` ${docNumber(str(d.number))}` : "";
+  const [noun, genitive] = (KINDS[str(d.kind)] ?? KINDS.writeoff).map((name) => name + number);
   const text = (t: string, lines: string[] = []): StockActPhrase => ({ text: t, lines });
-  const lineCount = Number(d.lines);
-  const positions = lineCount > 0 ? [`Позиций: ${lineCount}`] : [];
 
   switch (code) {
     case "stock.acts.created":
-      return text(`оформил(а) ${noun}`, positions);
+      return text(`оформил(а) ${noun}`, contents(d));
     case "stock.acts.updated":
-      return text(`изменил(а) ${noun} до проведения`, positions);
+      return str(d.source) === "quickresto"
+        ? text(`заметил(а), что черновик ${genitive} удалён в Quick Resto, отправим его ещё раз`)
+        : text(`изменил(а) ${noun} до проведения`, edits(d));
     case "stock.acts.deleted":
       return text(
         str(d.source) === "quickresto"
           ? `заметил(а), что черновик ${genitive} удалён в Quick Resto`
           : `удалил(а) ${noun} до проведения`,
+        contents(d),
       );
     case "stock.acts.rejected": {
       const reason = str(d.reason);
-      return text(`отклонил(а) ${noun}`, reason ? [`Причина: ${reason}`] : []);
+      return text(`отклонил(а) ${noun}`, [
+        ...(reason ? [`Причина: ${reason}`] : []),
+        // Причина списания рядом с причиной отказа путала бы — здесь только позиции.
+        ...contents({ items: d.items }),
+      ]);
     }
     case "stock.acts.payer_set": {
       const before = str(d.before);
@@ -80,8 +166,8 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
     }
     case "stock.acts.posted": {
       const payer = str(d.payer);
-      if (str(d.source) === "quickresto") return text(`заметил(а), что ${noun} проведён в Quick Resto`);
-      return text(`провёл(а) ${noun}`, payer ? [`Кто платит: ${payer}`] : []);
+      if (str(d.source) === "quickresto") return text(`заметил(а), что ${noun} проведён в Quick Resto`, contents(d));
+      return text(`провёл(а) ${noun}`, [...(payer ? [`Кто платит: ${payer}`] : []), ...contents(d)]);
     }
     case "stock.acts.unposted":
       return text(
@@ -92,6 +178,13 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
     case "stock.acts.send_failed": {
       const error = str(d.error);
       return text(`не смог(ла) отправить ${noun} в Quick Resto, отправим ещё раз`, error ? [`Ответ: ${error}`] : []);
+    }
+    case "stock.acts.post_failed": {
+      const error = str(d.error);
+      return text(
+        d.stage === "posted" ? `не смог(ла) отменить проведение ${genitive}` : `не смог(ла) провести ${noun}`,
+        [...(error ? [`Ответ: ${error}`] : []), ...contents({ items: d.items })],
+      );
     }
     case "stock.acts.settings_saved": {
       const before = (d.before ?? {}) as Record<string, unknown>;

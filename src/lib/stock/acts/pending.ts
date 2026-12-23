@@ -8,6 +8,11 @@ import type { ActKind } from "./form.ts";
 export const PENDING_ACT_STATUSES = ["saved", "send_failed", "send_unknown", "pending", "posting"] as const;
 
 export type PendingActs = { count: number; oldestAt: string | null };
+/** Ждут проведения по видам — бейджи меню. */
+export type PendingActCounts = Record<ActKind, number>;
+export const NO_PENDING_ACTS: PendingActCounts = { writeoff: 0, cooking: 0, processing: 0 };
+/** Событие окна: акты перечитаны после действия — бейджи меню перечитывают свои числа. */
+export const STOCK_ACTS_CHANGED_EVENT = "stock-acts:changed";
 
 export function isPendingAct(status: string): boolean {
   return (PENDING_ACT_STATUSES as readonly string[]).includes(status);
@@ -15,8 +20,8 @@ export function isPendingAct(status: string): boolean {
 
 /**
  * Сколько актов вида ждут проведения и когда оформлен самый старый — для плашек раздела и
- * главной. Читается под RLS: все акты заведения видит только тот, кто проводит, поэтому
- * право `stock.post_acts` проверяет вызывающий.
+ * главной, отметок в меню. Читается под RLS: все акты вида видит только тот, кто его проводит,
+ * поэтому право (`ACT_PERMISSIONS[kind].post`) проверяет вызывающий.
  */
 export async function readPendingActs(db: LooseDb, venueId: string, kind: ActKind): Promise<PendingActs> {
   const r = await db

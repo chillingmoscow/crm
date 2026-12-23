@@ -4,6 +4,7 @@
 // (на товар и на группу), ретро-применение правил, ещё не применённых к актам.
 
 import { revalidatePath } from "next/cache";
+import { writeAuditEvent } from "@/lib/audit/write";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCachedPermissionChecker } from "@/lib/supabase/server";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
@@ -373,6 +374,16 @@ export async function addExclusionRule(input: {
       if (legacyError) throw new Error(legacyError.message);
     }
 
+    await writeAuditEvent({
+      accountId,
+      venueId: ctx.venueId,
+      userId,
+      actionCode: "inventory.exclusion.created",
+      entityType: "inventory_exclusion",
+      entityId: rule.id,
+      details: { name, target: input.kind },
+    });
+
     const notice = await runRetro(
       () => applyExclusionRuleRetro({ admin, accountId, userId, ruleId: rule.id, mode: "apply" }),
       "В прошлых актах правило не применено",
@@ -400,10 +411,10 @@ export async function removeExclusionRule(input: {
   const admin = asLooseDb(createAdminClient());
   try {
     const { data: rule } = await admin
-      .from<{ id: string; target_kind: "product" | "group" | "legacy_name"; status: string }>(
+      .from<{ id: string; target_kind: "product" | "group" | "legacy_name"; status: string; product_name: string | null }>(
         "inventory_result_exclusion_rules",
       )
-      .select("id, target_kind, status")
+      .select("id, target_kind, status, product_name")
       .eq("id", input.ruleId)
       .eq("account_id", accountId)
       .maybeSingle();
@@ -420,6 +431,15 @@ export async function removeExclusionRule(input: {
       .eq("id", rule.id)
       .eq("account_id", accountId);
     if (updateError) throw new Error(updateError.message);
+    await writeAuditEvent({
+      accountId,
+      venueId: ctx.venueId,
+      userId,
+      actionCode: "inventory.exclusion.deleted",
+      entityType: "inventory_exclusion",
+      entityId: rule.id,
+      details: { name: rule.product_name, target: rule.target_kind, reason },
+    });
 
     let notice: string | null = null;
     if (rule.target_kind !== "legacy_name") {
@@ -470,6 +490,15 @@ export async function applyPendingExclusionRules(): Promise<{ error: string | nu
       mode: "apply",
       removeRuleIds,
     });
+    await writeAuditEvent({
+      accountId: ctx.accountId,
+      venueId: ctx.venueId,
+      userId: ctx.user.id,
+      actionCode: "inventory.exclusion.applied",
+      entityType: "inventory_exclusion",
+      entityId: null,
+      details: { applied: ruleIds.length, removed: removeRuleIds.length },
+    });
     revalidateVenueSettings();
     return { error: null, notice: result.notice };
   } catch (error) {
@@ -499,6 +528,12 @@ export async function setInventoryExclusionsFrom(input: {
 
   const admin = asLooseDb(createAdminClient());
   try {
+    const { data: was } = await admin
+      .from<{ inventory_exclusions_from: string | null }>("venues")
+      .select("inventory_exclusions_from")
+      .eq("id", input.venueId)
+      .eq("account_id", ctx.accountId)
+      .maybeSingle();
     const { data, error } = await admin
       .from<Array<{ id: string }>>("venues")
       .update({ inventory_exclusions_from: from })
@@ -507,6 +542,18 @@ export async function setInventoryExclusionsFrom(input: {
       .select("id");
     if (error) throw new Error(error.message);
     if (!data || data.length === 0) throw new Error("Заведение не найдено");
+    const before = was?.inventory_exclusions_from ?? null;
+    if (before !== from) {
+      await writeAuditEvent({
+        accountId: ctx.accountId,
+        venueId: input.venueId,
+        userId: ctx.user.id,
+        actionCode: "inventory.exclusion.period_changed",
+        entityType: "venue",
+        entityId: input.venueId,
+        details: { before, after: from },
+      });
+    }
     revalidateVenueSettings();
     return { error: null, from };
   } catch (error) {

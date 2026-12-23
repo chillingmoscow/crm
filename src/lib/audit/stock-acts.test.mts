@@ -9,7 +9,7 @@ import { auditModuleOf } from "./modules.ts";
 import { STOCK_ACT_AUDIT_CODES, stockActPhrase } from "./stock-acts-text.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql"]
+const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql", "537_stock_act_rights_and_journal.sql"]
   .map((name) => readFileSync(join(root, "supabase/migrations", name), "utf8"))
   .join("\n");
 
@@ -21,7 +21,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("у каждого кода stock.acts.* из миграций 526, 533 и кода приложения есть фраза, и наоборот", () => {
+test("у каждого кода stock.acts.* из миграций 526, 533, 537 и кода приложения есть фраза, и наоборот", () => {
   const used = new Set<string>(SQL.match(/'stock\.acts\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
   for (const file of sourceFiles(join(root, "src/lib/stock/acts"))) {
     if (file.endsWith(".test.mts")) continue;
@@ -72,4 +72,43 @@ test("фразы", () => {
   );
   assert.equal(stockActPhrase("stock.acts.posted", { kind: "processing" }).text, "провёл(а) акт переработки");
   assert.equal(stockActPhrase("stock.acts.created", {}).text, "оформил(а) акт списания");
+});
+
+test("содержимое акта: номер, дата, причина, позиции в граммах, длинный список сокращён", () => {
+  const items = [{ name: "Лимон", quantity: 0.2, unit: "кг" }, { name: "Бокал", quantity: 2, unit: "шт" }];
+  const d = { kind: "writeoff", number: "АС3310", occurredAt: "2026-12-23 18:05", reasonTitle: "Порча", comment: "Упал", items };
+  assert.deepEqual(stockActPhrase("stock.acts.created", d), {
+    text: "оформил(а) акт списания №\u00a0АС3310",
+    lines: ["Дата акта: 23.12.2026, 18:05", "Причина: Порча", "Комментарий: Упал", "Лимон — 200 г", "Бокал — 2 шт"],
+  });
+  assert.deepEqual(stockActPhrase("stock.acts.rejected", { ...d, reason: "не та позиция" }).lines, [
+    "Причина: не та позиция", "Лимон — 200 г", "Бокал — 2 шт",
+  ]);
+  const many = Array.from({ length: 10 }, (_, i) => ({ name: `Табак ${i}`, quantity: 1, unit: "шт" }));
+  const { lines } = stockActPhrase("stock.acts.created", { kind: "processing", items: many });
+  assert.equal(lines.length, 9);
+  assert.equal(lines.at(-1), "И ещё 2 позиции");
+});
+
+test("правка: видно, что было и что стало", () => {
+  const before = {
+    occurredAt: "2026-12-23 18:05", reasonTitle: "Порча",
+    items: [{ name: "Лимон", quantity: 0.2, unit: "кг" }, { name: "Мята", quantity: 1, unit: "шт" }],
+  };
+  const after = {
+    kind: "writeoff", occurredAt: "2026-12-23 18:05", reasonTitle: "Бой", comment: "Уточнил", photos: 1,
+    items: [{ name: "Лимон", quantity: 0.3, unit: "кг" }, { name: "Бокал", quantity: 2, unit: "шт" }],
+  };
+  assert.deepEqual(stockActPhrase("stock.acts.updated", { ...after, before }).lines, [
+    "Причина: Порча → Бой", "Комментарий: — → Уточнил", "Фото: 0 → 1",
+    "Лимон: 200 г → 300 г", "Добавлено: Бокал — 2 шт", "Убрано: Мята — 1 шт",
+  ]);
+  assert.deepEqual(stockActPhrase("stock.acts.updated", { ...before, before }).lines, ["Содержимое не изменилось"]);
+});
+
+test("сбой проведения и его отмены", () => {
+  assert.deepEqual(stockActPhrase("stock.acts.post_failed", { kind: "cooking", stage: "posting", error: "Нет связи" }), {
+    text: "не смог(ла) провести акт приготовления", lines: ["Ответ: Нет связи"],
+  });
+  assert.equal(stockActPhrase("stock.acts.post_failed", { kind: "writeoff", stage: "posted" }).text, "не смог(ла) отменить проведение акта списания");
 });

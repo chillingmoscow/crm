@@ -32,7 +32,8 @@ $f$;
 -- Набор станции (455 + 463 + 497) и коды, которые проверяем.
 create function pg_temp.set_codes() returns text[] language sql as $f$
  select array['crm.cancel_reservation','crm.delete_reservations','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
-  'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review']
+  'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review',
+  'stock.create_acts','stock.create_processing']
 $f$;
 -- Коды crm.* из набора станции (455).
 create function pg_temp.crm_codes() returns text[] language sql as $f$
@@ -43,7 +44,7 @@ create function pg_temp.granted() returns text[] language sql as $f$
  select coalesce(array_agg(code order by code),'{}') from public.permissions where public.has_permission(code)
 $f$;
 
--- Реестр: набор станции ровно из 12 кодов, право доступа выдано системной роли владельца.
+-- Реестр: набор станции ровно из 14 кодов, право доступа выдано системной роли владельца.
 do $$begin
  perform pg_temp.ok((select array_agg(code order by code) from public.permissions where station_only)=pg_temp.set_codes(),
   'station set: '||(select array_agg(code order by code) from public.permissions where station_only)::text);

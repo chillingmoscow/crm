@@ -30,3 +30,13 @@ test("всё заполнено или медкнижка не нужна — п
   assert.deepEqual(run({ required: true, present: true, validUntil: null }), []);
   assert.deepEqual(run({ required: false, present: false, validUntil: null }), []);
 });
+
+test("вход через Telegram настроен — пункт зовёт подключить, а не вписать число", () => {
+  const list = (telegramLogin: boolean) =>
+    myTodos({ ...full, telegram_id: null }, { required: false, present: false, validUntil: null }, "2026-12-10", "2027-01-09", telegramLogin);
+  const [todo] = list(true);
+  assert.equal(todo.title, "Укажите Telegram ID");
+  assert.equal(todo.detail, "Подключите Telegram — вас пригласят в чаты");
+  assert.equal(todo.href, "/profile");
+  assert.equal(list(false)[0].detail, "Чтобы вас пригласили в рабочие чаты");
+});

@@ -198,6 +198,8 @@ interface Props {
   firedAt: string | null;
   firedReason: string | null;
   isMe: boolean;
+  /** Своя карточка, и вход через Telegram настроен: ID меняют кнопкой в профиле. */
+  telegramByButton: boolean;
   /** Сотрудник — владелец аккаунта: уволить его нельзя. */
   isAccountOwner: boolean;
   importedFromQuickResto: boolean;
@@ -361,6 +363,7 @@ export function StaffDetailPage({
   firedAt,
   firedReason,
   isMe,
+  telegramByButton,
   isAccountOwner,
   importedFromQuickResto,
   joinedAt,
@@ -568,7 +571,7 @@ export function StaffDetailPage({
 
   // Telegram ID правит тот, кто редактирует сотрудников, и после регистрации:
   // по нему бот убирает человека из чатов.
-  const canEditTelegram = canEdit;
+  const canEditTelegram = canEdit && !telegramByButton;
 
   // «Опасная зона» показывается, только когда увольнение доступно: уволенного
   // уволить нельзя, себя тоже, владельца аккаунта — тоже (база откажет).
@@ -1621,6 +1624,12 @@ export function StaffDetailPage({
                         field
                       );
                     })()}
+                    {telegramByButton ? (
+                      <p className="text-xs text-muted-foreground">
+                        Свой Telegram подключают кнопкой в{" "}
+                        <Link href="/profile" className="text-brand underline">профиле</Link>
+                      </p>
+                    ) : null}
                     {dirtyFields.telegram_id && profile.telegram_id ? (
                       <p className="text-xs text-muted-foreground">
                         После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}

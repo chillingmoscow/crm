@@ -148,6 +148,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".payer_set",
     ".unposted",
     ".send_failed",
+    // Сотрудник подключил свой Telegram кнопкой (`staff.telegram.connected`).
+    ".connected",
   ],
   // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
   deleted: [".deleted", ".archived", ".cancelled", ".revoked"],

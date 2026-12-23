@@ -70,3 +70,7 @@ test("сохранённые настройки разделов — «Изме�
   assert.ok(matches("changed", "crm.guest.rules_saved"));
   assert.ok(matches("changed", "finance.settlement.settings_saved"));
 });
+
+test("сотрудник подключил Telegram — «Изменение»", () => {
+  assert.ok(matches("changed", "staff.telegram.connected"));
+});

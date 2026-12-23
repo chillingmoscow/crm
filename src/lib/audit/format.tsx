@@ -850,6 +850,18 @@ const SPECS: Record<string, AuditEventSpec> = {
       </>
     ),
   },
+  "staff.telegram.connected": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) =>
+      e.details.before && e.details.before !== e.details.after ? <>сменил(а) свой Telegram</> : <>подключил(а) свой Telegram</>,
+    buildDetails: (e) => (
+      <p className="text-xs text-muted-foreground">
+        Telegram ID {String(e.details.after ?? "")}
+        {e.details.before && e.details.before !== e.details.after ? `, прежний ${String(e.details.before)}` : ""}
+      </p>
+    ),
+  },
   "staff.extra_phones.updated": {
     icon: Send,
     iconClass: "text-brand bg-brand/10",

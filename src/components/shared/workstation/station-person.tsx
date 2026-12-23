@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { LogOut, MonitorSmartphone, Sparkles, UserCheck } from "lucide-react";
+import { LogOut, MonitorSmartphone, Send, Sparkles, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
@@ -129,6 +129,43 @@ export function StationSidebarNews({ collapsed }: { collapsed: boolean }) {
         <Sparkles className="size-4" />
         Что нового
       </Button>
+    </div>
+  );
+}
+
+/**
+ * «Подключите Telegram с телефона» — над подвалом (его высота не меняется), тому,
+ * у кого Telegram не подключён. Не кнопка: на общем компьютере его не подключают.
+ */
+export function StationTelegramReminder({ collapsed }: { collapsed: boolean }) {
+  const station = useWorkstationInfo();
+  if (!station?.remindTelegram) return null;
+  const title = "Подключите Telegram с телефона";
+  const hint = "Кнопка есть в вашем профиле";
+  if (collapsed) {
+    return (
+      <div className="flex justify-center pb-2">
+        <IconTooltip label={title} description={hint} side="right">
+          <div
+            role="img"
+            aria-label={`${title}. ${hint}`}
+            className="flex size-10 items-center justify-center rounded-md bg-brand/10 text-brand"
+          >
+            <Send className="size-[18px]" />
+          </div>
+        </IconTooltip>
+      </div>
+    );
+  }
+  return (
+    <div className="px-2 pb-2">
+      <div className="flex items-start gap-2 rounded-md bg-brand/10 px-3 py-2">
+        <Send className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium leading-tight">{title}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>
+        </div>
+      </div>
     </div>
   );
 }

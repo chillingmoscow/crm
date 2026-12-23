@@ -41,6 +41,7 @@ import { countCertificateAlerts } from "@/lib/finance/certificates-actions";
 import { countActsInWork } from "@/lib/inventory/acts-in-work";
 import { enabledHomeBlocks } from "@/lib/workstation/home-blocks";
 import { stationTipFeatures } from "@/lib/workstation/tips";
+import { loadTelegramGate } from "@/lib/telegram-login/gate-state";
 
 export default async function DashboardLayout({
   children,
@@ -167,7 +168,7 @@ export default async function DashboardLayout({
   const supabaseUntyped = supabase as unknown as {
     rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown }>;
   };
-  const [accountId, userPermissions, attentionRes, candidateCountRes, inboxCount, certificateAlertCount, actsInWorkCount] = await Promise.all([
+  const [accountId, userPermissions, attentionRes, candidateCountRes, inboxCount, certificateAlertCount, actsInWorkCount, telegramGate] = await Promise.all([
     getCachedActiveAccountId(),
     getCachedPermissions(),
     supabaseUntyped.rpc("count_venue_staff_attention", { p_venue_id: activeVenueId }),
@@ -184,7 +185,12 @@ export default async function DashboardLayout({
     ),
     // Бейдж «Акты инвентаризации»: акты заведения в работе (права — внутри).
     countActsInWork(activeVenueId).catch(() => 0),
+    // Здесь, а не раньше: роли по приглашению к этому месту уже выданы.
+    loadTelegramGate(user.id),
   ]);
+  // «Требовать подключение Telegram»: без него — только экран подключения.
+  if (telegramGate.clientId) redirect("/connect-telegram");
+
   let accountName: string | null = null;
   // KB-поиск (Cmd+K) поднят на dashboard-layout, чтобы работать из
   // любого раздела. aiAskEnabled — та же логика, что была в
@@ -255,6 +261,7 @@ export default async function DashboardLayout({
         userName: workstation.userName || userName,
         avatarUrl: profile?.avatar_url ?? null,
         userId: user.id,
+        remindTelegram: telegramGate.remindOnStation,
       }
     : null;
 

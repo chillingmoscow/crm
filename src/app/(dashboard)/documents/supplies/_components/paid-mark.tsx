@@ -159,7 +159,7 @@ export function PaidMark({
 
   return (
     <DrawerSection
-      title="Отметка об оплате"
+      title="Оплата"
       actions={
         canMark && !checking && !row.missing ? (
           <Button size="sm" variant="outline" className="gap-2" onClick={() => void open(data.paid ? "unmark" : "mark")}>

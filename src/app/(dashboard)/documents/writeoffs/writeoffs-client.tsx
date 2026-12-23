@@ -1202,7 +1202,13 @@ export function WriteoffsClient({
                   r.act?.author.name,
                 ],
                 status: <StatusBadge tone={r.statusTone ?? writeoffStatusTone(r.status)}>{r.status}</StatusBadge>,
-                badges: r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null,
+                badges:
+                  r.poolState === "unassigned" || r.issues.length > 0 ? (
+                    <>
+                      {r.poolState === "unassigned" ? <StatusBadge tone="warning">{r.pool}</StatusBadge> : null}
+                      {r.issues.length > 0 ? <StatusBadge tone="warning">Нужна сверка</StatusBadge> : null}
+                    </>
+                  ) : null,
               }),
               selection: selectable ? (
                 <label className="flex min-h-10 items-center gap-3 text-sm text-muted-foreground">

@@ -1,5 +1,5 @@
 "use client";
-import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { formatDayMonthShort, formatWeekdayDayMonth } from "@/lib/format/date";
 import { useMemo, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -104,6 +104,7 @@ export function PayrollTable<T>({
   rowMenu,
   mobileRow,
   mobileDate,
+  canOpen,
   emptyText = "Нет записей за выбранный период",
 }: {
   id: string;
@@ -137,8 +138,13 @@ export function PayrollTable<T>({
   rowMenu?: (row: T) => ReactNode;
   /** Строка на телефоне (`DataTable` → `mobile.row`). */
   mobileRow?: (row: T) => TableMobileRowContent;
-  /** Дата строки: на телефоне, пока список по дате, она уходит в заголовок группы. */
+  /**
+   * Дата строки в поясе заведения, «ГГГГ-ММ-ДД». На телефоне, пока список по
+   * дате, она стоит в заголовке группы, а при другой сортировке — в самой строке.
+   */
   mobileDate?: (row: T) => string;
+  /** `false` — строке нечего открывать (`onRow` её пропускает): на телефоне она раскрывается на месте. */
+  canOpen?: (row: T) => boolean;
   emptyText?: string;
 }) {
   const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(null);
@@ -384,6 +390,7 @@ export function PayrollTable<T>({
     return ok;
   };
   const menuItems = menuRow && rowMenu ? rowMenu(menuRow) : null;
+  const byDate = (st.sorting[0]?.id ?? defaultSort) === "date";
   const dataTable = (
     <DataTable
       table={table}
@@ -422,9 +429,16 @@ export function PayrollTable<T>({
       empty={emptyText}
       totals={totals?.(visibleRows)}
       mobile={{
-        row: mobileRow,
+        row:
+          mobileRow && mobileDate && !byDate
+            ? (row) => {
+                const content = mobileRow(row);
+                return { ...content, meta: [formatDayMonthShort(mobileDate(row)), ...(content.meta ?? [])] };
+              }
+            : mobileRow,
+        canOpen,
         groups:
-          mobileDate && (st.sorting[0]?.id ?? defaultSort) === "date"
+          mobileDate && byDate
             ? {
                 key: (row) => mobileDate(row).slice(0, 10),
                 header: (groupRows) => (

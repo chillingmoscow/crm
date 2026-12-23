@@ -10,6 +10,16 @@ export type ShiftMate = {
   sameRole: boolean;
 };
 
+type Span = { startsAt: string; endsAt: string };
+
+/**
+ * Работают ли в одно время. Смены встык не считаются: ушедший в 18:00 с тем, кто
+ * пришёл в 18:00, не работает, а запрос графика отдаёт и касание границ.
+ */
+export function shiftsOverlap(a: Span, b: Span): boolean {
+  return Date.parse(a.startsAt) < Date.parse(b.endsAt) && Date.parse(b.startsAt) < Date.parse(a.endsAt);
+}
+
 /** Сколько имён называем; остальные — «и ещё N». */
 const NAMED = 4;
 

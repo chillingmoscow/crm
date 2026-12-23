@@ -381,6 +381,7 @@ export function PayoutPlan({
           numeric={numeric}
           searchText={(r) => `${r.name} ${r.role}`}
           onRow={(r) => { if (!r.outside) setOpenRow(r); }}
+          canOpen={(r) => !r.outside}
           mobileRow={(r) => ({
             media: <PersonAvatar src={r.avatarUrl} name={r.name} tone={r.tone} onShift={r.onShift} />,
             title: r.name,

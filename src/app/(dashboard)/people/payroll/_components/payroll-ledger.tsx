@@ -179,8 +179,8 @@ export function PayrollLedger({
           meta: [
             row.employee.role_name,
             countRu(cellValue(row, "shifts"), "смена", "смены", "смен"),
-            // Пока ничего не выплачено, «начислено» повторяет сумму справа.
-            cellValue(row, "earned") === cellValue(row, "remaining") ? null : (
+            // Пока ничего не выплачено, «начислено» повторяет сумму справа; «на сверке» суммы справа нет.
+            !review && cellValue(row, "earned") === cellValue(row, "remaining") ? null : (
               <span key="earned">начислено <Money value={cellValue(row, "earned")} /></span>
             ),
           ],

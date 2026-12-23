@@ -344,18 +344,20 @@ function SectionHeader({
   );
 }
 
-/** Enter в поле количества — к следующему доступному полю: акт заполняют подряд. */
+/**
+ * Enter в поле количества — к следующему пустому полю: акт заполняют подряд, а
+ * уже введённое число не выделяется и не затирается набором вслепую.
+ */
 function focusNextAmount(current: HTMLInputElement) {
   const fields = Array.from(
     window.document.querySelectorAll<HTMLInputElement>("input[data-act-amount]:not(:disabled)"),
   );
-  const next = fields[fields.indexOf(current) + 1];
+  const next = fields.slice(fields.indexOf(current) + 1).find((field) => !field.value.trim());
   if (!next) {
     current.blur();
     return;
   }
   next.focus();
-  next.select();
   next.scrollIntoView({ block: "center" });
 }
 
@@ -473,7 +475,7 @@ const ItemRow = memo(function ItemRow({
             item.measureUnitName ? `Факт, ${item.measureUnitName}: ${item.productName}` : `Факт: ${item.productName}`
           }
           className={cn(
-            "h-12 w-28 pr-10 text-right text-lg font-semibold tabular-nums md:text-lg",
+            "h-12 w-32 pl-2 pr-10 text-right text-lg font-semibold tabular-nums sm:w-36 md:text-lg",
             locked && "border-transparent bg-transparent disabled:cursor-default disabled:opacity-100",
           )}
         />

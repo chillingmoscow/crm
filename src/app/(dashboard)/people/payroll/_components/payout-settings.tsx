@@ -87,7 +87,7 @@ export function PayoutScheduleSettings({ data, onSaved }: { data: PayrollData; o
   useEffect(() => {
     void load().catch((e) => setError(e instanceof Error ? e.message : "Не удалось загрузить график выплат"));
   }, [load]);
-  if (error) return <SettingsRow title="График выплат" value={error} />;
+  if (error) return <SettingsRow title="График выплат" value={<span role="alert">{error}</span>} />;
   if (!saved) return <SettingsRowsSkeleton rows={3} label="Загружаем график выплат" />;
   return (
     <PayoutScheduleForm

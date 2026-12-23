@@ -122,15 +122,17 @@ export function TableMobileRow({
           ) : null}
           {content.badges ? <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden">{content.badges}</div> : null}
         </div>
-        {actions ? (
-          <div data-control-cell className="-mr-2 flex shrink-0 items-center">
-            {actions}
-          </div>
-        ) : expandable ? (
+        {expandable ? (
           <ChevronDown
             aria-hidden
             className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
           />
+        ) : null}
+        {/* Ячейка действий бывает пустой (нет прав) — тогда места она не занимает. */}
+        {actions ? (
+          <div data-control-cell className="-mr-2 flex shrink-0 items-center empty:hidden">
+            {actions}
+          </div>
         ) : null}
       </div>
       {expandable && open ? <div id={detailsId}>{details}</div> : null}

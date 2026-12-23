@@ -48,6 +48,7 @@ import {
   unprocessProcessingInvoiceBackOffice,
   updateDiscardCustomerBackOffice,
 } from "@/lib/integrations/quickresto/client";
+import { actAuditDetails } from "./audit-details";
 import { cookingDocComponents } from "./cooking";
 import type {
   ActCommands,
@@ -268,7 +269,7 @@ function revisionPatch(act: ActSnapshot) {
   };
 }
 
-export function createStockActsStore(admin: LooseDb): ReconcileStore {
+export function createStockActsStore(admin: LooseDb, actorId: string | null = null): ReconcileStore {
   return {
     loadAct: (actId) => loadAct(admin, actId),
 
@@ -300,12 +301,26 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
     },
 
     async setLastError(actId, status, error) {
+      const text = error.slice(0, 500);
+      const before = await this.loadAct(actId);
       const r = await admin
         .from("stock_acts")
-        .update({ last_error: error.slice(0, 500), updated_at: new Date().toISOString() })
+        .update({ last_error: text, updated_at: new Date().toISOString() })
         .eq("id", actId)
-        .eq("status", status);
+        .eq("status", status)
+        .select("id");
       if (r.error) throw new Error("Не удалось записать ошибку проведения");
+      // Повтор с той же ошибкой (переработку проводит тик) журнал не засоряет.
+      if (!before || !Array.isArray(r.data) || r.data.length === 0 || before.lastError === text) return;
+      await writeAuditEvent({
+        accountId: before.accountId,
+        venueId: before.venueId,
+        userId: actorId,
+        actionCode: "stock.acts.post_failed",
+        entityType: "stock_act",
+        entityId: actId,
+        details: { ...actAuditDetails(before, await venueTimeZone(admin, before.venueId)), stage: status, error: text },
+      });
     },
 
     async loadEmployee(accountId, employeeId) {
@@ -414,7 +429,7 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         entityType: "stock_act",
         entityId: act.id,
         details: {
-          kind: act.kind,
+          ...actAuditDetails(act, await venueTimeZone(admin, act.venueId)),
           source: "quickresto",
           qrExternalIds: act.docs.filter((d) => !d.deleted).map((d) => d.qrExternalId),
         },
@@ -446,7 +461,7 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         entityType: "stock_act",
         entityId: act.id,
         details: {
-          kind: act.kind,
+          ...actAuditDetails(act, await venueTimeZone(admin, act.venueId)),
           source: "quickresto",
           qrExternalIds: act.docs.filter((d) => !d.deleted).map((d) => d.qrExternalId),
         },
@@ -485,7 +500,11 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         actionCode: "stock.acts.unposted",
         entityType: "stock_act",
         entityId: act.id,
-        details: { kind: act.kind, from: "posted", source: "quickresto" },
+        details: {
+          ...actAuditDetails(act, await venueTimeZone(admin, act.venueId)),
+          from: "posted",
+          source: "quickresto",
+        },
       });
       return true;
     },
@@ -521,6 +540,20 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         .eq("act_id", act.id)
         .in("id", docIds);
       if (d.error) throw new Error("Не удалось отметить удалённые документы");
+      const gone = act.docs.filter((doc) => docIds.includes(doc.id));
+      await writeAuditEvent({
+        accountId: act.accountId,
+        venueId: act.venueId,
+        userId: null,
+        actionCode: "stock.acts.updated",
+        entityType: "stock_act",
+        entityId: act.id,
+        details: {
+          ...actAuditDetails(act, await venueTimeZone(admin, act.venueId), gone),
+          source: "quickresto",
+          qrExternalIds: gone.map((doc) => doc.qrExternalId),
+        },
+      });
       return true;
     },
   };
@@ -840,11 +873,13 @@ export async function createStockActDeps(input: {
   accountId: string;
   venueId: string;
   userDb: LooseDb;
+  /** Кто действует — автор записи журнала о сбое проведения; без него «Система». */
+  userId?: string;
 }): Promise<PostDeps> {
   const admin = asLooseDb(createAdminClient());
   const connection = await getConnection(input.accountId);
   return {
-    db: createStockActsStore(admin),
+    db: createStockActsStore(admin, input.userId ?? null),
     // Без подключения акт сохраняется у нас и получает «Не отправлен в Quick Resto».
     portFor: connection
       ? stockActsQrPorts({ connection, admin, timeZone: await venueTimeZone(admin, input.venueId) })

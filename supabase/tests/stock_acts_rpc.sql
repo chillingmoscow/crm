@@ -53,7 +53,7 @@ begin
   insert into public.roles(venue_id, name, code) values (v, 'SA manager QA', 'sa_manager_qa') returning id into r_mgr;
   insert into public.role_permissions(role_id, permission_id, granted)
     select r_mgr, id, true from public.permissions
-     where code in ('stock.create_acts', 'stock.post_acts', 'inventory.assign_writeoff_pool', 'inventory.view_results')
+     where code in ('stock.create_acts', 'stock.post_acts', 'stock.post_cooking', 'inventory.assign_writeoff_pool', 'inventory.view_results')
   on conflict (role_id, permission_id) do update set granted = true;
 
   foreach x in array array[author, other, mgr] loop
@@ -915,6 +915,70 @@ begin
   if (select jsonb_array_length(category_rules) from public.stock_store_rules where venue_id = v) <> 0 then raise exception 'FAIL 154: очищенные правила'; end if;
 end $test$;
 reset role;
+
+-- Права по видам (537): кто проводит только списания, приготовлений чужих не видит и не проводит;
+-- кто оформляет только приготовления, списание не создаст.
+do $test$
+begin
+  delete from public.role_permissions rp using public.permissions p, public.roles r
+   where p.id = rp.permission_id and r.id = rp.role_id
+     and ((r.code = 'sa_manager_qa' and p.code in ('stock.post_cooking', 'stock.post_processing'))
+       or (r.code = 'sa_staff_qa' and p.code = 'stock.create_acts'));
+end $test$;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_author'), true), set_config('app.ctx_ready', '0', true);
+set local role authenticated;
+do $test$
+declare
+  v uuid := current_setting('test.sa_v')::uuid;
+  r jsonb;
+begin
+  begin
+    perform public.stock_act_save(v, null, null, gen_random_uuid(), 'writeoff', null,
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_p1'), 'quantity', 1, 'reasonExternalId', 103)));
+    raise exception 'FAIL 200: writeoff without its permission';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Нет права оформлять акты%' then raise; end if; end;
+  r := public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1.5)));
+  perform set_config('test.sa_cook', r->>'id', true);
+  perform public.stock_act_save(v, (r->>'id')::uuid, (r->>'revision')::int, gen_random_uuid(), 'cooking', 'Вторая партия',
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 2)));
+end $test$;
+reset role;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true), set_config('app.ctx_ready', '0', true);
+set local role authenticated;
+do $test$
+declare
+  act uuid := current_setting('test.sa_cook')::uuid;
+begin
+  if exists (select 1 from public.stock_acts where id = act) then raise exception 'FAIL 201: чужое приготовление видно без права его проводить'; end if;
+  if not exists (select 1 from public.stock_acts where kind = 'writeoff' and created_by = current_setting('test.sa_author')::uuid) then
+    raise exception 'FAIL 202: чужие списания пропали';
+  end if;
+  begin
+    perform public.stock_act_reject(act, 2, 'нет');
+    raise exception 'FAIL 203: cooking rejected without its permission';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Акт не найден%' then raise; end if; end;
+end $test$;
+reset role;
+
+-- Журнал (537): позиции акта, у правки — прежнее содержимое.
+do $test$
+declare
+  act uuid := current_setting('test.sa_cook')::uuid;
+  d jsonb;
+begin
+  select details into d from public.audit_logs where action_code = 'stock.acts.created' and entity_id = act;
+  if d->'items'->0->>'name' <> 'Заготовка SA QA' or (d->'items'->0->>'quantity')::numeric <> 1.5 or d ? 'before' then
+    raise exception 'FAIL 204: created details %', d;
+  end if;
+  select details into d from public.audit_logs where action_code = 'stock.acts.updated' and entity_id = act;
+  if (d->'items'->0->>'quantity')::numeric <> 2 or (d->'before'->'items'->0->>'quantity')::numeric <> 1.5
+     or d->>'comment' <> 'Вторая партия' or d->'before' ? 'comment' then
+    raise exception 'FAIL 205: updated details %', d;
+  end if;
+  select details into d from public.audit_logs where action_code = 'stock.acts.created' and entity_id = current_setting('test.sa_act1')::uuid;
+  if d->>'reasonTitle' is distinct from 'Бой посуды SA QA' then raise exception 'FAIL 206: reason %', d; end if;
+end $test$;
 
 select 'stock_acts_rpc: ok' as result;
 rollback;

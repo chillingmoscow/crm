@@ -42,12 +42,12 @@ test("«Хостес» = «Сотрудник» + резервы, гости и 
   for (const c of ["crm.manage_reservations", "crm.manage_guests", "workstation.access"]) assert.ok(hostess.has(c), c);
 });
 
-test("акты: оформлять списания может каждый шаблон, проводить — только «Управляющий»", () => {
+test("акты: оформлять списания и приготовления может каждый шаблон, проводить — только «Управляющий»", () => {
   for (const t of PERMISSION_TEMPLATES) {
     const codes = templateCodes(t.id, ALL);
-    assert.ok(codes.has("stock.create_acts"), t.label);
-    assert.equal(codes.has("stock.post_acts"), t.id === "manager", t.label);
-    assert.equal(codes.has("stock.create_processing"), t.id === "manager", t.label);
+    for (const c of ["stock.create_acts", "stock.create_cooking"]) assert.ok(codes.has(c), `${t.label}: ${c}`);
+    for (const c of ["stock.post_acts", "stock.post_cooking", "stock.post_processing", "stock.create_processing"])
+      assert.equal(codes.has(c), t.id === "manager", `${t.label}: ${c}`);
   }
 });
 

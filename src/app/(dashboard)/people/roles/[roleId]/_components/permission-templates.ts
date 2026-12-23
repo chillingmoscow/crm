@@ -24,6 +24,7 @@ const EMPLOYEE: Record<string, LevelId> = {
   upsells: "own",
   inventory_acts: "own",
   writeoffs: "own",
+  cooking: "own",
   kb: "view",
 };
 
@@ -69,7 +70,8 @@ export const PERMISSION_TEMPLATES: readonly PermissionTemplate[] = [
       sales_shifts: "work",
       inventory_acts: "full",
       writeoffs: "full",
-      processing: "own",
+      cooking: "full",
+      processing: "full",
       catalog_items: "view",
       stores: "view",
       reservations: "full",
@@ -90,6 +92,7 @@ export const PERMISSION_TEMPLATES: readonly PermissionTemplate[] = [
       venues: "view",
       inventory_acts: "own",
       writeoffs: "own",
+      cooking: "own",
       kb: "view",
     },
   },

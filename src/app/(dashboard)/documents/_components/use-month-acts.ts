@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import type { ActKind } from "@/lib/stock/acts/form";
-import type { PendingActs } from "@/lib/stock/acts/pending";
+import { STOCK_ACTS_CHANGED_EVENT, type PendingActs } from "@/lib/stock/acts/pending";
 import { loadPendingStockActs, loadStockActsMonth, type StockActsMonth } from "../writeoffs/acts-actions";
 
 export type ActsLoadState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
@@ -56,7 +56,11 @@ export function useMonthActs({
       canPost ? loadPendingStockActs(venueId, kind).then(unwrapAction) : null,
     ]);
     if (own !== request.current) return;
-    if (waiting.status === "fulfilled") setPending(waiting.value);
+    if (waiting.status === "fulfilled") {
+      setPending(waiting.value);
+      // Бейдж меню — то же число: пусть перечитает его сразу, а не при возврате на вкладку.
+      if (canPost) window.dispatchEvent(new Event(STOCK_ACTS_CHANGED_EVENT));
+    }
     if (acts.status === "rejected") {
       setState({
         kind: "error",

@@ -36,6 +36,16 @@ export type ActFormLine = {
 };
 export type ActKind = "writeoff" | "cooking" | "processing";
 const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление", processing: "Переработка" };
+/**
+ * Права вида: оформлять свои акты и проводить акты всей команды. Те же пары — в базе,
+ * `private.stock_act_permission` (537).
+ */
+export const ACT_PERMISSIONS: Record<ActKind, { create: string; post: string }> = {
+  writeoff: { create: "stock.create_acts", post: "stock.post_acts" },
+  cooking: { create: "stock.create_cooking", post: "stock.post_cooking" },
+  processing: { create: "stock.create_processing", post: "stock.post_processing" },
+};
+export const ACT_KINDS = Object.keys(ACT_PERMISSIONS) as ActKind[];
 /** Раздел «Документы» каждого вида: названия и подписи. */
 export const ACT_SECTION: Record<
   ActKind,

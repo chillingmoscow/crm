@@ -57,7 +57,7 @@ begin
   insert into public.role_permissions(role_id, permission_id, granted)
     select r_master, id, true from public.permissions where code = 'stock.create_processing'
     union all select r_plain, id, true from public.permissions where code = 'stock.create_acts'
-    union all select r_mgr, id, true from public.permissions where code in ('stock.post_acts', 'org.manage_venues');
+    union all select r_mgr, id, true from public.permissions where code in ('stock.post_processing', 'org.manage_venues');
   foreach x in array array[master, plain, mgr] loop
     insert into auth.users(id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at)
       values (x, 'authenticated', 'authenticated', 'pr-' || x || '@qa.invalid', '{}', '{}', now(), now());

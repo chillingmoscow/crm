@@ -7,8 +7,11 @@ import { useAppRouter } from "@/hooks/use-app-router";
 import { useNewCandidateCount } from "@/lib/candidates/use-new-candidate-count";
 import { useInboxCount } from "@/lib/finance/use-inbox-count";
 import { useCertificateAlertCount } from "@/lib/finance/use-certificate-alert-count";
-import { useRefreshingCount } from "@/lib/use-refreshing-count";
+import { useRefreshingCount, useRefreshingValue } from "@/lib/use-refreshing-count";
 import { countActsInWork } from "@/lib/inventory/acts-in-work";
+import { ACT_KINDS, ACT_PERMISSIONS, ACT_SECTION } from "@/lib/stock/acts/form";
+import { NO_PENDING_ACTS, STOCK_ACTS_CHANGED_EVENT, type PendingActCounts } from "@/lib/stock/acts/pending";
+import { countPendingActs } from "@/lib/stock/acts/pending-counts";
 import { useTheme } from "next-themes";
 import { applyTheme } from "@/lib/theme";
 import {
@@ -107,6 +110,8 @@ interface AppSidebarProps {
   certificateAlertCount?: number;
   /** Акты инвентаризации заведения в работе (с сервера); дальше — `countActsInWork`. */
   actsInWorkCount?: number;
+  /** Акты списания, приготовления и переработки, которые ждут проведения (с сервера); дальше — `countPendingActs`. */
+  pendingActCounts?: PendingActCounts;
   /** SSR-полученное состояние KB-сайдбара из cookie `kb_sidebar_hidden`.
    *  Прокидывается дальше в `KbNavLink` как `initialHidden`, чтобы первый
    *  рендер иконки «База знаний» использовал правильный цвет (muted vs
@@ -184,6 +189,7 @@ function SidebarBody({
   inboxCount: initialInboxCount = 0,
   certificateAlertCount: initialCertificateAlertCount = 0,
   actsInWorkCount: initialActsInWorkCount = 0,
+  pendingActCounts: initialPendingActCounts = NO_PENDING_ACTS,
   kbSidebarHidden = false,
   isImpersonating = false,
   workstation = false,
@@ -300,16 +306,26 @@ function SidebarBody({
     ),
     initialActsInWorkCount,
   );
+  const loadPendingActs = useCallback(() => countPendingActs(activeVenueId), [activeVenueId]);
+  const pendingActCounts = useRefreshingValue(
+    loadPendingActs,
+    ACT_KINDS.some((kind) => userPermissionsSet.has(ACT_PERMISSIONS[kind].post)),
+    initialPendingActCounts,
+    NO_PENDING_ACTS,
+    STOCK_ACTS_CHANGED_EVENT,
+  );
   const visibleSections = useMemo(
     () =>
       NAV_SECTIONS.map((s) => ({
         ...s,
-        items: s.items.filter(isItemVisible).map((item) =>
+        items: s.items.filter(isItemVisible).map((item) => {
+          const act = ACT_KINDS.find((kind) => ACT_SECTION[kind].href === item.href);
+          if (act) return pendingActCounts[act] > 0 ? { ...item, badge: pendingActCounts[act] } : item;
           // Бейдж на «Сотрудники»: количество staff с активным событием
           // (ДР / медкнижка). RPC count_venue_staff_attention считает
           // ровно тех, у кого есть бейдж в строке списка — циферка =
           // «сколько строк подсвечены».
-          item.href === "/people/staff" && staffAttentionCount > 0
+          return item.href === "/people/staff" && staffAttentionCount > 0
             ? { ...item, badge: staffAttentionCount }
             : item.href === "/people/candidates" && candidateCount > 0 ? {...item,badge:candidateCount}
             : item.href === "/finance/inbox" && inboxCount > 0 ? { ...item, badge: inboxCount }
@@ -317,8 +333,8 @@ function SidebarBody({
               ? { ...item, badge: certificateAlertCount }
             : item.href === "/documents/inventory" && actsInWorkCount > 0
               ? { ...item, badge: actsInWorkCount }
-              : item,
-        ),
+              : item;
+        }),
       }))
         .filter(isSectionVisible)
         // Keep flat sections (href set) even если items пустой.
@@ -327,7 +343,7 @@ function SidebarBody({
     // же массив, идентичность стабильна между рендерами с одним
     // userPermissions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userPermissionsSet, activeRoleCode, workstation, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount],
+    [userPermissionsSet, activeRoleCode, workstation, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount, pendingActCounts],
   );
 
   const [openSections, setOpenSections] = useState<Set<string>>(() => {

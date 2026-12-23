@@ -88,8 +88,11 @@ test("isNavItemActive: вложенный пункт забирает подсв
   assert.equal(isNavItemActive(items, child, "/a/1"), false);
 });
 
-test("акты списаний и приготовлений — отдельные пункты, сотрудник без журнала видит оба", () => {
-  const own = new Set(["stock.create_acts"]);
+test("акты списаний и приготовлений — отдельные пункты, у каждого своё право", () => {
+  const writeoffOnly = new Set(["stock.create_acts"]);
+  assert.equal(navItemVisible(navItem("Акты списаний"), writeoffOnly, "custom_waiter"), true);
+  assert.equal(navItemVisible(navItem("Акты приготовлений"), writeoffOnly, "custom_waiter"), false);
+  const own = new Set(["stock.create_acts", "stock.create_cooking"]);
   assert.equal(navItemVisible(navItem("Акты списаний"), own, "custom_waiter"), true);
   assert.equal(navItemVisible(navItem("Акты приготовлений"), own, "custom_waiter"), true);
   // Журнал списаний открыт и без права оформлять; у приготовлений журнала Quick Resto нет.

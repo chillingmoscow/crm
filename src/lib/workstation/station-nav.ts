@@ -31,7 +31,7 @@ export const STATION_NAV: { title: string; items: StationNavItem[] }[] = [
     title: "Документы",
     items: [
       { title: "Акты списаний", href: "/documents/writeoffs", icon: PackageMinus, permission: "stock.create_acts" },
-      { title: "Акты приготовлений", href: "/documents/cooking", icon: CookingPot, permission: "stock.create_acts" },
+      { title: "Акты приготовлений", href: "/documents/cooking", icon: CookingPot, permission: "stock.create_cooking" },
       { title: "Акты переработки", href: "/documents/processing", icon: PackageOpen, permission: "stock.create_processing" },
     ],
   },

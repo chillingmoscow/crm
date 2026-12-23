@@ -31,7 +31,7 @@ import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
-import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, maxLines, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { ACT_KINDS, ACT_PERMISSIONS, COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, maxLines, whenIssue, whenToMs, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
 import { parseProcessingTemplates, ruleFor, type ProcessingTemplate, type ProcessingTemplateView } from "@/lib/stock/acts/processing";
 import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
@@ -121,14 +121,25 @@ async function fromPhone() {
   return !jar.has(WS_KEY_COOKIE) && isPhoneUserAgent(head.get("user-agent"));
 }
 
-/** Право оформлять акты вида; без вида — хоть какие-нибудь. */
+/** Право оформлять и проводить акты вида; без вида — хоть какого-нибудь. */
 const canCreate = (s: Scope, kind?: ActKind) =>
-  (kind !== "processing" && s.permissions.includes("stock.create_acts")) ||
-  ((kind === undefined || kind === "processing") && s.permissions.includes("stock.create_processing"));
-const canPost = (s: Scope) => s.permissions.includes("stock.post_acts");
+  (kind ? [kind] : ACT_KINDS).some((k) => s.permissions.includes(ACT_PERMISSIONS[k].create));
+const canPost = (s: Scope, kind?: ActKind) =>
+  (kind ? [kind] : ACT_KINDS).some((k) => s.permissions.includes(ACT_PERMISSIONS[k].post));
 
-function requirePost(s: Scope) {
-  if (!canPost(s)) throw new Error("Нет права проводить акты");
+function requirePost(s: Scope, kind?: ActKind) {
+  if (!canPost(s, kind)) throw new Error("Нет права проводить акты");
+}
+
+/**
+ * Право проводить именно этот акт — там, где Quick Resto читается или меняется раньше команды
+ * базы. Акт читается под RLS: чужой акт вида, который человек не проводит, для него не найден.
+ */
+async function requirePostAct(s: Scope, actId: string) {
+  requirePost(s);
+  const row = await s.db.from<{ kind: string }>("stock_acts").select("kind").eq("id", actId).maybeSingle();
+  if (row.error || !row.data) throw new Error("Акт не найден");
+  requirePost(s, kindSchema.parse(row.data.kind));
 }
 
 // ---------------------------------------------------------------------------
@@ -172,7 +183,7 @@ export async function saveStockAct(input: SaveStockActInput) {
     if (value.kind === "cooking") {
       // Каталог читается сервисным клиентом и отказ называет позицию — сначала право, как в
       // базе: создать — оформлять акты; править — ещё и ответственный (проводить).
-      if (!canCreate(s, "cooking") && (!value.actId || !canPost(s))) throw new Error("Нет права оформлять акты");
+      if (!canCreate(s, "cooking") && (!value.actId || !canPost(s, "cooking"))) throw new Error("Нет права оформлять акты");
       const catalog = await cookingCatalog(s.accountId, value.lines.map((l) => l.productId));
       if (!catalog) throw new Error(CATALOG_UNREADABLE);
       for (const l of value.lines) {
@@ -210,7 +221,7 @@ export async function saveStockAct(input: SaveStockActInput) {
     // Отправка идемпотентна: по уже отправленному акту Quick Resto не вызывается.
     let status = act.status;
     try {
-      const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+      const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
       const sent = await (value.actId ? syncStockActEdits : sendStockAct)(deps, act.id);
       status = sent.status;
     } catch (error) {
@@ -256,7 +267,7 @@ export async function deleteStockAct(actId: string, revision: number) {
 
 async function removeDrafts(s: Scope, actId: string): Promise<boolean> {
   try {
-    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
     const out = await removeStockActDrafts(deps, actId);
     if (!out.ok) console.error("[stock-acts] черновики Quick Resto не убраны", out.error);
     return out.ok;
@@ -291,7 +302,7 @@ export async function retrySendStockAct(actId: string) {
         error: posted && !posted.ok ? posted.error : (sent.error ?? null),
       };
     }
-    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
     const sent = await sendStockAct(deps, actId);
     return { status: sent.status, error: sent.error ?? null };
   }, "Не удалось отправить акт в Quick Resto");
@@ -332,8 +343,8 @@ export async function postStockActAction(
     revisionSchema.parse(revision);
     const chosen = payerSchema.parse(payer);
     const s = await scope();
-    requirePost(s);
-    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    await requirePostAct(s, actId);
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
     const out = await postStockAct(deps, actId, revision, chosen);
     if (!out.ok) throw new Error(errorText(new Error(out.error), "Не удалось провести акт"));
     return { shortages: out.shortages, notice: out.notice };
@@ -348,8 +359,8 @@ export async function unpostStockActAction(actId: string) {
   return actionResult(async () => {
     uuid.parse(actId);
     const s = await scope();
-    requirePost(s);
-    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    await requirePostAct(s, actId);
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
     const out = await unpostStockAct(deps, actId);
     if (!out.ok) throw new Error(errorText(new Error(out.error), "Не удалось отменить проведение"));
     return { ok: true as const };
@@ -534,7 +545,7 @@ export async function loadStockActsMonth(venueId: string, kind: ActKind, month: 
     kindSchema.parse(kind);
     const [year, number] = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(month).split("-").map(Number);
     const s = await scope(venueId);
-    if (!canCreate(s, kind) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, kind) && !canPost(s, kind)) throw new Error("Нет доступа к актам");
     const timezone = await venueTimezone();
     const next = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
     const at = (m: string) => new Date(localTimestamp(`${m}-01`, 0, timezone)).toISOString();
@@ -549,7 +560,7 @@ export async function loadStockActsMonth(venueId: string, kind: ActKind, month: 
         .lt("occurred_at", at(next))
         .order("occurred_at", { ascending: false }),
     );
-    return { me: s.user.id, acts: await loadCards(s, acts, canPost(s)) };
+    return { me: s.user.id, acts: await loadCards(s, acts, canPost(s, kind)) };
   }, "Не удалось загрузить акты");
 }
 
@@ -558,7 +569,7 @@ export async function loadPendingStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<PendingActs> => {
     kindSchema.parse(kind);
     const s = await scope(venueId);
-    requirePost(s);
+    requirePost(s, kind);
     return readPendingActs(s.db, s.venueId, kind);
   }, "Не удалось загрузить акты");
 }
@@ -573,8 +584,8 @@ export async function loadStockActStock(actId: string) {
   return actionResult(async (): Promise<StockActStock> => {
     uuid.parse(actId);
     const s = await scope();
-    requirePost(s);
-    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    await requirePostAct(s, actId);
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
     const act = await deps.db.loadAct(actId);
     if (!act || act.accountId !== s.accountId || act.venueId !== s.venueId) throw new Error("Акт не найден");
     if (act.status === "posted") return { kind: "unavailable", reason: "Акт уже проведён" };
@@ -679,7 +690,7 @@ export async function loadMyStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<StockActCard[]> => {
     kindSchema.parse(kind);
     const s = await scope(venueId);
-    if (!canCreate(s, kind) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, kind) && !canPost(s, kind)) throw new Error("Нет доступа к актам");
     const r = await s.db
       .from<RawAct[]>("stock_acts")
       .select(ACT_COLUMNS)
@@ -722,7 +733,7 @@ export type ActFormOptions = {
 export async function loadActFormOptions(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<ActFormOptions> => {
     const s = await scope(venueId);
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, kind) && !canPost(s, kind)) throw new Error("Нет доступа к актам");
     const [r, store] = await Promise.all([
       s.db
         .from<Array<{ external_id: number | string; title: string; photo_required: boolean }>>("stock_discard_reasons")
@@ -752,7 +763,7 @@ export async function loadActFormOptions(venueId: string, kind: ActKind) {
         store.data?.default_store_external_id != null || (Array.isArray(rules) && rules.length > 0),
       reasonsAvailable: reasons.length > 0,
       fromPhone: await fromPhone(),
-      canPost: canPost(s),
+      canPost: canPost(s, kind),
       templates:
         kind === "processing" ? await templateViews(s.accountId, parseProcessingTemplates(store.data?.processing_templates)) : [],
       timezone: await venueTimezone(),
@@ -797,7 +808,7 @@ export async function loadProcessingProducts(venueId: string, templateId: string
   return actionResult(async (): Promise<ProcessingProducts> => {
     uuid.parse(templateId);
     const s = await scope(venueId);
-    if (!canCreate(s, "processing") && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, "processing") && !canPost(s, "processing")) throw new Error("Нет доступа к актам");
     const settings = await s.db
       .from<{ processing_templates: unknown }>("stock_store_rules")
       .select("processing_templates")
@@ -893,7 +904,7 @@ async function productOptions(accountId: string, rows: ProductRow[]): Promise<Ac
 export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" = "writeoff") {
   return actionResult(async (): Promise<ActProductOption[]> => {
     const s = await scope(venueId);
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, mode) && !canPost(s, mode)) throw new Error("Нет доступа к актам");
     const text = z.string().max(200).parse(query);
     const filter = productSearchFilter(text);
     if (!filter) return [];
@@ -996,7 +1007,7 @@ export async function previewCooking(
   return actionResult(async (): Promise<CookingPreview> => {
     const input = previewSchema.parse(lines);
     const s = await scope(venueId);
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    if (!canCreate(s, "cooking") && !canPost(s, "cooking")) throw new Error("Нет доступа к актам");
     const catalog = await cookingCatalog(s.accountId, input.map((l) => l.productId));
     // Каталог не прочитался — как сбой Quick Resto: отправить можно, позиции проверит сохранение.
     if (!catalog) return { kind: "unavailable", reason: CATALOG_UNREADABLE, issues: input.map(() => null) };
@@ -1005,7 +1016,7 @@ export async function previewCooking(
     try {
       const cards = new Map<string, RouteCardRow[]>();
       if (linked.size > 0) {
-        const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+        const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
         const port = deps.portFor("cooking");
         await runWithConcurrency([...linked], 4, async ([id, p]) => {
           cards.set(id, parseRouteCardRows(await port.routeCard(p.className, p.externalId)));

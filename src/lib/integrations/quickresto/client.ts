@@ -351,7 +351,8 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
     // Строки акта списания — та же очередь и та же пауза.
     pathname === "/platform/data/warehouse.documents.items.discard/create" ||
     pathname === "/platform/data/warehouse.documents.items.cooking/create" ||
-    pathname === "/platform/data/warehouse.documents.items.processing.components/create"
+    pathname === "/platform/data/warehouse.documents.items.processing.components/create" ||
+    pathname === "/platform/data/warehouse.documents.items.incoming/create"
   );
   return queueQuickRestoRequest(url, async () => {
     // The timeout belongs to the HTTP attempt, not time spent in the queue.
@@ -1567,6 +1568,10 @@ const MARKED_INVOICES = {
     moduleName: "warehouse.documents.processing",
     className: "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice",
   },
+  supply: {
+    moduleName: "warehouse.documents.incoming",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice",
+  },
 } as const;
 /**
  * Свои акты по метке в `comment` среди актов с датой `from`…`to` (мс) — публичный `list`. Нужен
@@ -2389,6 +2394,63 @@ export function removeProcessingInvoiceBackOffice(
   return removeInvoiceBackOffice(input, PROCESSING_MODULE, PROCESSING_ITEMS_MODULE);
 }
 
+// Приходная накладная: контракт — docs/quickresto-integration.md, «Операции над приходной накладной».
+const INCOMING_MODULE = MARKED_INVOICES.supply.moduleName;
+const INCOMING_ITEMS_MODULE = "warehouse.documents.items.incoming";
+const INCOMING_INVOICE_CLASS = MARKED_INVOICES.supply.className;
+
+/** Следующий номер накладной («ПН16780») — только когда в бумаге номера нет. */
+export function preinitIncomingNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  return preinitNumberBackOffice(input, INCOMING_MODULE, INCOMING_INVOICE_CLASS);
+}
+
+/** Создать накладную (шапка). `body` — `supplyHeaderBody`. */
+export function createIncomingInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  return createInvoiceBackOffice(input, INCOMING_MODULE, "накладной");
+}
+
+/** Добавить строку. `body` — `supplyItemBody`; суммы в ответе — нули, сверять повторным чтением. */
+export function createIncomingItemBackOffice(input: BackOfficeAuth & { documentId: number; body: object }) {
+  return createItemBackOffice(input, INCOMING_ITEMS_MODULE, INCOMING_INVOICE_CLASS, "накладной");
+}
+
+/** Накладная целиком: шапка с итогами и отметкой оплаты и строки с суммами. */
+export async function readIncomingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoWarehouseInvoiceWithItems> {
+  const [header, invoiceItems] = await Promise.all([
+    readHeaderBackOffice(input, INCOMING_MODULE, INCOMING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, INCOMING_ITEMS_MODULE, INCOMING_INVOICE_CLASS),
+  ]);
+  return { ...header, invoiceItems };
+}
+
+/** Свои накладные по метке — как `findDiscardsByMarkerBackOffice`. */
+export function findIncomingByMarkerBackOffice(input: BackOfficeAuth & { marker: string; since: number }) {
+  return findByMarkerBackOffice(input, INCOMING_MODULE, "накладные");
+}
+
+/** Провести накладную. */
+export function processIncomingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(INCOMING_MODULE, input, "process");
+}
+
+/** Отменить проведение накладной. */
+export function unprocessIncomingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(INCOMING_MODULE, input, "unprocess");
+}
+
+/** Удалить непроведённую накладную (удаление мягкое). */
+export function removeIncomingInvoiceBackOffice(input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice }) {
+  return removeInvoiceBackOffice(input, INCOMING_MODULE, INCOMING_ITEMS_MODULE);
+}
+
 const STORE_PRODUCTS_MODULE = "warehouse.store.products";
 
 /**
@@ -2457,6 +2519,26 @@ export async function listRouteCardBackOffice(
     throw new Error("Не удалось прочитать техкарту Quick Resto до конца — попробуйте ещё раз");
   }
   return rows;
+}
+
+/** Поставщики: публичный список по одному классу отдаёт все три (организация, ИП, физлицо). */
+export async function listProviders(input: { layerName: string; login: string; password: string }) {
+  return callQuickResto<Array<Record<string, unknown>>>({
+    ...input,
+    path: "list",
+    moduleName: "warehouse.providers",
+    className: "ru.edgex.quickresto.modules.warehouse.providers.Organization",
+  });
+}
+
+/** Ставки НДС: `value` — процент, «Без НДС» — это 0. */
+export async function listVatRates(input: { layerName: string; login: string; password: string }) {
+  return callQuickResto<Array<Record<string, unknown>>>({
+    ...input,
+    path: "list",
+    moduleName: "core.dictionaries.vat",
+    className: "ru.edgex.quickresto.modules.core.dictionaries.vat.Vat",
+  });
 }
 
 /**

@@ -249,6 +249,9 @@ end;
 $$;
 
 -- Проверка до отмены проведения: Quick Resto меняется раньше базы, поэтому спрашиваем заранее.
+-- В самой stock_act_mark_unposted (526) этой проверки нет намеренно: она записывает уже случившееся в
+-- Quick Resto, и отказ развёл бы базу с ним. Правку, удаление и отклонение такой накладной запрет
+-- всё равно не пропустит.
 create function public.stock_supply_unpost_check(p_act uuid) returns void
 language plpgsql security definer set search_path = public, pg_catalog as $$
 declare r public.stock_acts;
@@ -627,6 +630,22 @@ declare a uuid:=private.supply_view_scope(p_venue);result jsonb;providers jsonb;
  return result||jsonb_build_object('venueId',p_venue,'providers',providers,'stores',stores,'canConfigure',public.is_account_owner(a),'configured',exists(select 1 from private.supply_read_rules where venue_id=p_venue),'months',coalesce((select jsonb_agg(period_key order by period_key)from(select distinct left(data->>'invoiceDate',7)as period_key from private.supply_rows(a,p_venue)where not source_missing)periods),'[]'::jsonb),'timezone',coalesce((select timezone from public.sales_settings where venue_id=p_venue),'Europe/Moscow'),'checkedAt',source.checked_at,'sourceVersion',source.version,'job',case when j.id is null then null else jsonb_build_object('state',j.state,'phase',j.phase,'cursor',j.cursor,'error',j.last_error)end);
 end $$;
 
+-- Накладную поменяли, пока её читали: два прохода не сошлись. С накладными из Sheerly это обычное дело,
+-- поэтому чтение начинается заново, а не заканчивается ошибкой. Полчаса — предел: дальше виноват источник.
+create function public.supply_restart(p_job uuid, p_lease uuid) returns boolean
+language plpgsql security definer set search_path = public, pg_catalog as $$
+begin
+  update private.supply_jobs
+  set phase = 'grid_first', cursor = 0, state = 'pending', lease = null, claimed_at = null, next_retry_at = now(),
+      payload = jsonb_build_object('provider', payload->'provider', 'first', '[]'::jsonb, 'second', '[]'::jsonb, 'facts', '[]'::jsonb),
+      updated_at = now()
+  where id = p_job and state = 'running' and lease = p_lease and created_at > now() - interval '30 minutes';
+  return found;
+end;
+$$;
+revoke all on function public.supply_restart(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.supply_restart(uuid, uuid) to service_role;
+
 -- 8. Сервер: после своей записи — чтение накладных; проведённая, которую Quick Resto отменил или
 -- потерял, — на перепроверку (проведённые акты общая сверка не перечитывает).
 create function public.stock_supply_refresh(p_venue uuid) returns uuid
@@ -681,7 +700,7 @@ begin
     end if;
   end loop;
   foreach f in array array['public.stock_act_record_send(uuid, jsonb, text, text, integer, boolean)',
-                           'public.stock_supply_refresh(uuid)', 'public.stock_supply_recheck(integer)'] loop
+                           'public.stock_supply_refresh(uuid)', 'public.supply_restart(uuid,uuid)', 'public.stock_supply_recheck(integer)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute')

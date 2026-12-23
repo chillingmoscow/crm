@@ -22,12 +22,15 @@ import {
 import {
   listDiscardReasons,
   listInventoryDocuments,
+  listProviders,
   listStores,
+  listVatRates,
   readInventoryDocument,
   type QuickRestoInventoryDocument2,
   type QuickRestoInventoryItem2,
 } from "@/lib/integrations/quickresto/client";
 import { syncDiscardReasons } from "@/lib/stock/acts/reasons-sync";
+import { syncSupplyDirectories } from "@/lib/stock/acts/supply-sync";
 import {
   type InventoryProductLookup,
   listStockProductLookups,
@@ -234,6 +237,16 @@ export async function runQuickRestoInventorySync(input: {
     } catch (error) {
       summary.warnings.push(
         `Причины списания не обновлены: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    // Поставщики и ставки НДС для накладных: сбой тоже не роняет сверку, форма берёт прежние.
+    try {
+      const [providers, vatRates] = await Promise.all([listProviders(auth), listVatRates(auth)]);
+      await syncSupplyDirectories(admin, { accountId, providers, vatRates });
+    } catch (error) {
+      summary.warnings.push(
+        `Поставщики и ставки НДС не обновлены: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
 

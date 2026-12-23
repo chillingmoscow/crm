@@ -154,18 +154,29 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
 /**
  * «Проведён» с ошибкой отмены проведения: статус доводится до Quick Resto. Проведение
  * снято везде — «Ждёт проведения»; проведено везде — ошибка снимается; вперемешку —
- * акт остаётся с ошибкой (её видно в карточке, повтор отмены продолжит).
+ * акт остаётся с ошибкой (её видно в карточке, повтор отмены продолжит). Так же проверяется
+ * накладная, которую чтение Quick Resto видит непроведённой или пропавшей (`recheck`).
  */
-async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: ReconcileSummary) {
+async function checkUnpostState(deps: ReconcileDeps, brief: ReconcileActBrief, summary: ReconcileSummary) {
+  const actId = brief.id;
   await withActLock(actId, async () => {
     const act = await loadScopedAct(deps, actId);
-    if (!act || act.status !== "posted" || act.lastError === null) return;
+    if (!act || act.status !== "posted" || (act.lastError === null && !brief.recheck)) return;
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return;
     summary.checked += 1;
     const port = portForAct(deps, act);
     const processed: boolean[] = [];
-    for (const doc of docs) processed.push((await port.read(doc.qrExternalId as number)).processed === true);
+    let deleted = 0;
+    for (const doc of docs) {
+      const qr = await port.read(doc.qrExternalId as number);
+      if (qr.deleted === true) deleted += 1;
+      processed.push(qr.processed === true && qr.deleted !== true);
+    }
+    if (brief.recheck && deleted === docs.length) {
+      if (await deps.db.markDeletedFromQr(act)) summary.deleted += 1;
+      return;
+    }
     if (processed.every((p) => !p)) {
       if (await deps.db.markUnpostedFromQr(act)) {
         summary.unposted += 1;
@@ -178,6 +189,8 @@ async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: Rec
 }
 
 function needsSend(brief: ReconcileActBrief, age: number): boolean {
+  // Quick Resto записал другую сумму: повтор раз за разом удалял бы и создавал черновик.
+  if (brief.sendHold) return false;
   if (brief.status === "saved") return age >= SEND_AGE_MS;
   if (brief.status === "send_failed" || brief.status === "send_unknown") return age >= RETRY_MS;
   if (brief.status === "pending")
@@ -198,7 +211,7 @@ async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summa
   }
 
   if (brief.status === "posted") {
-    if (age >= STATE_CHECK_AGE_MS && stateCheckDue(brief.id, now)) await checkUnpostState(deps, brief.id, summary);
+    if (age >= STATE_CHECK_AGE_MS && stateCheckDue(brief.id, now)) await checkUnpostState(deps, brief, summary);
     return;
   }
 

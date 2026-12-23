@@ -32,6 +32,7 @@ import {
   readUntil,
   realSleep,
   refreshJournalQuietly,
+  refreshSuppliesQuietly,
   withActLock,
   type ActCommands,
   type ActFollowUp,
@@ -43,7 +44,7 @@ import {
 } from "./ports.ts";
 import { docNumber } from "../../format/number.ts";
 import { round5 } from "./cooking.ts";
-import { itemRole, loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
+import { itemRole, loadScopedAct, portForAct, productClassOf, qrReason, supplyDocMatches, type SendDeps } from "./send.ts";
 import { madeProducts, withdrawals } from "./withdraw.ts";
 
 export type { PostedInfo } from "./ports.ts";
@@ -180,6 +181,27 @@ async function shortagesOf(port: QrPort, act: ActSnapshot, doc: QrDoc, storeExte
   return [...result.values()];
 }
 
+/** Черновик накладной в Quick Resto не тот, что в Sheerly: провелась бы чужая цена. */
+export const SUPPLY_DIFFERS =
+  "В Quick Resto накладная отличается от этой — откройте «Изменить», проверьте и сохраните ещё раз";
+
+/** Накладная перед проведением: в Quick Resto те же поставщик, номер, склад и деньги. */
+async function checkSupply(port: QrPort, act: ActSnapshot): Promise<{ fresh: Map<number, QrDoc> } | { error: string }> {
+  const fresh = new Map<number, QrDoc>();
+  try {
+    for (const doc of act.docs) {
+      if (doc.deleted || doc.qrExternalId === null) continue;
+      const current = await port.read(doc.qrExternalId);
+      if (current.deleted) continue;
+      if (!supplyDocMatches(current, act, act.lines)) return { error: SUPPLY_DIFFERS };
+      fresh.set(doc.qrExternalId, current);
+    }
+  } catch (error) {
+    return { error: qrErrorText(error) };
+  }
+  return { fresh };
+}
+
 /** Только ушедшее со склада «откуда»; неполный документ (без ушедшего или результата) не проводим. */
 function spentOf(doc: QrDoc, label: string): QrDoc {
   const spent = doc.invoiceItems.filter((item) => itemRole(item) === "out");
@@ -218,16 +240,17 @@ export function postStockAct(
     }
     const cooking = act.kind === "cooking";
     const writeoff = act.kind === "writeoff";
+    const supply = act.kind === "supply";
     // Приготовление без состава провести нельзя: отказ до начала проведения — акт
     // остаётся в прежнем статусе (его можно поправить или удалить). Неотправленный акт
     // проверять нечем — откажет команда проведения. Устаревшую карточку и не дошедшую
     // правку команда отклонит всё равно — отказ сразу, без чтений Quick Resto.
     let fresh = new Map<number, QrDoc>();
-    if (cooking && (act.status === "pending" || act.status === "posting")) {
+    if ((cooking || supply) && (act.status === "pending" || act.status === "posting")) {
       if (act.status === "pending" && (act.qrSyncedRevision === null || act.qrSyncedRevision < act.revision))
         return { ok: false, error: EDIT_NOT_SYNCED };
       if (act.revision !== revision) return { ok: false, error: ACT_CHANGED };
-      const checked = await checkCooking(port, act);
+      const checked = supply ? await checkSupply(port, act) : await checkCooking(port, act);
       if ("error" in checked) {
         if (act.status === "posting") {
           try {
@@ -277,7 +300,8 @@ export function postStockAct(
           throw new Error(`Акт ${docNumber(label)} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
           const spent = act.kind === "processing" ? spentOf(current, label) : current;
-          shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, spent, doc.storeExternalId)));
+          // Приход на склад ничего не спишет.
+          if (!supply) shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, spent, doc.storeExternalId)));
           // Корреспондент — только у списания: ни смены на сотрудника, ни возврата «Особого».
           if (writeoff && employee) {
             if (!(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId))
@@ -322,6 +346,7 @@ export function postStockAct(
         console.error("[stock-acts] после проведения:", error instanceof Error ? error.message : error);
       }
     }
+    if (supply) await refreshSuppliesQuietly(deps.followUp, deps.scope);
     return { ok: true, shortages, notice };
   });
 }
@@ -354,6 +379,19 @@ export function unpostStockAct(
       port = portForAct(deps, act);
     } catch (error) {
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
+    }
+    // Оплата и связанный расход держатся за проведённый документ: сначала снимают их.
+    if (act.kind === "supply") {
+      try {
+        await deps.commands.checkUnpost?.(actId);
+        for (const doc of act.docs) {
+          if (doc.deleted || doc.qrExternalId === null) continue;
+          if ((await port.read(doc.qrExternalId)).paid === true)
+            return { ok: false as const, error: "Накладная отмечена оплаченной — сначала снимите отметку оплаты" };
+        }
+      } catch (error) {
+        return { ok: false as const, error: qrErrorText(error) };
+      }
     }
     // Приготовление после `unprocess` сразу UNPROCESSED; списание проходит через CANCELLING.
     if (act.autoPost) {
@@ -395,6 +433,7 @@ export function unpostStockAct(
     }
     // Приготовления и переработки в журнале «Списаний» нет.
     if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
+    if (act.kind === "supply") await refreshSuppliesQuietly(deps.followUp, deps.scope);
     return { ok: true as const };
   });
 }

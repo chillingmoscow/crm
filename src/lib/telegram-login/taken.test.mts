@@ -9,18 +9,18 @@ const read = (row: Row, path: string) =>
   path.split(".").reduce<unknown>((value, key) => (value as Row | null)?.[key], row) ?? null;
 
 /** База в памяти: понимает только фильтры, которыми пользуется `telegramHolders`. */
-function fakeDb(tables: Record<string, Row[]>): LooseDb {
-  const query = (rows: Row[]): unknown => ({
-    select: () => query(rows),
-    order: () => query(rows),
-    range: (from: number, to: number) => query(rows.slice(from, to + 1)),
-    eq: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) === v)),
-    neq: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) !== v)),
-    is: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) === v)),
-    in: (c: string, v: unknown[]) => query(rows.filter((r) => v.includes(read(r, c)))),
-    then: (done: (result: unknown) => unknown) => done({ data: rows, error: null }),
+function fakeDb(tables: Record<string, Row[]>, broken?: string): LooseDb {
+  const query = (rows: Row[], failed: boolean): unknown => ({
+    select: () => query(rows, failed),
+    order: () => query(rows, failed),
+    range: (from: number, to: number) => query(rows.slice(from, to + 1), failed),
+    eq: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) === v), failed),
+    neq: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) !== v), failed),
+    is: (c: string, v: unknown) => query(rows.filter((r) => read(r, c) === v), failed),
+    in: (c: string, v: unknown[]) => query(rows.filter((r) => v.includes(read(r, c))), failed),
+    then: (done: (result: unknown) => unknown) => done(failed ? { data: null, error: { message: "broken" } } : { data: rows, error: null }),
   });
-  return { from: (table: string) => query(tables[table] ?? []) } as unknown as LooseDb;
+  return { from: (table: string) => query(tables[table] ?? [], table === broken) } as unknown as LooseDb;
 }
 
 const member = (user_id: string, over: Row = {}) => ({
@@ -56,4 +56,19 @@ test("подменные: действующий и с незавершённы�
     payroll_casual_dismissals: [{ employee_id: "leaving", state: "error" }, { employee_id: "gone", state: "complete" }],
   });
   assert.deepEqual(result, { "100": [], "200": ["works", "leaving"] });
+});
+
+test("сбой любого запроса — ошибка, а не «свободен»", async () => {
+  const tables = {
+    accounts: [{ id: "org", owner_id: "owner" }],
+    user_venue_roles: [member("a")],
+    profiles: [{ id: "a", telegram_id: "100" }],
+    payroll_casual_contacts: [{ employee_id: "works", account_id: "org", telegram_id: "200" }],
+    payroll_employees: [{ id: "works", active: true, casual: true }],
+    payroll_casual_dismissals: [],
+  };
+  assert.deepEqual(Object.fromEntries(await telegramHolders(fakeDb(tables), ["org"], ["100", "200"])), { "100": ["a"], "200": ["works"] });
+  for (const table of Object.keys(tables)) {
+    await assert.rejects(telegramHolders(fakeDb(tables, table), ["org"], ["100", "200"]), /broken/, table);
+  }
 });

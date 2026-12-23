@@ -6,6 +6,7 @@ import { verifyTelegramToken } from "./verify.ts";
 
 const NOW = 1_800_000_000;
 const CLIENT_ID = "1000001";
+const NONCE = "nonce-from-cookie";
 
 const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -19,12 +20,12 @@ function token(
   privateKey: KeyObject = pair.privateKey,
 ) {
   const head = encode({ alg: "RS256", typ: "JWT", kid: "k1", ...header });
-  const body = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 987654321, ...claims });
+  const body = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 987654321, nonce: NONCE, ...claims });
   const signature = sign("RSA-SHA256", Buffer.from(`${head}.${body}`), privateKey).toString("base64url");
   return `${head}.${body}.${signature}`;
 }
 
-const verify = (value: string) => verifyTelegramToken(value, { clientId: CLIENT_ID, keys, nowSeconds: NOW });
+const verify = (value: string) => verifyTelegramToken(value, { clientId: CLIENT_ID, keys, nonce: NONCE, nowSeconds: NOW });
 
 test("верный токен отдаёт числовой id строкой", () => {
   assert.deepEqual(verify(token()), { id: "987654321" });
@@ -44,7 +45,7 @@ test("чужая подпись", () => {
 
 test("подменённые после подписи данные", () => {
   const [head, , signature] = token().split(".");
-  const forged = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 1 });
+  const forged = encode({ iss: "https://oauth.telegram.org", aud: CLIENT_ID, iat: NOW - 5, exp: NOW + 60, id: 1, nonce: NONCE });
   assert.equal(verify(`${head}.${forged}.${signature}`), null);
 });
 
@@ -54,7 +55,7 @@ test("aud другого бота", () => {
 });
 
 test("пустой Client ID не совпадает ни с чем", () => {
-  assert.equal(verifyTelegramToken(token({ aud: "" }), { clientId: "", keys, nowSeconds: NOW }), null);
+  assert.equal(verifyTelegramToken(token({ aud: "" }), { clientId: "", keys, nonce: NONCE, nowSeconds: NOW }), null);
 });
 
 test("чужой issuer", () => {
@@ -97,7 +98,7 @@ test("мусор вместо токена или ключа", () => {
     assert.equal(verify(value), null, value);
   }
   const broken = [{ kty: "RSA", kid: "k1" } as JsonWebKey];
-  assert.equal(verifyTelegramToken(token(), { clientId: CLIENT_ID, keys: broken, nowSeconds: NOW }), null);
+  assert.equal(verifyTelegramToken(token(), { clientId: CLIENT_ID, keys: broken, nonce: NONCE, nowSeconds: NOW }), null);
 });
 
 test("токен не строкой даёт null, а не исключение", () => {
@@ -109,4 +110,16 @@ test("токен не строкой даёт null, а не исключение
 test("aud массивом не принимается", () => {
   assert.equal(verify(token({ aud: [CLIENT_ID] })), null);
   assert.equal(verify(token({ aud: [Number(CLIENT_ID)] })), null);
+});
+
+test("nonce обязателен и должен совпасть с выданным", () => {
+  assert.equal(verify(token({ nonce: "other" })), null);
+  assert.equal(verify(token({ nonce: undefined })), null);
+  assert.equal(verify(token({ nonce: [NONCE] })), null);
+});
+
+test("без выданного nonce токен не принимается, даже если nonce в нём пуст", () => {
+  for (const nonce of ["", undefined as unknown as string]) {
+    assert.equal(verifyTelegramToken(token({ nonce }), { clientId: CLIENT_ID, keys, nonce, nowSeconds: NOW }), null);
+  }
 });

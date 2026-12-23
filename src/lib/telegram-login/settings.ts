@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
+import { telegramFieldNote } from "./link";
 
 export type TelegramLogin = {
   /** Организация, чьим ботом входим. */
@@ -56,4 +57,23 @@ export async function loadTelegramLogin(
     console.error("[telegram-login] settings:", error);
     return null;
   }
+}
+
+/**
+ * Форма прислала свой Telegram ID. Вход настроен — писать его нельзя (база
+ * отклонила бы всю строку, 536): `byButton`, а `note` говорит человеку, что
+ * введённое не сохранено.
+ */
+export async function checkTypedTelegram(
+  userId: string,
+  typed: string | null,
+): Promise<{ byButton: boolean; note: string | null }> {
+  if (!(await loadTelegramLogin(userId))) return { byButton: false, note: null };
+  const stored = await asLooseDb(createAdminClient())
+    .from<{ telegram_id: string | null }>("profiles")
+    .select("telegram_id")
+    .eq("id", userId)
+    .maybeSingle();
+  if (stored.error) console.error("[telegram-login] stored id:", stored.error.message);
+  return { byButton: true, note: telegramFieldNote(typed, stored.data?.telegram_id ?? null) };
 }

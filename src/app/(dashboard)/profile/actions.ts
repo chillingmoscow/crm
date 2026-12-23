@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { genderSchema } from "@/lib/people/gender";
-import { loadTelegramLogin } from "@/lib/telegram-login/settings";
+import { checkTypedTelegram } from "@/lib/telegram-login/settings";
 
 /**
  * Личные данные пользователя — те, что лежат на public.profiles и
@@ -32,7 +32,7 @@ export type OwnProfileUpdate = Omit<OwnProfile, "id" | "birth_date_set_at">;
 
 export async function updateOwnProfile(
   data: Partial<OwnProfileUpdate>,
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; telegramNote?: string | null }> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -48,9 +48,14 @@ export async function updateOwnProfile(
   // Где вход через Telegram настроен, свой ID пишет только `connectTelegram`.
   // Страница, открытая до настройки, ещё присылает поле: без него сохраняется
   // остальное, а с ним база отклонила бы всё (триггер из 536).
-  if ("telegram_id" in data && (await loadTelegramLogin(user.id))) {
-    data = { ...data };
-    delete data.telegram_id;
+  let telegramNote: string | null = null;
+  if ("telegram_id" in data) {
+    const typed = await checkTypedTelegram(user.id, data.telegram_id ?? null);
+    if (typed.byButton) {
+      data = { ...data };
+      delete data.telegram_id;
+      telegramNote = typed.note;
+    }
   }
 
   // RLS-политика `profiles_update_own` гарантирует, что юзер может
@@ -74,5 +79,5 @@ export async function updateOwnProfile(
     return { error: "Не удалось обновить профиль. Попробуйте перезайти в систему." };
   }
   revalidatePath("/profile");
-  return { error: null };
+  return { error: null, telegramNote };
 }

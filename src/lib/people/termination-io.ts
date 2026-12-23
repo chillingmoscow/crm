@@ -71,6 +71,8 @@ export type ChatRemovalJob = {
  /** The ID snapshotted on the job, never the live profile. */
  telegramId:string|null;
  steps:TerminationSteps;
+ /** Out: invite links Telegram did not confirm as revoked. Set even when the removal itself throws; not persisted. */
+ linksNotRevoked?:number;
 };
 
 async function chatOutcomes(db:LooseAdmin,accountId:string,eventKey:string){
@@ -89,7 +91,7 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
  delete job.steps.telegram_skipped;
  // Unused invite links stay valid after a dismissal: revoke them first, so the
  // person cannot join a chat right after being removed from it.
- if(bot&&!job.steps.invite_links){await revokeStaffChatInvites(db,bot,job.accountId,job.userId);job.steps.invite_links=true;await save();}
+ if(bot&&!job.steps.invite_links){job.linksNotRevoked=(await revokeStaffChatInvites(db,bot,job.accountId,job.userId)).failed;job.steps.invite_links=true;await save();}
  const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
   event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));};
  const missing=async()=>{throw new Error('Telegram не настроен');};

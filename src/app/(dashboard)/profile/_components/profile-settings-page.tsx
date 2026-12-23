@@ -292,6 +292,13 @@ export function ProfileSettingsPage({
       if (result.error) { toast.error(errorText(result.error, "Не удалось сохранить профиль. Попробуйте ещё раз.")); return; }
       // Поправленное, пока шло сохранение, остаётся в полях как новое изменение.
       setSaved(telegramClientId ? { ...values, telegram_id: getValues("telegram_id") } : values);
+      // Вход настроили, пока страница была открыта: введённый ID не записан — возвращаем прежний.
+      if (result.telegramNote) {
+        setValue("telegram_id", saved.telegram_id);
+        setSaved({ ...values, telegram_id: saved.telegram_id });
+        toast.warning(result.telegramNote, { duration: 15000 });
+        return;
+      }
       // Один тост: либо праздничный (с конфетти) если только что достигли 100%,
       // либо обычный «обновлено».
       if (completion.pct === 100 && prevCompletionRef.current < 100) {

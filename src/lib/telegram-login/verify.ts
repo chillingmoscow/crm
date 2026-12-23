@@ -3,17 +3,18 @@ import { createPublicKey, verify, type JsonWebKey as NodeJsonWebKey } from "node
 /**
  * Проверка ID-токена «Log In With Telegram» (RS256 JWT). Ключи (JWKS) передаёт
  * вызывающий, `nowSeconds` — в секундах, как `exp` в токене. Токен, выданный больше
- * 10 минут назад, не принимаем, хотя сам он живёт дольше. Любое сомнение — `null`.
+ * 10 минут назад, не принимаем, хотя сам он живёт дольше. `nonce` — число, выданное
+ * этому браузеру перед входом (`nonce.ts`). Любое сомнение — `null`.
  */
 const MAX_AGE_SECONDS = 600;
 
 export function verifyTelegramToken(
   token: string,
-  { clientId, keys, nowSeconds }: { clientId: string; keys: JsonWebKey[]; nowSeconds: number },
+  { clientId, keys, nonce, nowSeconds }: { clientId: string; keys: JsonWebKey[]; nonce: string; nowSeconds: number },
 ): { id: string } | null {
   if (typeof token !== "string") return null;
   const [head, body, signature, extra] = token.split(".");
-  if (!clientId || !head || !body || !signature || extra !== undefined) return null;
+  if (!clientId || !nonce || !head || !body || !signature || extra !== undefined) return null;
   try {
     const header = decode(head);
     if (header?.alg !== "RS256" || typeof header.kid !== "string") return null;
@@ -27,6 +28,7 @@ export function verifyTelegramToken(
     if (claims?.iss !== "https://oauth.telegram.org") return null;
     if (typeof claims.aud !== "string" && typeof claims.aud !== "number") return null;
     if (String(claims.aud) !== clientId) return null;
+    if (claims.nonce !== nonce) return null;
     if (typeof claims.exp !== "number" || !(claims.exp > nowSeconds)) return null;
     if (typeof claims.iat !== "number" || claims.iat < nowSeconds - MAX_AGE_SECONDS) return null;
     const id = typeof claims.id === "number" || typeof claims.id === "string" ? String(claims.id) : "";

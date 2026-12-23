@@ -173,7 +173,7 @@ export function StepProfile({ initial, stepLabel, telegramClientId, onNext, onSa
       ? `${values.birthYear}-${values.birthMonth.padStart(2, "0")}-${values.birthDay.padStart(2, "0")}`
       : "";
 
-    const { error } = await saveProfile({
+    const { error, telegramNote } = await saveProfile({
       firstName:  values.firstName,
       lastName:   values.lastName,
       gender:     values.gender,
@@ -188,6 +188,7 @@ export function StepProfile({ initial, stepLabel, telegramClientId, onNext, onSa
       toast.error(error);
       return;
     }
+    if (telegramNote) toast.warning(telegramNote, { duration: 15000 });
 
     onSaved?.({
       firstName:  values.firstName,
@@ -196,7 +197,7 @@ export function StepProfile({ initial, stepLabel, telegramClientId, onNext, onSa
       gender:     values.gender,
       birthDate:  birthDate || null,
       phone:      values.phone,
-      telegramId: values.telegramId || null,
+      telegramId: telegramNote ? initial.telegramId : values.telegramId || null,
       address:    values.address ?? null,
     });
     onNext();

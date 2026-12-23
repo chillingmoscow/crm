@@ -1,5 +1,5 @@
 -- Миграция 536: где настроен вход через Telegram, свой telegram_id из
--- пользовательской сессии не меняется.
+-- пользовательской сессии не меняется, подтверждённый ID записывается атомарно.
 \set ON_ERROR_STOP on
 begin;
 -- 1 — владелец A, 2 — управляющий A, 3 — сотрудник A, 4 — владелец B (без входа),
@@ -134,5 +134,81 @@ begin
   get diagnostics n=row_count;
   if n<>1 then raise exception 'Service role must write telegram_id'; end if;
 end $$;
+
+-- Запись подтверждённого ID (telegram_login_connect). Сейчас: 1, 2 — '100', 3 — '500',
+-- 4 (организация B) — '400', 5 (уволен) — '600'.
+do $$
+declare
+  a constant uuid[] := array['c5360000-0000-4000-8001-000000000001']::uuid[];
+  ab constant uuid[] := array['c5360000-0000-4000-8001-000000000002','c5360000-0000-4000-8001-000000000001']::uuid[];
+  u constant text := 'c5360000-0000-4000-8000-00000000000';
+  locks int;
+  got text;
+begin
+  -- Занят сотрудником, владельцем; в другой организации — только если она наша.
+  if public.telegram_login_connect((u||'1')::uuid, a, '500', '100') <> 'taken' then raise exception 'Active staff ID must be taken'; end if;
+  if public.telegram_login_connect((u||'3')::uuid, a, '100', '500') <> 'taken' then raise exception 'Owner ID must be taken'; end if;
+  if public.telegram_login_connect((u||'3')::uuid, ab, '400', '500') <> 'taken' then raise exception 'ID from another own organization must be taken'; end if;
+  if (select telegram_id from public.profiles where id=(u||'3')::uuid) <> '500' then raise exception 'Refused connect must not write'; end if;
+
+  -- Значение в профиле уже другое.
+  if public.telegram_login_connect((u||'3')::uuid, a, '700', '499') <> 'changed' then raise exception 'Stale value must be refused'; end if;
+  if public.telegram_login_connect((u||'3')::uuid, a, '700', null) <> 'changed' then raise exception 'Stale null must be refused'; end if;
+
+  -- Уволенный и чужая организация не мешают; запись есть, блокировка по каждой организации.
+  if public.telegram_login_connect((u||'3')::uuid, a, '600', '500') <> 'saved' then raise exception 'Fired person must not hold the ID'; end if;
+  if public.telegram_login_connect((u||'3')::uuid, a, '400', '600') <> 'saved' then raise exception 'Foreign organization must not hold the ID'; end if;
+  if public.telegram_login_connect((u||'3')::uuid, ab, '701', '400') <> 'saved' then raise exception 'Free ID must be saved'; end if;
+  if (select telegram_id from public.profiles where id=(u||'3')::uuid) <> '701' then raise exception 'Connected ID was not written'; end if;
+  select count(*) into locks from unnest(ab) x
+   where exists (select 1 from pg_locks l where l.locktype='advisory' and l.pid=pg_backend_pid() and l.granted
+     and ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended('casual_telegram:'||x::text||':701',0));
+  if locks <> 2 then raise exception 'Connect must lock the ID in every organization, got %',locks; end if;
+
+  -- Пустой профиль (NULL) и недопустимые значения.
+  update public.profiles set telegram_id=null where id=(u||'3')::uuid;
+  if public.telegram_login_connect((u||'3')::uuid, a, '702', null) <> 'saved' then raise exception 'First ID must be saved'; end if;
+  foreach got in array array['', '0', '@name', '1234567890123456'] loop
+    begin
+      perform public.telegram_login_connect((u||'3')::uuid, a, got, '702');
+      raise exception 'Bad ID accepted: %',got;
+    exception when raise_exception then
+      if sqlerrm <> 'Telegram ID — только цифры, до 15 знаков' then raise; end if;
+    end;
+  end loop;
+  begin
+    perform public.telegram_login_connect((u||'3')::uuid, '{}', '703', '702');
+    raise exception 'Empty organizations accepted';
+  exception when raise_exception then
+    if sqlerrm <> 'Не указана организация' then raise; end if;
+  end;
+end $$;
 reset role;
+
+-- Подменные: действующий занимает ID, переведённый в штат и уволенный — нет,
+-- с незавершённым увольнением — занимает.
+insert into public.payroll_employees(id,account_id,venue_id,name,role_name,casual,active) values
+ ('c5360000-0000-4000-8004-000000000001','c5360000-0000-4000-8001-000000000001','c5360000-0000-4000-8002-000000000001','QA casual','QA',true,true);
+insert into public.payroll_casual_contacts(employee_id,account_id,venue_id,telegram_id) values
+ ('c5360000-0000-4000-8004-000000000001','c5360000-0000-4000-8001-000000000001','c5360000-0000-4000-8002-000000000001','800');
+create function pg_temp.connect_800() returns text language sql as $$
+ select public.telegram_login_connect('c5360000-0000-4000-8000-000000000003',
+  array['c5360000-0000-4000-8001-000000000001']::uuid[], '800',
+  (select telegram_id from public.profiles where id='c5360000-0000-4000-8000-000000000003')) $$;
+do $$begin
+ if pg_temp.connect_800() <> 'taken' then raise exception 'Active casual must hold the ID'; end if;
+ update public.payroll_employees set active=false where id='c5360000-0000-4000-8004-000000000001';
+ insert into public.payroll_casual_dismissals(actor_id,account_id,venue_id,employee_id,state,telegram_id)
+ values ('c5360000-0000-4000-8000-000000000002','c5360000-0000-4000-8001-000000000001','c5360000-0000-4000-8002-000000000001','c5360000-0000-4000-8004-000000000001','error','800');
+ if pg_temp.connect_800() <> 'taken' then raise exception 'Leaving casual must hold the ID'; end if;
+ update public.payroll_casual_dismissals set state='complete' where employee_id='c5360000-0000-4000-8004-000000000001';
+ if pg_temp.connect_800() <> 'saved' then raise exception 'Dismissed casual must not hold the ID'; end if;
+end $$;
+
+do $$begin
+ if has_function_privilege('anon','public.telegram_login_connect(uuid,uuid[],text,text)','EXECUTE')
+  or has_function_privilege('authenticated','public.telegram_login_connect(uuid,uuid[],text,text)','EXECUTE')
+  or not has_function_privilege('service_role','public.telegram_login_connect(uuid,uuid[],text,text)','EXECUTE')
+ then raise exception 'telegram_login_connect must be service-role only'; end if;
+end $$;
 rollback;

@@ -10,7 +10,7 @@ import { randomUUID } from "crypto";
 import { decryptSecret, encryptSecret } from "@/lib/integrations/crypto";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { genderSchema } from "@/lib/people/gender";
-import { loadTelegramLogin } from "@/lib/telegram-login/settings";
+import { checkTypedTelegram, loadTelegramLogin } from "@/lib/telegram-login/settings";
 import { resolveDefaultVenueId } from "@/lib/inventory/default-venue";
 import { storeVenueBindingPatch } from "@/lib/inventory/store-venue-binding";
 import { isQuickRestoLogin, QUICK_RESTO_LOGIN_ERROR } from "@/lib/integrations/quickresto/login";
@@ -368,7 +368,7 @@ export async function saveProfile(data: {
   telegramId: string | null;
   address:    string;
   photoUrl:   string | null;
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; telegramNote?: string | null }> {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Не авторизован" };
@@ -377,7 +377,8 @@ export async function saveProfile(data: {
   if (!gender.success) return { error: gender.error.issues[0].message };
 
   // Где вход через Telegram настроен, свой ID из браузера база не принимает (536).
-  const telegramId = data.telegramId !== null && !(await loadTelegramLogin(user.id)) ? data.telegramId.trim() : null;
+  const typed = data.telegramId === null ? null : await checkTypedTelegram(user.id, data.telegramId);
+  const telegramId = typed?.byButton ? null : (data.telegramId?.trim() ?? null);
 
   const { error } = await supabase
     .from("profiles")
@@ -395,7 +396,7 @@ export async function saveProfile(data: {
     .eq("id", user.id);
 
   if (error) return { error: errorText(error, "Не удалось сохранить профиль") };
-  return { error: null };
+  return { error: null, telegramNote: typed?.note };
 }
 
 // Получение системных ролей (для выбора в онбординге).

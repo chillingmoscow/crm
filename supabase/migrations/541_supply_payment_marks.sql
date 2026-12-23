@@ -3,7 +3,10 @@
 --  * private.supply_payment_marks — подтверждённая отметка и намерение, исход которого ещё неизвестен;
 --  * список и карточка: «Отмечена» и «Проверяем»; отметка видна и без подключённого чтения накладных.
 -- Тела: private.supply_rows, private.stock_supply_assert_unpaid, public.supply_list, public.supply_detail — из 539.
--- Прежняя сборка после миграции работает: подписи функций не изменились.
+-- Подписи функций прежние, но прежняя сборка не знает состояний «marked» и «checking»: список с накладной,
+-- отмеченной в Quick Resto без связанного расхода, у неё не откроется. Пока чтение накладных не подключено
+-- (private.supply_sources и private.supply_documents пусты), таких строк нет; если подключено — выкатывать
+-- код сразу за миграцией.
 -- Без своих begin/commit: применять одной транзакцией (psql -1), после 539.
 
 -- 1. Счета оплаты.
@@ -308,8 +311,8 @@ begin
     'timezone', private.supply_timezone(p_venue), 'seen', private.supply_payment_seen(p_venue, (r.data->>'id')::bigint),
     'pending', m.pending - 'by',
     -- Снять отметку могли и в Quick Resto: тогда прошлая дата есть только в истории копии.
-    'lastPaidDate', case when not (r.data->>'paid')::boolean then coalesce(m.last_paid_date::text,
-      (select h.before_data->>'paidDate' from private.supply_history h
+    'lastPaidDate', case when not (r.data->>'paid')::boolean then greatest(m.last_paid_date,
+      (select (h.before_data->>'paidDate')::date from private.supply_history h
         where h.document_id = r.document_id and h.before_data->>'paid' = 'true' and h.before_data->>'paidDate' is not null
         order by h.id desc limit 1)) end,
     -- Чем платили этому поставщику в прошлый раз.
@@ -452,10 +455,11 @@ $$;
 -- Намерения, исход которых не выяснился сразу: их доводит общий тик.
 create function public.stock_supply_payment_pending(p_limit integer default 20)
 returns table(account_id uuid, venue_id uuid, qr_id bigint, pending jsonb)
-language sql stable security definer set search_path = '' as $$
+language sql volatile security definer set search_path = '' as $$
+  -- Порядок случайный: накладные, которые прочитать не удаётся, не закрывают очередь остальным.
   select m.account_id, m.venue_id, m.qr_id, m.pending - 'by' from private.supply_payment_marks m
    where m.pending is not null and m.updated_at < now() - interval '2 minutes'
-   order by m.updated_at limit greatest(1, least(100, coalesce(p_limit, 20)))
+   order by random() limit greatest(1, least(100, coalesce(p_limit, 20)))
 $$;
 
 -- 5. Журнал оплаты несёт суммы: одного org.view_audit мало (539).

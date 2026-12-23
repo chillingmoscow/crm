@@ -38,7 +38,8 @@ export type PaymentDeps = {
   now: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
-export type PaymentOutcome = { state: "done" | "checking"; paid: SupplyPaid };
+/** `reason` — почему исход неизвестен (текст сбоя Quick Resto). */
+export type PaymentOutcome = { state: "done" | "checking"; paid: SupplyPaid; reason?: string };
 
 const WAIT = { attempts: 5, delayMs: 1_000 };
 /** Сколько ждём запись, на которую Quick Resto не ответил: позже она уже не появится. */
@@ -86,8 +87,10 @@ export function paymentDateIssue(date: string, today: string): string | null {
 /** Дата такая давняя, что сценарий расход уже не заведёт. */
 export const missesAdesk = (date: string, today: string) => daysBetween(date, today) > ADESK_DAYS;
 
-const stateOf = (doc: QrDoc, title: string | null = null) => {
+/** `hint` — что записывали: название счёта берём оттуда, если Quick Resto вернул тот же счёт без названия. */
+const stateOf = (doc: QrDoc, hint: SupplyPaid | null = null) => {
   const paid = paymentOf(doc);
+  const title = hint !== null && hint.accountId === paid.accountId ? hint.accountTitle : null;
   return {
     ...paid,
     accountTitle: paid.paid ? (paid.accountTitle ?? title) : null,
@@ -108,7 +111,7 @@ export async function settleSupplyPayment(deps: PaymentDeps, target: PaymentTarg
 
 async function settle(deps: PaymentDeps, target: PaymentTarget, doc: QrDoc): Promise<PaymentOutcome> {
   const { pending, known } = target;
-  const state = stateOf(doc, pending?.accountTitle);
+  const state = stateOf(doc, pending);
   if (pending) {
     const own = samePayment(state, pending, deps.timezone);
     // Запрос ещё может дойти: рано решать, что отметки нет.
@@ -143,33 +146,35 @@ export async function markSupplyPayment(
     throw new Error(`Накладную уже отметили оплаченной в Quick Resto: ${paidText(current, timezone) || "без даты и счёта"}`);
 
   const intent = await deps.begin(wanted);
-  let answered = true;
+  let failure: unknown = null;
   try {
     await deps.port.setPayment(doc, wanted.paid ? { paidAt: wanted.paidAt!, accountId: wanted.accountId! } : null);
   } catch (error) {
-    if (!isAmbiguousQrError(error)) {
-      await deps.finish(current, intent, false);
-      throw new Error(qrErrorText(error));
-    }
-    answered = false;
+    failure = error;
   }
+  const refused = failure !== null && !isAmbiguousQrError(failure);
+  const reason = failure === null ? undefined : qrErrorText(failure);
+  // Исход — только по чтению, и после отказа тоже: накладную могли тем временем отметить в Quick Resto.
   let after: QrDoc;
   try {
     after = await readUntil(
       () => deps.port.read(target.qrId),
       (d) => samePayment(paymentOf(d), wanted, timezone),
-      { ...WAIT, sleep: deps.sleep ?? realSleep },
+      { ...WAIT, attempts: refused ? 1 : WAIT.attempts, sleep: deps.sleep ?? realSleep },
     );
-  } catch {
-    return { state: "checking", paid: target.known };
+  } catch (error) {
+    // Намерение остаётся: его разберёт следующее чтение.
+    if (refused) throw new Error(reason);
+    return { state: "checking", paid: target.known, reason: reason ?? qrErrorText(error) };
   }
-  const state = stateOf(after, wanted.accountTitle);
+  const state = stateOf(after, wanted);
   if (samePayment(state, wanted, timezone)) {
     await deps.finish(state, intent, true);
     return { state: "done", paid: state };
   }
-  if (!answered) return { state: "checking", paid: target.known };
+  if (failure !== null && !refused) return { state: "checking", paid: target.known, reason };
   await deps.finish(state, intent, false);
+  if (refused) throw new Error(reason);
   throw new Error(
     samePayment(state, current, timezone)
       ? "Quick Resto не записал отметку. Попробуйте ещё раз"

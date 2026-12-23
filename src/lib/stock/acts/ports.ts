@@ -405,6 +405,8 @@ function messageOf(error: unknown): string {
 
 /** Коды, при которых запрос до Quick Resto точно не дошёл. */
 const UNDELIVERED_CODES = /\((ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)\)/;
+/** Соединение оборвалось, когда ответ уже читали: запрос Quick Resto получил. */
+const CUT_SHORT = /^(terminated|(this|the) operation was aborted|aborted)/i;
 
 /**
  * Исход записи неизвестен: таймаут, обрыв после отправки или 5xx шлюза — Quick
@@ -412,7 +414,7 @@ const UNDELIVERED_CODES = /\((ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOST
  */
 export function isAmbiguousQrError(error: unknown): boolean {
   const m = messageOf(error);
-  if (/timed out/i.test(m)) return true;
+  if (/timed out/i.test(m) || CUT_SHORT.test(m)) return true;
   if (/не удалось соединиться/i.test(m)) return !UNDELIVERED_CODES.test(m);
   return /Quick Resto вернул ошибку 5\d\d/.test(m);
 }
@@ -420,7 +422,7 @@ export function isAmbiguousQrError(error: unknown): boolean {
 /** Текст сбоя Quick Resto для человека (по-русски). */
 export function qrErrorText(error: unknown): string {
   const m = messageOf(error).trim();
-  if (/timed out/i.test(m)) return "Quick Resto не ответил вовремя";
+  if (/timed out/i.test(m) || CUT_SHORT.test(m)) return "Quick Resto не ответил вовремя";
   if (/не удалось соединиться/i.test(m)) return "Нет связи с Quick Resto";
   if (/back-office (auth failed|access denied)/i.test(m))
     return "Нет доступа к Quick Resto — проверьте подключение в настройках интеграции";

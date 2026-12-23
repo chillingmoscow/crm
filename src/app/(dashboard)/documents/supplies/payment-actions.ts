@@ -104,7 +104,12 @@ export type SupplyPaymentInfo = {
   /** Список отстал: отметку поставили или сняли в Quick Resto. */
   changed: boolean;
 };
-export type SupplyMarkResult = { state: "done" | "checking"; paid: boolean };
+export type SupplyMarkResult = {
+  state: "done" | "checking";
+  paid: boolean;
+  /** Почему исход неизвестен. */
+  reason?: string;
+};
 
 const dayOf = (paid: SupplyPaid, timezone: string) => (paid.paidAt === null ? null : actWhen(paid.paidAt, timezone).date);
 
@@ -136,7 +141,9 @@ export async function loadSupplyPayment(venueId: string, rowId: string) {
 
 async function mark(deps: PaymentDeps, json: TargetJson, target: PaymentTarget, wanted: SupplyPaid): Promise<SupplyMarkResult> {
   const r = await locked(json, () => markSupplyPayment(deps, target, wanted));
-  return { state: r.state, paid: wanted.paid };
+  // Человек увидит причину один раз, а разбирать сбой будем по журналу сервера.
+  if (r.reason) console.error(`[supplies] отметка оплаты ${target.qrId} не подтверждена:`, r.reason);
+  return { state: r.state, paid: wanted.paid, reason: r.reason };
 }
 
 /** Отметить накладную оплаченной: счёт Quick Resto и день оплаты. */

@@ -81,9 +81,46 @@ test("отказ Quick Resto снимает намерение, ответ бе�
   const refused = await setup({ failPayment: new Error("Quick Resto вернул ошибку 400: нельзя") });
   await assert.rejects(markSupplyPayment(refused.deps, refused.target, wanted()), /нельзя/);
   assert.deepEqual(refused.log, [["begin", true], ["finish", false, null, "new", false]]);
+  assert.equal(refused.port.calls.at(-1), "read:11069", "и после отказа состояние берём из чтения");
   const noop = await setup({ payment: "noop" });
   await assert.rejects(markSupplyPayment(noop.deps, noop.target, wanted()), /не записал отметку/);
   assert.deepEqual(noop.log.at(-1), ["finish", false, null, "new", false]);
+});
+
+test("отказ, а накладную тем временем отметили в Quick Resto: записываем то, что там", async () => {
+  const { deps, log, target, port } = await setup();
+  port.setPayment = async () => {
+    Object.assign(port.docs.get(11069), { paid: true, paymentDate: at("2026-12-22"), transactionAccount: { id: 9 } });
+    throw new Error("Quick Resto вернул ошибку 409: документ изменён");
+  };
+  await assert.rejects(markSupplyPayment(deps, target, wanted()), /документ изменён/);
+  assert.deepEqual(log.at(-1), ["finish", true, 9, "new", false]);
+});
+
+test("отказ, и перечитать не вышло: причина в ошибке, намерение остаётся", async () => {
+  const { deps, log, target, port } = await setup({ failPayment: new Error("Quick Resto вернул ошибку 400: нельзя") });
+  const read = port.read;
+  let n = 0;
+  port.read = (id) => (++n > 1 ? Promise.reject(new Error("terminated")) : read(id));
+  await assert.rejects(markSupplyPayment(deps, target, wanted()), /нельзя/);
+  assert.deepEqual(log, [["begin", true]]);
+});
+
+test("ответ оборвался на полуслове: это неясный исход, а не отказ", async () => {
+  for (const message of ["terminated", "This operation was aborted", "Quick Resto вернул ошибку 500: сбой"]) {
+    const { deps, log, target } = await setup({ failPayment: new Error(message) });
+    const r = await markSupplyPayment(deps, target, wanted());
+    assert.equal(r.state, "checking", message);
+    assert.match(r.reason, /не ответил вовремя|ошибку 500/);
+    assert.deepEqual(log, [["begin", true]]);
+  }
+});
+
+test("Quick Resto вернул другой счёт без названия: чужое название не подставляем", async () => {
+  const { deps, target, port } = await setup({}, { paid: true, paymentDate: at("2026-12-20"), transactionAccount: { id: 9 } });
+  const pending = { ...wanted(), id: "old", at: NOW - 3 * 60_000 };
+  assert.equal((await settleSupplyPayment(deps, { ...target, pending })).paid.accountTitle, null);
+  assert.equal(port.calls.length, 1);
 });
 
 test("накладную уже отметили в Quick Resto другим счётом: чужое не перезаписываем, но показываем", async () => {

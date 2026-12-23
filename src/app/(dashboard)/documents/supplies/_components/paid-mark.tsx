@@ -76,8 +76,9 @@ export function PaidMark({
     const check = async () => {
       const r = await loadSupplyPayment(venueId, row.id).catch(() => null);
       if (!active) return;
-      if (r?.ok && r.data.changed) await changedRef.current();
-      else timer = setTimeout(() => void check(), CHECK_MS);
+      // Отметку мог разобрать и общий тик: тогда здесь ничего не изменилось, а строка списка отстала.
+      if (r?.ok && r.data.state !== "checking") await changedRef.current();
+      if (active) timer = setTimeout(() => void check(), CHECK_MS);
     };
     void check();
     return () => {
@@ -98,7 +99,7 @@ export function PaidMark({
         setAccountId(next.defaultAccountId === null ? "" : String(next.defaultAccountId));
         setDate(next.today);
       }
-      if (next.changed) await onChanged();
+      if (next.changed || next.state !== (checking ? "checking" : data.paid ? "paid" : "unpaid")) await onChanged();
     } catch (e) {
       if (own === request.current) setError(actionErrorMessage(e, "Quick Resto не ответил. Попробуйте ещё раз"));
     }
@@ -120,7 +121,8 @@ export function PaidMark({
           : await unmarkSupplyPaid({ venueId, rowId: row.id }),
       );
       close();
-      if (r.state === "checking") toast.message("Quick Resto не подтвердил отметку. Проверяем, записалась ли она");
+      if (r.state === "checking")
+        toast.message("Quick Resto не подтвердил отметку. Проверяем, записалась ли она", { description: r.reason });
       else toast.success(paid ? "Накладная отмечена оплаченной" : "Отметка об оплате снята");
     } catch (e) {
       setError(actionErrorMessage(e, paid ? "Не удалось отметить оплату" : "Не удалось снять отметку"));
@@ -141,9 +143,9 @@ export function PaidMark({
     : info.state === "checking"
       ? "Прошлая отметка ещё проверяется. Подождите минуту"
       : dialog === "mark" && info.state === "paid"
-        ? `Накладную уже отметили оплаченной в Quick Resto: ${paidText(info.paidDate, info.accountTitle)}`
+        ? `Накладную уже отметили оплаченной: ${paidText(info.paidDate, info.accountTitle)}`
         : dialog === "unmark" && info.state === "unpaid"
-          ? "Отметку уже сняли в Quick Resto"
+          ? "Отметку уже сняли"
           : dialog === "mark" && info.accounts.length === 0
             ? "В Quick Resto нет счетов оплаты. Заведите счёт там и откройте окно ещё раз"
             : undefined;
@@ -155,13 +157,13 @@ export function PaidMark({
       kind: "irreversible",
     });
   if (info && date && missesAdesk(date, info.today))
-    effects.push({ text: "Оплата давняя: расход в Adesk сам не появится, внесите его там вручную", kind: "irreversible" });
+    effects.push({ text: "Оплата давняя: расход в Adesk по отметке не появится. Если его там нет и из банка он не придёт, внесите вручную", kind: "irreversible" });
 
   return (
     <DrawerSection
       title="Оплата"
       actions={
-        canMark && !checking && !row.missing ? (
+        canMark && !checking && !row.missing && data.processed ? (
           <Button size="sm" variant="outline" className="gap-2" onClick={() => void open(data.paid ? "unmark" : "mark")}>
             {data.paid ? <Undo2 className="size-4" /> : <BadgeCheck className="size-4" />}
             {data.paid ? "Снять отметку" : "Отметить оплаченной"}

@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Loader2, Search } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import type { ActFormProduct, ActKind } from "@/lib/stock/acts/form";
 import { formatSmall } from "@/lib/stock/acts/processing";
 import { filterProducts, PRODUCT_SEARCH_LIMIT } from "@/lib/stock/acts/product-search";
@@ -105,7 +105,7 @@ export function ProductPicker({
         })
         .catch((e: unknown) => {
           if (n === seq.current)
-            setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось найти позиции" });
+            setState({ kind: "error", message: actionErrorMessage(e, "Не удалось найти позиции") });
         });
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);

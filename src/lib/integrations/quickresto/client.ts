@@ -2399,7 +2399,7 @@ const INCOMING_MODULE = MARKED_INVOICES.supply.moduleName;
 const INCOMING_ITEMS_MODULE = "warehouse.documents.items.incoming";
 const INCOMING_INVOICE_CLASS = MARKED_INVOICES.supply.className;
 
-/** Следующий номер накладной («ПН16780») — только когда в бумаге номера нет. */
+/** Следующий номер накладной («ПН…») — только когда в бумаге номера нет. */
 export function preinitIncomingNumberBackOffice(input: {
   layerName: string;
   baseUrl?: string | null;

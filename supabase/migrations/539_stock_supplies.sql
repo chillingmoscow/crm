@@ -340,7 +340,10 @@ begin
     end if;
     if prior.input_hash = hash or (op = 'create' and prior.action = 'create') then
       select * into r from public.stock_acts where id = prior.act_id;
-      return jsonb_build_object('id', r.id, 'revision', r.revision, 'status', r.status, 'repeated', true);
+      -- Ввод поправили после потерянного ответа: записан прежний. Форма продолжит как правку первой
+      -- ревизии — если накладную успел изменить кто-то ещё, его правка не затрётся.
+      return jsonb_build_object('id', r.id, 'status', r.status, 'repeated', true, 'changed', prior.input_hash <> hash,
+        'revision', case when prior.input_hash <> hash then 1 else r.revision end);
     end if;
     if prior.action = op and prior.act_id = p_act then
       raise exception 'Изменение уже сохранено — обновите карточку и проверьте';
@@ -557,8 +560,9 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- Сведения берём из того, что новее: акт после нашей записи, зеркало — после чтения Quick Resto.
+-- Проведённый документ менять нельзя, поэтому проведённой накладной верим по Quick Resto всегда.
 create function private.supply_rows(a uuid, v uuid)
-returns table(id uuid, revision integer, data jsonb, source_missing boolean, payment jsonb, document_id uuid, act jsonb, counted boolean)
+returns table(id uuid, revision integer, data jsonb, source_missing boolean, document_id uuid, act jsonb, counted boolean)
 language sql stable set search_path = '' as $$
   with clock as (
     select coalesce((select s.timezone from public.sales_settings s where s.venue_id = v),
@@ -574,13 +578,15 @@ language sql stable set search_path = '' as $$
                           where l.account_id = s.account_id and l.act_id = s.id) sums on true
      where s.account_id = a and s.venue_id = v and s.kind = 'supply' and s.status <> 'deleted'
   ), docs as (
-    -- Черновик, который правка заменила новым, остаётся в зеркале до следующего чтения.
-    select d.*, private.supply_read_at(d.id) read_at from private.supply_documents d
+    -- Черновик, который правка заменила новым, остаётся в зеркале до следующего чтения. Удалённую со
+    -- связанным расходом не прячем: иначе связь негде снять.
+    select d.* from private.supply_documents d
      where d.account_id = a and d.venue_id = v
-       and not exists (select 1 from public.stock_act_qr_docs q where q.account_id = a and q.qr_external_id = d.qr_id and q.deleted)
+       and (not exists (select 1 from public.stock_act_qr_docs q where q.account_id = a and q.qr_external_id = d.qr_id and q.deleted)
+         or exists (select 1 from private.supply_payment_links l where l.document_id = d.id and l.deleted_at is null))
   )
   select coalesce(d.id, s.id), coalesce(d.revision, s.revision),
-         case when s.id is null or d.read_at > s.updated_at then d.data
+         case when s.id is null or r.read_at > s.updated_at or (s.status = 'posted' and (d.data->>'processed')::boolean) then d.data
            else coalesce(d.data, '{"version":0,"businessId":null,"paid":false,"paidAt":null,"paidDate":null,"accountId":null,"accountTitle":null,"issues":[]}'::jsonb)
              || jsonb_build_object(
                'id', coalesce(s.qr_external_id, 0), 'number', coalesce(nullif(s.supplier_number, ''), s.qr_number, 'Без номера'),
@@ -591,14 +597,13 @@ language sql stable set search_path = '' as $$
                'processed', s.status = 'posted', 'amountCents', coalesce(s.amount, 0)) end
            || case when s.author is null then '{}'::jsonb else jsonb_build_object('authorName', s.author) end
            || case when s.id is null or d.id is not null or s.author is not null then '{}'::jsonb else '{"authorName":null}'::jsonb end,
-         coalesce(d.source_missing and (s.id is null or d.read_at > s.updated_at), false),
-         case when d.id is not null then private.supply_payment_summary(d.id)
-           else jsonb_build_object('state', 'unlinked', 'allocatedCents', 0, 'paidCents', 0, 'remainingCents', coalesce(s.amount, 0), 'sourceMismatch', false) end,
+         coalesce(d.source_missing and (s.id is null or r.read_at > s.updated_at), false),
          d.id,
          case when s.id is null then null else jsonb_build_object('id', s.id, 'status', s.status, 'hold', s.send_hold,
            'mine', coalesce(s.created_by = (select auth.uid()), false)) end,
          s.id is null or s.status in ('pending', 'posting', 'posted')
     from acts s full join docs d on d.qr_id = s.qr_external_id
+    left join lateral (select private.supply_read_at(d.id) read_at where s.id is not null and d.id is not null) r on true
 $$;
 
 create or replace function public.supply_detail(p_venue uuid,p_document uuid,p_before bigint default null)returns jsonb language plpgsql security definer set search_path=''as $$
@@ -613,26 +618,92 @@ declare a uuid:=private.supply_view_scope(p_venue);fin boolean:=public.has_permi
 end $$;
 
 drop function public.supply_list(uuid, date, date, text, text, bigint, bigint, boolean, integer, integer, text, boolean);
-create function public.supply_list(p_venue uuid,p_from date,p_to date,p_search text default '',p_paid text default '',p_provider bigint default null,p_store bigint default null,p_missing boolean default false,p_page integer default 0,p_size integer default 25,p_sort text default 'date',p_desc boolean default true,p_view text default '')returns jsonb language plpgsql security definer set search_path=''as $$
-declare a uuid:=private.supply_view_scope(p_venue);result jsonb;providers jsonb;stores jsonb;source private.supply_sources;j private.supply_jobs;begin
- perform pg_advisory_xact_lock_shared(hashtextextended('supply-publish:'||p_venue,0));
- if p_from is null or p_to is null or p_from>p_to or p_to-p_from>366 or length(p_search)>120 or p_paid not in('','paid','unpaid','draft','review')or p_page not between 0 and 100000 or p_size not in(25,50,100)or p_sort not in('date','number','provider','amount','paid')or p_view not in('','pending','mine')then raise exception 'Проверьте фильтры поставок';end if;
- with selected as(
- select d.* from private.supply_rows(a,p_venue)d where(p_missing or not d.source_missing) and(d.data->>'invoiceDate')::date between p_from and p_to and(p_search=''or position(lower(trim(p_search))in lower(coalesce(d.data->>'number','')||' '||coalesce(d.data->>'providerName','')))>0)and(p_provider is null or(d.data->>'providerId')::bigint=p_provider)and(p_store is null or(d.data->>'storeId')::bigint=p_store)and(p_paid=''or(p_paid='paid'and d.payment->>'state'='paid')or(p_paid='unpaid'and d.payment->>'state'in('unlinked','partial'))or(p_paid='draft'and not(d.data->>'processed')::boolean)or(p_paid='review'and(jsonb_array_length(d.data->'issues')>0 or d.payment->>'state'='review' or (d.payment->>'sourceMismatch')::boolean)))
-  -- Отклонённая — не документ: её видит только автор, в «Моих».
-  and(p_view='mine'or d.act->>'status'is distinct from'rejected')
-  and(p_view=''or(p_view='pending'and d.act->>'status'in('saved','send_failed','send_unknown','pending','posting'))or(p_view='mine'and(d.act->>'mine')::boolean))
- ),ordered as(select *,row_number()over(order by
- case when not p_desc and p_sort='date'then data->>'invoiceAt'end asc nulls last,case when p_desc and p_sort='date'then data->>'invoiceAt'end desc nulls last,
- case when not p_desc and p_sort='number'then lower(data->>'number')end asc nulls last,case when p_desc and p_sort='number'then lower(data->>'number')end desc nulls last,
- case when not p_desc and p_sort='provider'then lower(data->>'providerName')end asc nulls last,case when p_desc and p_sort='provider'then lower(data->>'providerName')end desc nulls last,
- case when not p_desc and p_sort='amount'then(data->>'amountCents')::bigint end asc nulls last,case when p_desc and p_sort='amount'then(data->>'amountCents')::bigint end desc nulls last,
- case when not p_desc and p_sort='paid'then payment->>'state' end asc nulls last,case when p_desc and p_sort='paid'then payment->>'state' end desc nulls last,id)rn from selected)
- select jsonb_build_object('rows',coalesce((select jsonb_agg(jsonb_build_object('id',id,'revision',revision,'data',data,'missing',source_missing,'payment',payment,'documentId',document_id,'act',act)order by rn)from ordered where rn>p_page*p_size and rn<=(p_page+1)*p_size),'[]'::jsonb),'total',(select count(*)from selected),'amountCents',(select coalesce(sum((data->>'amountCents')::bigint),0)from selected where counted),'paidCents',(select coalesce(sum((payment->>'paidCents')::bigint),0)from selected where counted),'unpaidCents',(select coalesce(sum((payment->>'remainingCents')::bigint),0)from selected where counted),'reviewCount',(select count(*)from selected where payment->>'state'='review'))into result;
- select coalesce(jsonb_agg(x order by x->>'name'),'[]')into providers from(select distinct jsonb_build_object('id',(data->>'providerId')::bigint,'name',coalesce(data->>'providerName','Поставщик №'||(data->>'providerId')))x from private.supply_rows(a,p_venue)where data->>'providerId'is not null)s;
- select coalesce(jsonb_agg(x order by x->>'name'),'[]')into stores from(select distinct jsonb_build_object('id',(data->>'storeId')::bigint,'name',data->>'storeTitle')x from private.supply_rows(a,p_venue)where data->>'storeId'is not null)s;
- select *into source from private.supply_sources where account_id=a and venue_id=p_venue;select *into j from private.supply_jobs where account_id=a and venue_id=p_venue order by created_at desc,id desc limit 1;
- return result||jsonb_build_object('venueId',p_venue,'providers',providers,'stores',stores,'canConfigure',public.is_account_owner(a),'configured',exists(select 1 from private.supply_read_rules where venue_id=p_venue),'months',coalesce((select jsonb_agg(period_key order by period_key)from(select distinct left(data->>'invoiceDate',7)as period_key from private.supply_rows(a,p_venue)where not source_missing)periods),'[]'::jsonb),'timezone',coalesce((select timezone from public.sales_settings where venue_id=p_venue),'Europe/Moscow'),'checkedAt',source.checked_at,'sourceVersion',source.version,'job',case when j.id is null then null else jsonb_build_object('state',j.state,'phase',j.phase,'cursor',j.cursor,'error',j.last_error)end);
+create function public.supply_list(p_venue uuid, p_from date, p_to date, p_search text default '', p_paid text default '',
+  p_provider bigint default null, p_store bigint default null, p_missing boolean default false, p_page integer default 0,
+  p_size integer default 25, p_sort text default 'date', p_desc boolean default true, p_view text default '')
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  a uuid := private.supply_view_scope(p_venue);
+  result jsonb;
+  source private.supply_sources;
+  j private.supply_jobs;
+begin
+  perform pg_advisory_xact_lock_shared(hashtextextended('supply-publish:' || p_venue, 0));
+  if p_from is null or p_to is null or p_from > p_to or p_to - p_from > 366 or length(p_search) > 120
+     or p_paid not in ('', 'paid', 'unpaid', 'draft', 'review') or p_page not between 0 and 100000 or p_size not in (25, 50, 100)
+     or p_sort not in ('date', 'number', 'provider', 'amount', 'paid') or p_view not in ('', 'pending', 'mine') then
+    raise exception 'Проверьте фильтры поставок';
+  end if;
+  -- Все накладные заведения читаем один раз, а оплату считаем только для выбранных.
+  with everything as materialized (
+    select * from private.supply_rows(a, p_venue)
+  ), found as (
+    select e.*,
+           case when e.document_id is not null then private.supply_payment_summary(e.document_id)
+             else jsonb_build_object('state', 'unlinked', 'allocatedCents', 0, 'paidCents', 0,
+               'remainingCents', (e.data->>'amountCents')::bigint, 'sourceMismatch', false) end payment
+      from everything e
+     where (p_missing or not e.source_missing)
+       and (e.data->>'invoiceDate')::date between p_from and p_to
+       and (p_search = '' or position(lower(trim(p_search)) in lower(coalesce(e.data->>'number', '') || ' ' || coalesce(e.data->>'providerName', ''))) > 0)
+       and (p_provider is null or (e.data->>'providerId')::bigint = p_provider)
+       and (p_store is null or (e.data->>'storeId')::bigint = p_store)
+       -- Отклонённая — не документ: её видит только автор, в «Моих».
+       and (p_view = 'mine' or e.act->>'status' is distinct from 'rejected')
+       and (p_view = ''
+         or (p_view = 'pending' and e.act->>'status' in ('saved', 'send_failed', 'send_unknown', 'pending', 'posting'))
+         or (p_view = 'mine' and (e.act->>'mine')::boolean))
+  ), selected as materialized (
+    select * from found
+     where p_paid = ''
+        or (p_paid = 'paid' and payment->>'state' = 'paid')
+        or (p_paid = 'unpaid' and payment->>'state' in ('unlinked', 'partial'))
+        or (p_paid = 'draft' and not (data->>'processed')::boolean)
+        or (p_paid = 'review' and (jsonb_array_length(data->'issues') > 0 or payment->>'state' = 'review' or (payment->>'sourceMismatch')::boolean))
+  ), ordered as (
+    select *, row_number() over (order by
+      case when not p_desc and p_sort = 'date' then data->>'invoiceAt' end asc nulls last,
+      case when p_desc and p_sort = 'date' then data->>'invoiceAt' end desc nulls last,
+      case when not p_desc and p_sort = 'number' then lower(data->>'number') end asc nulls last,
+      case when p_desc and p_sort = 'number' then lower(data->>'number') end desc nulls last,
+      case when not p_desc and p_sort = 'provider' then lower(data->>'providerName') end asc nulls last,
+      case when p_desc and p_sort = 'provider' then lower(data->>'providerName') end desc nulls last,
+      case when not p_desc and p_sort = 'amount' then (data->>'amountCents')::bigint end asc nulls last,
+      case when p_desc and p_sort = 'amount' then (data->>'amountCents')::bigint end desc nulls last,
+      case when not p_desc and p_sort = 'paid' then payment->>'state' end asc nulls last,
+      case when p_desc and p_sort = 'paid' then payment->>'state' end desc nulls last, id) rn
+      from selected
+  )
+  select jsonb_build_object(
+    'rows', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'revision', revision, 'data', data, 'missing', source_missing,
+        'payment', payment, 'documentId', document_id, 'act', act) order by rn)
+      from ordered where rn > p_page * p_size and rn <= (p_page + 1) * p_size), '[]'::jsonb),
+    'total', (select count(*) from selected),
+    'amountCents', (select coalesce(sum((data->>'amountCents')::bigint), 0) from selected where counted),
+    'paidCents', (select coalesce(sum((payment->>'paidCents')::bigint), 0) from selected where counted),
+    'unpaidCents', (select coalesce(sum((payment->>'remainingCents')::bigint), 0) from selected where counted),
+    'reviewCount', (select count(*) from selected where payment->>'state' = 'review'),
+    -- Название — из последней накладной: поставщика и склад переименовывают.
+    'providers', (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) order by x.name), '[]')
+      from (select distinct on ((data->>'providerId')::bigint) (data->>'providerId')::bigint id,
+                   coalesce(data->>'providerName', 'Поставщик №' || (data->>'providerId')) name
+              from everything where data->>'providerId' is not null
+             order by (data->>'providerId')::bigint, data->>'invoiceAt' desc) x),
+    'stores', (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name) order by x.name), '[]')
+      from (select distinct on ((data->>'storeId')::bigint) (data->>'storeId')::bigint id, data->>'storeTitle' name
+              from everything where data->>'storeId' is not null
+             order by (data->>'storeId')::bigint, data->>'invoiceAt' desc) x),
+    'months', (select coalesce(jsonb_agg(m.month order by m.month), '[]')
+      from (select distinct left(data->>'invoiceDate', 7) as month from everything where not source_missing) m))
+  into result;
+  select * into source from private.supply_sources where account_id = a and venue_id = p_venue;
+  select * into j from private.supply_jobs where account_id = a and venue_id = p_venue order by created_at desc, id desc limit 1;
+  return result || jsonb_build_object('venueId', p_venue, 'canConfigure', public.is_account_owner(a),
+    'configured', exists (select 1 from private.supply_read_rules where venue_id = p_venue),
+    'timezone', coalesce((select timezone from public.sales_settings where venue_id = p_venue), 'Europe/Moscow'),
+    'checkedAt', source.checked_at, 'sourceVersion', source.version,
+    'job', case when j.id is null then null
+      else jsonb_build_object('state', j.state, 'phase', j.phase, 'cursor', j.cursor, 'error', j.last_error) end);
 end $$;
 
 -- Накладную поменяли, пока её читали: два прохода не сошлись. С накладными из Sheerly это обычное дело,
@@ -668,13 +739,17 @@ exception when raise_exception then
 end;
 $$;
 create function public.stock_supply_recheck(p_limit integer default 20) returns uuid[]
-language sql stable security definer set search_path = public, pg_catalog as $$
+language sql volatile security definer set search_path = public, pg_catalog as $$
+  -- Порядок случайный: накладные, которые прочитать не удаётся, не закрывают очередь остальным.
   select coalesce(array_agg(x.id), '{}') from (
-    select distinct s.id from public.stock_acts s
-      join public.stock_act_qr_docs q on q.account_id = s.account_id and q.act_id = s.id and not q.deleted
-      join private.supply_documents d on d.account_id = s.account_id and d.venue_id = s.venue_id and d.qr_id = q.qr_external_id
-     where s.kind = 'supply' and s.status = 'posted' and private.supply_read_at(d.id) > s.updated_at
-       and (d.source_missing or not (d.data->>'processed')::boolean)
+    select s.id from public.stock_acts s
+     where s.kind = 'supply' and s.status = 'posted'
+       and exists (select 1 from public.stock_act_qr_docs q
+             join private.supply_documents d on d.account_id = q.account_id and d.venue_id = s.venue_id and d.qr_id = q.qr_external_id
+            where q.account_id = s.account_id and q.act_id = s.id and not q.deleted
+              and (d.source_missing or not (d.data->>'processed')::boolean)
+              and private.supply_read_at(d.id) > s.updated_at)
+     order by random()
      limit greatest(1, least(100, coalesce(p_limit, 20)))) x
 $$;
 

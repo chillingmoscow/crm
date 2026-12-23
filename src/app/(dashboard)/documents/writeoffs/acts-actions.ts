@@ -18,7 +18,8 @@ import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { masterDepartmentIds, type WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
 import { sendAndPostStockAct } from "@/lib/stock/acts/autopost";
 import { createAutopostDeps, createStockActDeps, readStoreStock } from "@/lib/stock/acts/runtime";
-import { itemRole, portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
+import { isSupplyPaidInQr, itemRole, portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
+import { SUPPLY_PAID_ERROR } from "@/lib/stock/acts/supply-doc";
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
@@ -231,10 +232,19 @@ export async function deleteStockAct(actId: string, revision: number) {
     uuid.parse(actId);
     revisionSchema.parse(revision);
     const s = await scope();
+    await refusePaidSupply(s, actId);
     const r = await s.db.rpc("stock_act_delete", { p_act: actId, p_revision: revision });
     if (r.error) throw new Error(errorText(r.error, "Не удалось удалить акт"));
     return { removedInQuickResto: await removeDrafts(s, actId) };
   }, "Не удалось удалить акт");
+}
+
+/** Накладную, оплаченную в Quick Resto, не удаляют и не отклоняют: пропала бы отметка оплаты. */
+async function refusePaidSupply(s: Scope, actId: string) {
+  const row = await s.db.from<{ kind: string }>("stock_acts").select("kind").eq("id", actId).maybeSingle();
+  if (row.data?.kind !== "supply") return;
+  const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id }).catch(() => null);
+  if (deps && (await isSupplyPaidInQr(deps, actId))) throw new Error(SUPPLY_PAID_ERROR);
 }
 
 async function removeDrafts(s: Scope, actId: string): Promise<boolean> {
@@ -292,6 +302,7 @@ export async function rejectStockAct(actId: string, revision: number, reason: st
     revisionSchema.parse(revision);
     const s = await scope();
     requirePost(s);
+    await refusePaidSupply(s, actId);
     const r = await s.db.rpc("stock_act_reject", { p_act: actId, p_revision: revision, p_reason: reason });
     if (r.error) throw new Error(errorText(r.error, "Не удалось отклонить акт"));
     return { removedInQuickResto: await removeDrafts(s, actId) };

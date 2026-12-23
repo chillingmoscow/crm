@@ -14,7 +14,7 @@ import { Field, RequiredMark } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { TimePicker } from "@/components/ui/time-picker";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { randomUuid } from "@/lib/hall/uuid";
@@ -218,7 +218,7 @@ export function useStockActSheet({
       .then(unwrapAction)
       .then((r) => setReasons({ kind: "ready", setup: r }))
       .catch((e: unknown) =>
-        setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
+        setReasons({ kind: "error", message: actionErrorMessage(e, "Не удалось загрузить причины списания") }),
       );
   }, [venueId, kind]);
   useEffect(() => {
@@ -256,7 +256,7 @@ export function useStockActSheet({
       .then((r) => active && setCatalog({ kind: "ready", templateId, ...r }))
       .catch(
         (e: unknown) =>
-          active && setCatalog({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить позиции" }),
+          active && setCatalog({ kind: "error", message: actionErrorMessage(e, "Не удалось загрузить позиции") }),
       );
     return () => {
       active = false;
@@ -469,9 +469,11 @@ export function useStockActSheet({
         }),
       );
       if (!form.actId) keepDraft(KEPT_FORM[kind], null);
+      // Прошлый ответ не дошёл: записан прежний ввод, а его могли с тех пор поправить. Не проводим вслепую.
+      const unchecked = saved.repeated && !form.actId;
       // Не дошёл до Quick Resto — проводить нечего, об этом скажет обычное сообщение.
       const posted =
-        andPost && saved.status === "pending" ? await postStockAct(saved.id, saved.revision, null).catch(postFailed) : null;
+        andPost && !unchecked && saved.status === "pending" ? await postStockAct(saved.id, saved.revision, null).catch(postFailed) : null;
       setOpen(false);
       setForm(null);
       setBase(null);
@@ -485,7 +487,7 @@ export function useStockActSheet({
       else if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
         toast.success(
           saved.repeated
-            ? "Этот акт уже был отправлен"
+            ? "Этот акт уже был сохранён — проверьте его в списке"
             : form.actId
               ? "Акт сохранён"
               : form.kind === "cooking"
@@ -500,7 +502,7 @@ export function useStockActSheet({
         });
       await onSaved?.(saved);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить акт");
+      setError(actionErrorMessage(e, "Нет связи с сервером. Нажмите ещё раз — второй такой же акт не появится"));
     } finally {
       busyRef.current = false;
       setBusy(false);

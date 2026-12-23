@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Skeleton } from "@/components/ui/skeleton";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { formatInventoryQuantity } from "@/lib/format/amount";
 import { formatDateCell, formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { docNumber } from "@/lib/format/number";
@@ -333,7 +333,7 @@ export function SupplyPanel({
       setAct(card);
       showDetail(document);
     } catch (e) {
-      if (own === request.current) setError(e instanceof Error ? e.message : "Не удалось открыть накладную");
+      if (own === request.current) setError(actionErrorMessage(e, "Не удалось открыть накладную"));
     }
   }, [venueId, actId, documentId]);
   // Строка списка обновилась (провели, прочитали Quick Resto) — карточка перечитывается вслед за ней.
@@ -353,7 +353,7 @@ export function SupplyPanel({
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setDetail((old) => old && { ...old, history: [...old.history, ...next.history.slice(0, HISTORY_PAGE)] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Не удалось загрузить историю");
+      toast.error(actionErrorMessage(e, "Не удалось загрузить историю"));
     } finally {
       setHistoryLoading(false);
     }
@@ -363,6 +363,8 @@ export function SupplyPanel({
   const { data } = row;
   const view = act ? supplyStatusView(act.status) : row.act ? supplyStatusView(row.act.status) : null;
   const totals = act ? supplyTotals(act.lines.map((l) => ({ amountCents: l.amountCents ?? 0, vatRate: l.vatRate ?? 0 }))) : null;
+  // Перед проведением накладную исправили прямо в Quick Resto: верим ему, а позиции у нас прежние.
+  const changedInQr = act?.status === "posted" && data.processed && totals !== null && data.amountCents !== totals.amountCents;
   const own = row.act?.mine === true;
   const backdated = !!act && Math.abs(Date.parse(act.createdAt) - Date.parse(act.occurredAt)) > 60 * 60_000;
   // У «Без номера» номер дал Quick Resto: он уже в заголовке.
@@ -383,9 +385,9 @@ export function SupplyPanel({
       <DrawerSummary label="Данные накладной">
         <DrawerSummaryTotal
           label="Сумма накладной"
-          hint={totals ? (totals.vatCents ? `в том числе НДС ${formatCents(totals.vatCents)}` : "без НДС") : undefined}
+          hint={totals && !changedInQr ? (totals.vatCents ? `в том числе НДС ${formatCents(totals.vatCents)}` : "без НДС") : undefined}
         >
-          {totals ? formatCents(totals.amountCents) : money(data.amountCents)}
+          {act ? formatCents(changedInQr || !totals ? data.amountCents : totals.amountCents) : money(data.amountCents)}
         </DrawerSummaryTotal>
         <DrawerSummaryItem icon={<CalendarDays />} label="Дата и склад">
           {(act ? formatDayMonthTime(act.occurredAt, new Date(), timezone) : formatDayMonth(data.invoiceDate)) ?? "—"} ·{" "}
@@ -423,6 +425,13 @@ export function SupplyPanel({
           </DrawerSummaryItem>
         )}
       </DrawerSummary>
+
+      {changedInQr && (
+        <p role="note" className={WARNING}>
+          Накладную изменили в Quick Resto: здесь внесли на {formatCents(totals.amountCents)}, а проведена она на{" "}
+          {formatCents(data.amountCents)}. Позиции ниже — как их внесли здесь, точные смотрите в Quick Resto
+        </p>
+      )}
 
       {act && <ActSections act={act} onOpenPhoto={setViewer} />}
 

@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Textarea } from "@/components/ui/textarea";
 import { TimePicker } from "@/components/ui/time-picker";
-import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { formatDayMonth } from "@/lib/format/date";
@@ -149,7 +149,7 @@ export function useSupplySheet({
         setState({ kind: "ready", options });
         return options;
       } catch (e) {
-        const message = e instanceof Error ? e.message : "Не удалось загрузить настройки накладной";
+        const message = actionErrorMessage(e, "Не удалось загрузить настройки накладной");
         // Прежние списки остаются в форме: обновить их не вышло, но работать можно.
         setState((s) => (s.kind === "ready" ? s : { kind: "error", message }));
         throw new Error(message);
@@ -174,7 +174,7 @@ export function useSupplySheet({
       if (added.length > 0) toast.success(`Появились поставщики: ${added.map((s) => s.title).join(", ")}`);
       else toast.message("Список обновлён, новых поставщиков нет");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Не удалось обновить список");
+      toast.error(actionErrorMessage(e, "Не удалось обновить список"));
     } finally {
       setRefreshing(false);
     }
@@ -289,6 +289,13 @@ export function useSupplySheet({
         }),
       );
       if (!form.actId) keepDraft(KEPT_FORM, null);
+      if (saved.changed) {
+        // Прошлый ответ не дошёл, а ввод с тех пор поправили: записан прежний. Не проводим и не закрываем.
+        setForm({ ...form, actId: saved.id, revision: saved.revision, requestKey: randomUuid(), storeId, vatRate: rate });
+        setError("Накладная уже сохранена с прежними данными. Проверьте и сохраните ещё раз — запишем исправления");
+        await onSaved?.();
+        return;
+      }
       const posted =
         andPost && saved.status === "pending" ? await postStockAct(saved.id, saved.revision, null).catch(postFailed) : null;
       setOpen(false);
@@ -316,7 +323,7 @@ export function useSupplySheet({
         });
       await onSaved?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось сохранить накладную");
+      setError(actionErrorMessage(e, "Нет связи с сервером. Нажмите ещё раз — вторая такая же накладная не появится"));
     } finally {
       busyRef.current = false;
       setBusy(null);

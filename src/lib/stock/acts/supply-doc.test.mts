@@ -52,7 +52,7 @@ test("одна позиция двумя строками с разной цен
 test("поставщик, номер, склад", () => {
   const want = { supplierExternalId: "3", number: "А-1", storeExternalId: 2 };
   assert.equal(supplyHeaderMatches(doc(), want), true);
-  assert.equal(supplyHeaderMatches(doc({ documentNumber: "ПН16780" }), { ...want, number: "" }), true);
+  assert.equal(supplyHeaderMatches(doc({ documentNumber: "ПН100" }), { ...want, number: "" }), true);
   assert.equal(supplyHeaderMatches(doc(), { ...want, number: "" }), false, "номер из бумаги убрали");
   assert.equal(supplyHeaderMatches(doc(), { ...want, number: "А-2" }), false);
   assert.equal(supplyHeaderMatches(doc(), { ...want, supplierExternalId: "4" }), false);

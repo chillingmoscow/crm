@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 
 import { uploadStockActPhoto as uploadStockActPhotoRaw } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import type { ActFormPhoto } from "@/lib/stock/acts/form";
@@ -31,7 +31,7 @@ export function usePhotoUpload(onUploaded: (requestKey: string, photo: ActFormPh
         const photo = unwrapAction(await uploadStockActPhoto(data));
         onUploaded(requestKey, { fileId: photo.fileId, url: photo.url });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Не удалось загрузить фотографию");
+        setError(actionErrorMessage(e, "Не удалось загрузить фотографию"));
       } finally {
         setUploading((n) => Math.max(0, n - 1));
       }

@@ -9,7 +9,8 @@ import { listProviders, listVatRates } from "@/lib/integrations/quickresto/clien
 import { MAX_PHOTOS, whenIssue, whenToMs } from "@/lib/stock/acts/form";
 import { createStockActDeps } from "@/lib/stock/acts/runtime";
 import { actScope, canCreate, canPost, venueTimezone, type ActScope } from "@/lib/stock/acts/scope";
-import { sendStockAct } from "@/lib/stock/acts/send";
+import { isSupplyPaidInQr, sendStockAct } from "@/lib/stock/acts/send";
+import { SUPPLY_PAID_ERROR } from "@/lib/stock/acts/supply-doc";
 import { MAX_SUPPLY_LINES, MAX_SUPPLY_NUMBER, type SupplyFormOptions } from "@/lib/stock/acts/supply-form";
 import { syncSupplyDirectories } from "@/lib/stock/acts/supply-sync";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -150,6 +151,8 @@ export type SavedSupply = {
   revision: number;
   status: string;
   repeated: boolean;
+  /** Повтор с поправленным вводом: записан прежний, правку ещё надо сохранить. */
+  changed: boolean;
   /** Почему Quick Resto не принял накладную; null — принял. */
   error: string | null;
 };
@@ -167,6 +170,10 @@ export async function saveSupplyAct(input: SaveSupplyInput) {
     const wrong = whenIssue(value.when, timezone, Date.now());
     if (wrong) throw new Error(wrong.replace("Дата акта", "Дата накладной"));
     const occurredAt = value.when && whenToMs(value.when, timezone);
+    if (value.actId) {
+      const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id }).catch(() => null);
+      if (deps && (await isSupplyPaidInQr(deps, value.actId))) throw new Error(SUPPLY_PAID_ERROR);
+    }
     const saved = await s.db.rpc("stock_supply_save", {
       p_venue: s.venueId,
       p_act: value.actId,
@@ -181,8 +188,10 @@ export async function saveSupplyAct(input: SaveSupplyInput) {
       p_occurred_at: occurredAt === null ? null : new Date(occurredAt).toISOString(),
     });
     if (saved.error) throw new Error(errorText(saved.error, "Не удалось сохранить накладную"));
-    const act = saved.data as { id: string; revision: number; status: string; repeated: boolean };
-    const answer = { id: act.id, revision: act.revision, repeated: act.repeated === true };
+    const act = saved.data as { id: string; revision: number; status: string; repeated: boolean; changed?: boolean };
+    const answer = { id: act.id, revision: act.revision, repeated: act.repeated === true, changed: act.changed === true };
+    // Записан прежний ввод: форма продолжит как правка, она и отправит верную накладную.
+    if (answer.changed) return { ...answer, status: act.status, error: null };
     try {
       const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db, userId: s.user.id });
       // Повтор по уже отправленной накладной в Quick Resto не ходит.

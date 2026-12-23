@@ -293,7 +293,7 @@ export function fakePort(opts = {}) {
       await tick();
       if (opts.failPreinit) throw opts.failPreinit;
       const live = [...docs.values()].filter((d) => !d.deleted).length;
-      return opts.supply ? `ПН${16780 + live}` : opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
+      return opts.supply ? `ПН${100 + live}` : opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
     },
     async create(body) {
       calls.push("create");

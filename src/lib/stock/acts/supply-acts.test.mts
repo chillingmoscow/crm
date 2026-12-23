@@ -1,8 +1,8 @@
 // Накладная: отправка, правка, проведение, отмена и сверка.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SUPPLY_SUM_ERROR } from "./supply-doc.ts";
-import { sendStockAct, syncStockActEdits } from "./send.ts";
+import { SUPPLY_HEADER_ERROR, SUPPLY_PAID_ERROR, SUPPLY_SUM_ERROR } from "./supply-doc.ts";
+import { isSupplyPaidInQr, removeStockActDrafts, sendStockAct, syncStockActEdits } from "./send.ts";
 import { postStockAct, SUPPLY_DIFFERS, unpostStockAct } from "./post.ts";
 import { reconcileStockActs } from "./reconcile.ts";
 import { SCOPE, fakeCommands, fakePort, fakeReconcileStore, fakeStore, makeSupplyAct, portFor, uniqueActId } from "./fakes.mts";
@@ -62,7 +62,7 @@ test("«Без номера»: номер даёт Quick Resto", async () => {
   const supply = { ...makeSupplyAct().supply, number: "" };
   const { port, act } = await sent({ supply });
   assert.equal(count(port, "preinit"), 1);
-  assert.equal(act.docs[0].qrNumber, "ПН16780");
+  assert.equal(act.docs[0].qrNumber, "ПН100");
 });
 
 for (const [name, change] of [
@@ -96,6 +96,35 @@ test("сумма не сошлась: черновик убран, наклад�
   assert.deepEqual(await sendStockAct(deps, act.id), { status: "pending" });
   assert.equal(act.sendHold, false);
   assert.equal(count(port, "create"), 2);
+});
+
+test("Quick Resto записал другой номер: причина названа верно, а не «сумма»", async () => {
+  const { port, deps, act } = setup();
+  const read = port.read.bind(port);
+  port.read = async (id) => ({ ...(await read(id)), documentNumber: "УТ-17/1" });
+  assert.deepEqual(await sendStockAct(deps, act.id), { status: "send_failed", error: SUPPLY_HEADER_ERROR });
+  assert.equal(act.sendHold, true);
+});
+
+test("черновик отметили оплаченным в Quick Resto: правка и удаление его не трогают", async () => {
+  const { port, deps, act } = await sent();
+  assert.equal(await isSupplyPaidInQr(deps, act.id), false);
+  port.docs.get(11069).paid = true;
+  assert.equal(await isSupplyPaidInQr(deps, act.id), true);
+  edit(act, (a) => (a.lines[0].amountCents = 120000));
+  assert.deepEqual(await syncStockActEdits(deps, act.id), { status: "send_failed", error: SUPPLY_PAID_ERROR });
+  act.status = "deleted";
+  assert.deepEqual(await removeStockActDrafts(deps, act.id), { ok: false, error: SUPPLY_PAID_ERROR });
+  assert.equal(port.docs.get(11069).deleted, false);
+  assert.equal(count(port, "create"), 1);
+});
+
+test("Quick Resto не ответил на вопрос об оплате — правке не мешаем", async () => {
+  const { port, deps, act } = await sent();
+  port.read = async () => {
+    throw new Error("timed out");
+  };
+  assert.equal(await isSupplyPaidInQr(deps, act.id), false);
 });
 
 test("обрыв после создания: повтор находит накладную по метке, второй не создаёт", async () => {

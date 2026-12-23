@@ -294,7 +294,7 @@ Content-Type: application/json; charset=utf-8
 
 ### Операции над приходной накладной (backoffice)
 
-Проверено 2026-12-23, тестовая накладная «ПРОБА-SHEERLY» (id 11126): создана непроведённой с двумя
+Проверено 2026-12-23, тестовая накладная «ПРОБА-SHEERLY»: создана непроведённой с двумя
 строками, отмечена оплаченной, отметка снята, удалена. **Не проводилась**: проведение, его отмена и
 оплата проведённой накладной не проверены. Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
 (далее `…IncomingInvoice`), строки — `…documents.items.common.InvoiceItem`. Общие query записи — те же,
@@ -302,7 +302,7 @@ Content-Type: application/json; charset=utf-8
 
 | Операция | Путь | Метод | Особенности |
 | --- | --- | --- | --- |
-| Следующий номер | `warehouse.documents.incoming/preinit?className=…IncomingInvoice` | GET | «ПН16780»; поставщика и склад подставляет сам, их не переносить |
+| Следующий номер | `warehouse.documents.incoming/preinit?className=…IncomingInvoice` | GET | «ПН…»; поставщика и склад подставляет сам, их не переносить |
 | Создать | `warehouse.documents.incoming/create` | POST | query `mode=previous30Days` + общие. Тело: `className`, `documentNumber` и `title` (свой номер принят как есть), `invoiceDate` (мс), `provider:{id,className}` (хватает id и класса), `store:{id,title,className}`, `comment`, `extraExpenses:0`, `paid:false`, `processed:false`, `deleted:false`, `external:false`, `transactionRegTime`, `totalSum:0`, `hasInvoiceItems:false`, `permanent:false`. Дата с `timeZone=-180` сохранилась ровно как прислана |
 | Добавить строку | `warehouse.documents.items.incoming/create` | POST | query `ownerContextId`, `ownerContextClassName=…IncomingInvoice` + общие. Тело: `product`, `measureUnit`, `actualAmount`, `effectiveAmount:0`, `vat` (объект ставки с `className`), цена и суммы — см. ниже |
 | Прочитать | `…incoming/read` и `warehouse.documents.items.incoming/select` | GET | шапка без строк; строки — `{ds:[{object}]}` |

@@ -8,7 +8,7 @@ import { PageFrame } from "@/components/shared/page-frame";
 import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { TablePageHeader } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
-import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction, type ActionResult } from "@/lib/actions/result";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import { ACT_SECTION } from "@/lib/stock/acts/form";
 import type { SupplyFormOptions } from "@/lib/stock/acts/supply-form";
@@ -55,7 +55,7 @@ export function MySuppliesSection({
       setState({ kind: "ready" });
     } catch (e) {
       if (own !== request.current) return;
-      setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить накладные" });
+      setState({ kind: "error", message: actionErrorMessage(e, "Не удалось загрузить накладные") });
     }
   }, [venueId]);
   const { openNew, openEdit, sheet } = useSupplySheet({ venueId, initialOptions: formOptions, onSaved: reload });

@@ -14,7 +14,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import type { PayerPool } from "@/lib/stock/acts/ports";
@@ -90,7 +90,7 @@ export function useActActions({
       try {
         await fn();
       } catch (e) {
-        onError(e instanceof Error && e.message ? e.message : "Не удалось выполнить действие");
+        onError(actionErrorMessage(e, "Нет ответа от сервера. Обновите карточку и проверьте"));
       } finally {
         setBusy(null);
       }

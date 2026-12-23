@@ -10,6 +10,9 @@ export const SUPPLY_ITEM_CLASS = "ru.edgex.quickresto.modules.warehouse.document
 export const VAT_CLASS = "ru.edgex.quickresto.modules.core.dictionaries.vat.Vat";
 
 export const SUPPLY_SUM_ERROR = "Сумма в Quick Resto не сошлась";
+export const SUPPLY_HEADER_ERROR = "Quick Resto записал другого поставщика, номер или склад";
+/** Черновик с отметкой оплаты не удаляем и не пересоздаём: вместе с ним пропали бы дата и счёт оплаты. */
+export const SUPPLY_PAID_ERROR = "Накладная отмечена оплаченной в Quick Resto — сначала снимите там отметку оплаты";
 
 export type SupplyMoneyLine = {
   productExternalId: number | null;

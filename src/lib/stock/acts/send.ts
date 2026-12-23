@@ -61,6 +61,8 @@ import {
   type StockActKind,
 } from "./ports.ts";
 import {
+  SUPPLY_HEADER_ERROR,
+  SUPPLY_PAID_ERROR,
   SUPPLY_SUM_ERROR,
   supplyHeaderBody,
   supplyHeaderMatches,
@@ -148,9 +150,9 @@ class Outcome {
     }
   }
 
-  /** Quick Resto записал другую сумму: сама она не исправится. */
-  failSums() {
-    this.fail(new Error(SUPPLY_SUM_ERROR), false);
+  /** Quick Resto записал накладную не так: сама она не исправится. */
+  failHeld(message: string) {
+    this.fail(new Error(message), false);
     this.hold = true;
   }
 
@@ -567,8 +569,8 @@ class ActSync {
         return false;
       }
       if (this.kind === "supply" && !supplyDocMatches(doc, this.act, lines)) {
-        this.out.failSums();
-        await this.port.remove(doc);
+        this.out.failHeld(supplyHeaderFits(doc, this.act, lines) ? SUPPLY_SUM_ERROR : SUPPLY_HEADER_ERROR);
+        await this.removeDraft(doc);
         this.out.doc({ ...key, qrExternalId: documentId, qrNumber: doc.documentNumber ?? null, deleted: true });
         return false;
       }
@@ -577,6 +579,12 @@ class ActSync {
       return false;
     }
     return true;
+  }
+
+  /** Удалить черновик. `doc` прочитан только что: зеркало об отметке оплаты могло ещё не знать. */
+  private async removeDraft(doc: QrDoc) {
+    if (this.kind === "supply" && doc.paid === true) throw new Error(SUPPLY_PAID_ERROR);
+    await this.port.remove(doc);
   }
 
   private async createDoc(key: GroupKey, lines: SendLine[]) {
@@ -633,7 +641,7 @@ class ActSync {
       if (!doc.deleted) {
         if (doc.processed)
           throw new Error(`Акт ${docNumber(doc.documentNumber ?? target)} уже проведён в Quick Resto — удалить его можно только там`);
-        await this.port.remove(doc);
+        await this.removeDraft(doc);
         this.noteRemoved(doc);
       }
       this.out.doc({ ...key, qrExternalId: target, qrNumber: doc.documentNumber ?? row.qrNumber, deleted: true });
@@ -691,7 +699,7 @@ class ActSync {
     // Правка: черновик пересоздаётся (удалить старый, затем создать новый — иначе при
     // сбое удаления в Quick Resto остались бы оба и провелись бы вместе).
     try {
-      await this.port.remove(doc);
+      await this.removeDraft(doc);
     } catch (error) {
       this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
       this.out.fail(error, isAmbiguousQrError(error));
@@ -787,6 +795,26 @@ export function sendStockAct(deps: SendDeps, actId: string): Promise<SendResult>
  */
 export function syncStockActEdits(deps: SendDeps, actId: string): Promise<SendResult> {
   return sendStockAct(deps, actId);
+}
+
+/**
+ * Накладную отметили оплаченной прямо в Quick Resto — спрашиваем до правки, удаления и отклонения,
+ * чтобы отказать сразу. Quick Resto не ответил — не мешаем: перед удалением черновика проверка повторится.
+ */
+export async function isSupplyPaidInQr(deps: SendDeps, actId: string): Promise<boolean> {
+  try {
+    const act = await loadScopedAct(deps, actId);
+    if (act?.kind !== "supply") return false;
+    const port = portForAct(deps, act);
+    for (const row of act.docs) {
+      if (row.deleted || row.qrExternalId === null) continue;
+      const doc = await port.read(row.qrExternalId);
+      if (!doc.deleted && doc.paid === true) return true;
+    }
+  } catch (error) {
+    console.error("[supplies] отметка оплаты не проверена:", error instanceof Error ? error.message : error);
+  }
+  return false;
 }
 
 /**

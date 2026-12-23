@@ -112,6 +112,9 @@ begin
      is distinct from '12640/10/9031/in,10000/0/9031/in' then raise exception 'FAIL 31: строки'; end if;
   j := public.stock_supply_save(v, null, 0, key, '99501', 'QA-78', 9031, 'приём', l);
   if (j->>'id')::uuid <> act or not (j->>'repeated')::boolean then raise exception 'FAIL 32: повтор создал вторую'; end if;
+  -- Ввод поправили — форма узнаёт, что записан прежний; тот же ввод — обычный повтор.
+  if not (j->>'changed')::boolean or (j->>'revision')::int <> 1 then raise exception 'FAIL 32а: поправленный ввод %', j; end if;
+  if (public.stock_supply_save(v, null, 0, key, '99501', ' QA-77 ', 9031, 'приём', l)->>'changed')::boolean then raise exception 'FAIL 32б: тот же ввод'; end if;
   c := format('select count(*) from public.stock_acts where id = %L', act);
   if pg_temp.sees(author, c) <> 1 or pg_temp.sees(poster, c) <> 1 or pg_temp.sees(fin, c) <> 1 then raise exception 'FAIL 33: не видна своим'; end if;
   if pg_temp.sees(author2, c) <> 0 or pg_temp.sees(plain, c) <> 0 or pg_temp.sees(auditor, c) <> 0 then raise exception 'FAIL 34: видна чужим'; end if;
@@ -183,6 +186,10 @@ begin
   if act = any(public.stock_supply_recheck(100)) then raise exception 'FAIL 80: лишняя перепроверка'; end if;
   select e into row from jsonb_array_elements(public.supply_list(v, today - 1, today + 1, 'QA-77')->'rows') e;
   if not (row->'data'->>'processed')::boolean then raise exception 'FAIL 81: проведённая показана черновиком'; end if;
+  -- Перед проведением в Quick Resto исправили сумму, а чтение было раньше нашей отметки: верим Quick Resto.
+  update private.supply_documents set data = data || '{"processed": true, "amountCents": 22700}' where id = doc;
+  if (public.supply_list(v, today - 1, today + 1, 'QA-77')->>'amountCents')::int <> 22700 then raise exception 'FAIL 81а: сумма проведённой'; end if;
+  update private.supply_documents set data = data || '{"processed": false, "amountCents": 22650}' where id = doc;
   insert into private.supply_history(document_id, account_id, venue_id, revision, action, reason, created_at) values (doc, a, v, 2, 'updated', 'QA', now() + interval '6 minutes');
   if not act = any(public.stock_supply_recheck(100)) then raise exception 'FAIL 82: отмена в Quick Resto не замечена'; end if;
 
@@ -200,6 +207,16 @@ begin
   if not exists (select 1 from jsonb_array_elements(public.supply_detail(v, doc)->'history') e where e->>'action' = 'payment_linked') then raise exception 'FAIL 93: финансам не видно'; end if;
   perform pg_temp.refuses(format('select public.stock_supply_unpost_check(%L)', act), 'Нет права проводить', '94');
   if has_function_privilege('authenticated', 'public.stock_supply_recheck(integer)', 'execute') then raise exception 'FAIL 95'; end if;
+
+  -- (и) Удалили в Quick Resto: накладной в списке нет, но со связанным расходом она остаётся — связь надо снять.
+  update public.stock_acts set status = 'deleted' where id = act;
+  update public.stock_act_qr_docs set deleted = true where act_id = act;
+  update private.supply_documents set source_missing = true where id = doc;
+  if (public.supply_list(v, today - 1, today + 1, 'QA-77', p_missing => true)->>'total')::int <> 0 then raise exception 'FAIL 96: удалённая в списке'; end if;
+  set local session_replication_role = replica;
+  insert into private.supply_payment_links(account_id, venue_id, document_id, transaction_id, amount_cents) values (a, v, doc, gen_random_uuid(), 22650);
+  set local session_replication_role = origin;
+  if (public.supply_list(v, today - 1, today + 1, 'QA-77', p_missing => true)->>'total')::int <> 1 then raise exception 'FAIL 97: связанный расход спрятан'; end if;
   raise notice 'stock_supplies: OK';
 end;
 $test$;

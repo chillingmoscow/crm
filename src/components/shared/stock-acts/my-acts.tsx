@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { unwrapAction } from "@/lib/actions/result";
+import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
@@ -71,7 +71,7 @@ export function MyActs({
       else toast.warning(words.notAccepted, { description: "Отправим ещё раз автоматически" });
       await onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : words.sendFailed);
+      toast.error(actionErrorMessage(e, words.sendFailed));
     } finally {
       setBusyId(null);
     }
@@ -87,7 +87,7 @@ export function MyActs({
       toast.success(words.deleted);
       await onChanged();
     } catch (e) {
-      setDeleteError(e instanceof Error ? e.message : "Не удалось удалить акт");
+      setDeleteError(actionErrorMessage(e, "Не удалось удалить акт"));
     } finally {
       setBusyId(null);
     }

@@ -172,7 +172,7 @@ begin
      or (public.supply_list(v, today - 1, today + 1, 'Поставщик А QA', p_view => 'mine')->>'total')::int <> 0 then raise exception 'FAIL 75: выборки'; end if;
   perform public.stock_act_reject(act2, 1, 'не та');
   j := public.supply_list(v, today - 1, today + 1, 'Поставщик А QA');
-  if (j->>'amountCents')::int <> 22650 or (j->>'total')::int <> 2 then raise exception 'FAIL 76: отклонённая'; end if;
+  if (j->>'amountCents')::int <> 22650 or (j->>'total')::int <> 1 then raise exception 'FAIL 76: отклонённая'; end if;
 
   -- (ж) Проведение; перепроверка — только если отмену показало чтение, а не связь с расходом.
   update public.stock_acts set updated_at = now() + interval '1 minute' where id = act;

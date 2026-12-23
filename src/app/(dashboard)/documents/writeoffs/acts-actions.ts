@@ -254,14 +254,16 @@ export async function retrySendStockAct(actId: string) {
   return actionResult(async () => {
     uuid.parse(actId);
     const s = await scope();
-    if (!canCreate(s) && !canPost(s)) throw new Error("Нет права оформлять акты");
-    // Чтение идёт под RLS: видит автор и тот, кто проводит.
     const row = await s.db
-      .from<{ id: string; status: string; kind: string }>("stock_acts")
-      .select("id,status,kind")
+      .from<{ id: string; status: string; kind: ActKind; created_by: string | null }>("stock_acts")
+      .select("id,status,kind,created_by")
       .eq("id", actId)
       .maybeSingle();
     if (row.error || !row.data) throw new Error("Акт не найден");
+    // Видеть накладную может и тот, у кого только финансы: право — по виду акта, как в `stock_act_for_command`.
+    const { kind, created_by } = row.data;
+    if (!canPost(s, kind) && !(created_by === s.user.id && canCreate(s, kind)))
+      throw new Error(kind === "supply" ? "Нет права вносить накладные" : "Нет права оформлять акты");
     if (!["saved", "send_failed", "send_unknown"].includes(row.data.status))
       throw new Error("Акт уже отправлен — обновите карточку");
     if (row.data.kind === "processing") {

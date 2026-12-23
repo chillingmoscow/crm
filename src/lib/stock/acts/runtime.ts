@@ -1001,7 +1001,7 @@ const stampMs = (value: unknown): number | null => {
   const ms = time(value);
   return Number.isFinite(ms) ? ms : null;
 };
-type PaidJson = { id?: string; paid?: boolean; paidAt?: string | null; accountId?: number | null; accountTitle?: string | null; at?: string };
+export type PaidJson = { id?: string; paid?: boolean; paidAt?: string | null; accountId?: number | null; accountTitle?: string | null; at?: string };
 export const paidFromJson = (p: PaidJson): SupplyPaid => ({
   paid: p.paid === true,
   paidAt: stampMs(p.paidAt),

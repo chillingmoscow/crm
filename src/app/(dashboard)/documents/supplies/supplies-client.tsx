@@ -123,6 +123,7 @@ const SERVER_SORT: Partial<Record<ColKey, SupplyFilters["sort"]>> = {
 const PAID_OPTIONS = [
   { value: "", label: "Все накладные" },
   { value: "paid", label: "Оплачено" },
+  { value: "marked", label: "Отмечена, без расхода" },
   { value: "unpaid", label: "Не оплачено" },
   { value: "review", label: "Проверить" },
   { value: "draft", label: "Черновики" },

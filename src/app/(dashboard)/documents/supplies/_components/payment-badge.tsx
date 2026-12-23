@@ -21,6 +21,16 @@ export const PAYMENT: Record<
     tone: "warning",
     tip: "Связанный расход или сумма накладной изменились",
   },
+  marked: {
+    label: "Отмечена",
+    tone: "info",
+    tip: "Отмечена оплаченной в Quick Resto, расход в финансах ещё не связан",
+  },
+  checking: {
+    label: "Проверяем",
+    tone: "warning",
+    tip: "Проверяем, записалась ли отметка об оплате в Quick Resto",
+  },
   unlinked: {
     label: "Не связана",
     tone: "neutral",

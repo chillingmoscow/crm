@@ -295,8 +295,9 @@ Content-Type: application/json; charset=utf-8
 ### Операции над приходной накладной (backoffice)
 
 Проверено 2026-12-23, тестовая накладная «ПРОБА-SHEERLY»: создана непроведённой с двумя
-строками, отмечена оплаченной, отметка снята, удалена. **Не проводилась**: проведение, его отмена и
-оплата проведённой накладной не проверены. Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
+строками, отмечена оплаченной, отметка снята, удалена. Проверено 2026-12-24, вторая накладная от имени
+приложения: создана, проведена, проведение отменено, удалена; остаток склада вернулся, суммы и НДС
+сошлись до копейки. **Не проверено**: отметка оплаты у проведённой накладной. Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
 (далее `…IncomingInvoice`), строки — `…documents.items.common.InvoiceItem`. Общие query записи — те же,
 что у списания.
 
@@ -314,9 +315,15 @@ Content-Type: application/json; charset=utf-8
 100,00 осталось 100,00, и итог шапки сложился из него. Без `fixedTotalSum` сумма = `priceWithVat` ×
 количество. **`price` (цена без НДС) Quick Resto сам не выводит:** без неё он считает её нулём, и вся
 сумма уходит в НДС (`fixedVatSum` 99,99 из 100). Значит, присылать надо и `price`, и
-`fixedTotalSumWithoutVat`, и `fixedVatSum`; тело с ними ещё не проверено. Ответ `create` несёт
+`fixedTotalSumWithoutVat`, и `fixedVatSum`; с ними суммы сохраняются как присланы (24.12.2026). Ответ `create` несёт
 недосчитанные суммы (нули) — сверять только по повторному чтению. `costPriceSum` строки — от
 себестоимости товара, а не от цены накладной.
+
+**Отметка оплаты из Sheerly** (`updateIncomingPaymentBackOffice`, `src/lib/stock/acts/supply-payment.ts`):
+намерение пишем у себя до запроса, исход берём только из повторного `read`. Запись без ответа не повторяем:
+накладная показывает «Проверяем», исход выясняет карточка или общий тик через две минуты. Счета —
+публичный `list` модуля `finances.tranaccounts` (`…finances.tranaccounts.TranAccount`), название в `name`,
+зеркало — `stock_payment_accounts`.
 
 **Справочники** (публичный `list` и back-office `select`): `core.dictionaries.vat` (`…vat.Vat`) — 0, 5, 10,
 20 и 22 %, все `priceIncludesVat`; отдельной записи «Без НДС» нет, это 0 % (`id` 1).

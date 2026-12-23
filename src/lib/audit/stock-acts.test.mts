@@ -9,7 +9,7 @@ import { auditModuleOf } from "./modules.ts";
 import { STOCK_ACT_AUDIT_CODES, stockActPhrase } from "./stock-acts-text.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql", "537_stock_act_rights_and_journal.sql", "539_stock_supplies.sql"]
+const SQL = ["526_stock_acts_rpc.sql", "533_stock_acts_processing.sql", "537_stock_act_rights_and_journal.sql", "539_stock_supplies.sql", "541_supply_payment_marks.sql"]
   .map((name) => readFileSync(join(root, "supabase/migrations", name), "utf8"))
   .join("\n");
 
@@ -21,11 +21,11 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("у каждого кода stock.acts.* из миграций 526, 533, 537, 539 и кода приложения есть фраза, и наоборот", () => {
-  const used = new Set<string>(SQL.match(/'stock\.acts\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
+test("у каждого кода stock.acts.* и stock.supplies.* из миграций 526, 533, 537, 539, 541 и кода приложения есть фраза, и наоборот", () => {
+  const used = new Set<string>(SQL.match(/'stock\.(acts|supplies)\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
   for (const file of sourceFiles(join(root, "src/lib/stock/acts"))) {
     if (file.endsWith(".test.mts")) continue;
-    for (const m of readFileSync(file, "utf8").matchAll(/"(stock\.acts\.[a-z_]+)"/g)) used.add(m[1]);
+    for (const m of readFileSync(file, "utf8").matchAll(/"(stock\.(?:acts|supplies)\.[a-z_]+)"/g)) used.add(m[1]);
   }
   for (const code of used) assert.ok(STOCK_ACT_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   for (const code of STOCK_ACT_AUDIT_CODES) assert.ok(used.has(code), `фраза для кода, которого никто не пишет: ${code}`);
@@ -151,5 +151,18 @@ test("накладная: поставщик, номер с бумаги, сум
   assert.equal(
     nb(stockActPhrase("stock.acts.posted", { ...d, source: "quickresto" }).text),
     "заметил(а), что приходную накладную № УТ-15 провели в Quick Resto",
+  );
+});
+
+test("оплата накладной: кто отметил или что заметили в Quick Resto", () => {
+  const nb = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
+  const d = { number: "УТ-15", supplier: "Ромашка", amountCents: 123450, paidDate: "2026-12-23", account: "Касса" };
+  const paid = stockActPhrase("stock.supplies.paid", d);
+  assert.equal(nb(paid.text), "отметил(а) накладную № УТ-15 оплаченной");
+  assert.deepEqual(paid.lines.map(nb), ["Поставщик: Ромашка", "Сумма: 1 234,50 ₽", "Дата оплаты: 23.12.2026", "Счёт: Касса"]);
+  assert.equal(nb(stockActPhrase("stock.supplies.unpaid", d).text), "снял(а) отметку об оплате накладной № УТ-15");
+  assert.equal(
+    nb(stockActPhrase("stock.supplies.unpaid", { ...d, source: "quickresto" }).text),
+    "заметил(а), что отметку об оплате накладной № УТ-15 сняли в Quick Resto",
   );
 });

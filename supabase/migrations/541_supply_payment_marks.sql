@@ -305,7 +305,7 @@ begin
     'amountCents', (r.data->>'amountCents')::bigint, 'processed', (r.data->>'processed')::boolean and not r.source_missing,
     'paid', (r.data->>'paid')::boolean, 'paidAt', r.data->>'paidAt', 'paidDate', r.data->>'paidDate',
     'accountId', (r.data->>'accountId')::bigint, 'accountTitle', r.data->>'accountTitle',
-    'seen', private.supply_payment_seen(p_venue, (r.data->>'id')::bigint),
+    'timezone', private.supply_timezone(p_venue), 'seen', private.supply_payment_seen(p_venue, (r.data->>'id')::bigint),
     'pending', m.pending - 'by',
     -- Снять отметку могли и в Quick Resto: тогда прошлая дата есть только в истории копии.
     'lastPaidDate', case when not (r.data->>'paid')::boolean then coalesce(m.last_paid_date::text,

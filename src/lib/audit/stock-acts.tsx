@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   Ban,
   CheckCircle2,
   PackageMinus,
@@ -8,6 +9,7 @@ import {
   Settings2,
   Split,
   TriangleAlert,
+  Undo2,
   type LucideIcon,
 } from "lucide-react";
 
@@ -33,6 +35,8 @@ const LOOK: Record<string, [LucideIcon, string]> = {
   "stock.acts.send_failed": [TriangleAlert, WARNING],
   "stock.acts.post_failed": [TriangleAlert, WARNING],
   "stock.acts.settings_saved": [Settings2, INFO],
+  "stock.supplies.paid": [BadgeCheck, SUCCESS],
+  "stock.supplies.unpaid": [Undo2, WARNING],
 };
 
 export const stockActAuditSpecs: Record<string, AuditEventSpec> = Object.fromEntries(

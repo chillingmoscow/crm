@@ -7,8 +7,8 @@ import type { LooseDb, LooseQuery } from "../supabase/loose.ts";
 
 /** Кого проверяем: `personId` — учётная запись сотрудника или запись подменного в зарплате. */
 export type CheckPerson = { personId: string; telegramId: string | null; roleIds: string[] };
-/** Строка `telegram_chat_memberships`. */
-export type MembershipRow = { person_id: string; chat_id: string; status: MemberStatus; checked_at: string };
+/** Строка `telegram_chat_memberships`: `checked_at` — последняя попытка, `confirmedAt` — последний определённый ответ. */
+export type MembershipRow = { person_id: string; chat_id: string; status: MemberStatus; checked_at: string; confirmedAt: string | null };
 export type DueCheck = { personId: string; telegramId: string; chatId: string };
 export type CheckOptions = {
   /** Время (мс), после которого новые запросы в Telegram не начинаются. */
@@ -35,9 +35,9 @@ export function classifyForCheck(res: ChatMemberResponse, botSeesChat: boolean):
   return classifyChatMember(res);
 }
 
-/** Неудачная проверка не отменяет доказанное участие. */
+/** Неудачная проверка не отменяет определённый ответ. То же правило — в `telegram_chat_membership_record` (541). */
 export function mergeStatus(prev: MemberStatus | null, next: MemberStatus): MemberStatus {
-  return prev === "member" && next === "unknown" ? "member" : next;
+  return next === "unknown" ? (prev ?? "unknown") : next;
 }
 
 const rowKey = (personId: string, chatId: string) => `${personId}\n${chatId}`;
@@ -134,7 +134,7 @@ async function loadPeople(db: LooseDb, accountId: string, personId?: string): Pr
 async function loadMemberships(db: LooseDb, accountId: string, personId?: string): Promise<MembershipRow[]> {
   const all: MembershipRow[] = [];
   for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
-    let q = db.from<MembershipRow[]>("telegram_chat_memberships").select("person_id,chat_id,status,checked_at").eq("account_id", accountId);
+    let q = db.from<MembershipRow[]>("telegram_chat_memberships").select("person_id,chat_id,status,checked_at,confirmedAt:confirmed_at").eq("account_id", accountId);
     if (personId) q = q.eq("person_id", personId);
     const page = await rowsOf(q.order("person_id").order("chat_id").range(from, from + POSTGREST_PAGE_SIZE - 1));
     all.push(...page);
@@ -142,7 +142,7 @@ async function loadMemberships(db: LooseDb, accountId: string, personId?: string
   }
 }
 
-type Pending = DueCheck & { accountId: string; bot: TelegramBot; prev: MembershipRow | undefined };
+type Pending = DueCheck & { accountId: string; bot: TelegramBot; at: number };
 
 async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, opts: CheckOptions): Promise<Pending[]> {
   const bot = await loadBot(db, accountId);
@@ -157,7 +157,7 @@ async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, o
     ...check,
     accountId,
     bot,
-    prev: known.get(rowKey(check.personId, check.chatId)),
+    at: checkedAt(known.get(rowKey(check.personId, check.chatId))),
   }));
 }
 
@@ -165,12 +165,20 @@ type LoadBot = (db: LooseDb, accountId: string) => Promise<TelegramBot | null>;
 
 /** Бот сам администратор чата — только тогда его «не найден» что-то доказывает. */
 async function seesChat(bot: TelegramBot, chatId: string): Promise<boolean> {
-  try {
-    const own = await bot.getOwnMembership(chatId);
-    return own.ok && (own.result?.status === "creator" || own.result?.status === "administrator");
-  } catch {
-    return false;
-  }
+  const own = await bot.getOwnMembership(chatId);
+  return own.ok && (own.result?.status === "creator" || own.result?.status === "administrator");
+}
+
+/** Исключение из чата подтверждено — прежнее «состоит» больше не верно. */
+export async function markRemovedFromChat(db: LooseDb, accountId: string, personId: string, chatId: string) {
+  const now = new Date().toISOString();
+  const { error } = await db
+    .from("telegram_chat_memberships")
+    .update({ status: "absent", checked_at: now, confirmed_at: now })
+    .eq("account_id", accountId)
+    .eq("person_id", personId)
+    .eq("chat_id", chatId);
+  if (error) throw new Error(error.message);
 }
 
 /**
@@ -193,41 +201,40 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
     }
   }
   // Лимит общий: самые давние по всем организациям.
-  pending.sort((a, b) => checkedAt(a.prev) - checkedAt(b.prev));
+  pending.sort((a, b) => a.at - b.at);
 
   const botSees = new Map<string, boolean>();
   let checked = 0;
   for (const item of pending.slice(0, CHECKS_PER_RUN)) {
     if (Date.now() >= opts.deadline) break;
     const chatKey = `${item.accountId}\n${item.chatId}`;
-    let sees = botSees.get(chatKey);
-    if (sees === undefined) {
-      sees = await seesChat(item.bot, item.chatId);
-      botSees.set(chatKey, sees);
-      if (Date.now() >= opts.deadline) break;
-    }
     let status: MemberStatus = "unknown";
+    // Брошенная ошибка — Telegram не отвечает: пара записывается (иначе заняла бы каждый проход), а проход кончается.
+    let outage = false;
     try {
+      let sees = botSees.get(chatKey);
+      if (sees === undefined) {
+        sees = await seesChat(item.bot, item.chatId);
+        botSees.set(chatKey, sees);
+        if (Date.now() >= opts.deadline) break;
+      }
       status = classifyForCheck(await item.bot.getChatMember(item.chatId, Number(item.telegramId)), sees);
     } catch {
-      // Telegram не ответил: «не проверить», но время проверки записывается — иначе пара заняла бы каждый проход.
+      outage = true;
     }
-    const saved = await db.from("telegram_chat_memberships").upsert(
-      {
-        account_id: item.accountId,
-        person_id: item.personId,
-        chat_id: item.chatId,
-        status: mergeStatus(item.prev?.status ?? null, status),
-        checked_at: new Date().toISOString(),
-      },
-      { onConflict: "account_id,person_id,chat_id" },
-    );
+    // Функция базы не пишет, если у человека уже другой Telegram ID, и не затирает определённый ответ «не проверить».
+    const saved = await db.rpc("telegram_chat_membership_record", {
+      p_account: item.accountId,
+      p_person: item.personId,
+      p_chat: item.chatId,
+      p_status: status,
+      p_telegram_id: item.telegramId,
+    });
     if (saved.error) {
       if (opts.accountId) throw new Error(saved.error.message);
       console.error(`[telegram-chats] account ${item.accountId}:`, saved.error.message);
-      continue;
-    }
-    checked++;
+    } else if (saved.data) checked++;
+    if (outage) break;
   }
   return { checked };
 }

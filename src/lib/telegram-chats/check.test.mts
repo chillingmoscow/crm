@@ -3,7 +3,7 @@ import test from "node:test";
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import type { LooseDb } from "../supabase/loose.ts";
-import { CHECKS_PER_RUN, classifyForCheck, dueChecks, mergeStatus, runChatChecks, type CheckPerson, type MembershipRow } from "./check.ts";
+import { CHECKS_PER_RUN, classifyForCheck, dueChecks, markRemovedFromChat, mergeStatus, runChatChecks, type CheckPerson, type MembershipRow } from "./check.ts";
 
 const HOUR = 3_600_000;
 const NOW = Date.parse("2030-01-10T12:00:00Z");
@@ -14,7 +14,7 @@ const chat = (chat_id: string, over: Partial<ChatRow> = {}): ChatRow =>
 const person = (personId: string, over: Partial<CheckPerson> = {}): CheckPerson =>
   ({ personId, telegramId: "100", roleIds: ["cook"], ...over });
 const row = (chat_id: string, status: MembershipRow["status"], ago: number, person_id = "p1"): MembershipRow =>
-  ({ person_id, chat_id, status, checked_at: at(ago) });
+  ({ person_id, chat_id, status, checked_at: at(ago), confirmedAt: null });
 const ids = (list: { chatId: string }[]) => list.map((c) => c.chatId);
 
 test("member not found is absent only when the bot sees the chat", () => {
@@ -29,10 +29,11 @@ test("user not found stays unknown; ordinary answers are classified as before", 
   assert.equal(classifyForCheck({ ok: true, result: { status: "left" } }, true), "absent");
 });
 
-test("an unknown answer never replaces a proven membership", () => {
+test("an unknown answer never replaces a definite one", () => {
   assert.equal(mergeStatus("member", "unknown"), "member");
   assert.equal(mergeStatus(null, "unknown"), "unknown");
-  assert.equal(mergeStatus("absent", "unknown"), "unknown");
+  assert.equal(mergeStatus("absent", "unknown"), "absent");
+  assert.equal(mergeStatus("unknown", "unknown"), "unknown");
   assert.equal(mergeStatus("member", "absent"), "absent");
   assert.equal(mergeStatus("absent", "member"), "member");
 });
@@ -85,10 +86,14 @@ function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
       const filters: ((r: Row) => boolean)[] = [];
       let range: [number, number] = [0, 999];
       let account: unknown;
-      const result = () =>
-        table === "telegram_chats" && failing.includes(account as string)
+      let patch: Row | undefined;
+      const matched = () => (tables[table] ?? []).filter((r) => filters.every((keep) => keep(r)));
+      const result = () => {
+        if (patch) matched().forEach((r) => Object.assign(r, patch));
+        return table === "telegram_chats" && failing.includes(account as string)
           ? { data: null, error: { message: "boom" } }
-          : { data: (tables[table] ?? []).filter((r) => filters.every((keep) => keep(r))).slice(range[0], range[1] + 1), error: null };
+          : { data: matched().slice(range[0], range[1] + 1), error: null };
+      };
       const q = {
         select: () => q,
         order: () => q,
@@ -100,16 +105,20 @@ function fakeDb(tables: Record<string, Row[]>, failing: string[] = []) {
         is: (c: string) => (filters.push((r) => get(r, c) == null), q),
         in: (c: string, v: unknown[]) => (filters.push((r) => v.includes(get(r, c))), q),
         range: (a: number, b: number) => ((range = [a, b]), q),
-        upsert: (value: Row) => {
-          const rows = (tables[table] ??= []);
-          const i = rows.findIndex((r) => r.account_id === value.account_id && r.person_id === value.person_id && r.chat_id === value.chat_id);
-          if (i < 0) rows.push(value);
-          else rows[i] = value;
-          return Promise.resolve({ data: null, error: null });
-        },
+        update: (value: Row) => ((patch = value), q),
         then: (done: (v: unknown) => unknown) => Promise.resolve(result()).then(done),
       };
       return q;
+    },
+    rpc(fn: string, a: Record<string, string>) {
+      assert.equal(fn, "telegram_chat_membership_record");
+      const rows = (tables.telegram_chat_memberships ??= []);
+      const found = rows.find((r) => r.account_id === a.p_account && r.person_id === a.p_person && r.chat_id === a.p_chat);
+      const target = found ?? { account_id: a.p_account, person_id: a.p_person, chat_id: a.p_chat, status: a.p_status };
+      if (!found) rows.push(target);
+      target.status = mergeStatus(target.status as MembershipRow["status"], a.p_status as MembershipRow["status"]);
+      target.checked_at = new Date().toISOString();
+      return Promise.resolve({ data: true, error: null });
     },
   };
   return db as unknown as LooseDb;
@@ -134,12 +143,16 @@ function tables(over: Record<string, Row[]> = {}): Record<string, Row[]> {
   };
 }
 
-function fakeBot(answer: (chatId: string, userId: number) => Promise<unknown>, own = "administrator") {
+function fakeBot(answer: (chatId: string, userId: number) => Promise<unknown>, own = "administrator", ownFails = false) {
   const calls: string[] = [];
   let ownCalls = 0;
   const bot = {
     getChatMember: (chatId: string, userId: number) => (calls.push(`${chatId}:${userId}`), answer(chatId, userId)),
-    getOwnMembership: async () => (ownCalls++, { ok: true, result: { status: own } }),
+    getOwnMembership: async () => {
+      ownCalls++;
+      if (ownFails) throw new Error("network");
+      return { ok: true, result: { status: own } };
+    },
   } as unknown as TelegramBot;
   return { bot, calls, ownCalls: () => ownCalls };
 }
@@ -221,4 +234,59 @@ test("one failing account does not stop the others, but an explicit account repo
   const t = two();
   assert.deepEqual(await run(t, fakeBot(member).bot, {}, ["bad"]), { checked: 1 });
   await assert.rejects(run(two(), fakeBot(member).bot, { accountId: "bad" }, ["bad"]), /boom/);
+});
+
+test("the first network error records its pair and stops the run", async () => {
+  const t = tables({ telegram_chats: [chatRow("org", "a"), chatRow("org", "b")] });
+  const f = fakeBot(async () => { throw new Error("network"); });
+  assert.deepEqual(await run(t, f.bot), { checked: 1 });
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(memberships(t), ["u1:a:unknown"]);
+});
+
+test("a thrown own-membership call records unknown and asks nothing more", async () => {
+  const t = tables({ telegram_chats: [chatRow("org", "a"), chatRow("org", "b")] });
+  const f = fakeBot(member, "administrator", true);
+  assert.deepEqual(await run(t, f.bot), { checked: 1 });
+  assert.equal(f.ownCalls(), 1);
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(memberships(t), ["u1:a:unknown"]);
+});
+
+test("no new call starts once the deadline passes mid-run", async (ctx) => {
+  ctx.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const t = tables({ telegram_chats: ["a", "b", "c"].map((id) => chatRow("org", id)) });
+  const f = fakeBot(async () => (ctx.mock.timers.tick(10_000), { ok: true, result: { status: "member" } }));
+  assert.deepEqual(await run(t, f.bot, { deadline: NOW + 15_000 }), { checked: 2 });
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.ownCalls(), 2);
+});
+
+test("the limit is shared by organizations, oldest first", async () => {
+  const chats = (account: string, n: number) => Array.from({ length: n }, (_, i) => chatRow(account, `${account}${i}`));
+  const rows = (account: string, person_id: string, n: number, days: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      account_id: account, person_id, chat_id: `${account}${i}`, status: "member",
+      checked_at: new Date(Date.now() - days * 24 * HOUR - i * 1000).toISOString(),
+    }));
+  const t = tables({
+    organization_telegram_settings: [{ account_id: "x" }, { account_id: "y" }],
+    telegram_chats: [...chats("x", 25), ...chats("y", 25)],
+    user_venue_roles: [staff("x", "u1"), staff("y", "u2")],
+    profiles: [{ id: "u1", telegram_id: "1" }, { id: "u2", telegram_id: "2" }],
+    telegram_chat_memberships: [...rows("x", "u1", 25, 2), ...rows("y", "u2", 25, 3)],
+  });
+  const f = fakeBot(member);
+  assert.deepEqual(await run(t, f.bot), { checked: CHECKS_PER_RUN });
+  assert.equal(f.calls.filter((c) => c.startsWith("y")).length, 25);
+  // из «x» — только пять самых давних
+  assert.deepEqual(f.calls.filter((c) => c.startsWith("x")).map((c) => c.split(":")[0]).sort(), ["x20", "x21", "x22", "x23", "x24"]);
+});
+
+test("a confirmed removal marks only that person's row for the chat", async () => {
+  const row = (person_id: string, chat_id: string) => ({ account_id: "org", person_id, chat_id, status: "member" });
+  const t = tables({ telegram_chat_memberships: [row("u1", "a"), row("u1", "b"), row("u2", "a")] });
+  await markRemovedFromChat(fakeDb(t), "org", "u1", "a");
+  assert.deepEqual(memberships(t), ["u1:a:absent", "u1:b:member", "u2:a:member"]);
+  assert.ok(t.telegram_chat_memberships[0].confirmed_at);
 });

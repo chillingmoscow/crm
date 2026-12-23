@@ -7,6 +7,7 @@ import { buildQuickRestoBackOfficeOrigin, callQuickRestoBackOfficeData, callQuic
 import { loadTelegramBot } from '@/lib/integrations/telegram-bot';
 import { removalComplete } from '@/lib/integrations/telegram-membership';
 import { revokeStaffChatInvites } from './chat-invites-revoke';
+import { markRemovedFromChat } from '@/lib/telegram-chats/check';
 import type { asLooseDb } from '@/lib/supabase/loose';
 import type { RemoteRow, TerminationSteps, TerminationTransport } from './termination-remote';
 import { ALL_CHATS, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
@@ -91,7 +92,10 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
  // person cannot join a chat right after being removed from it.
  if(bot&&!job.steps.invite_links){await revokeStaffChatInvites(db,bot,job.accountId,job.userId);job.steps.invite_links=true;await save();}
  const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
-  event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));};
+  event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
+  // Сбой таблицы участия не должен останавливать увольнение: проверка потом поправит строку сама.
+  if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id)
+   .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
  const missing=async()=>{throw new Error('Telegram не настроен');};
  const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journal,transport:{
   getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});

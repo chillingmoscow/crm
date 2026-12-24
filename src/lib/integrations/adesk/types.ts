@@ -41,5 +41,9 @@ export type AdeskAccount = { adesk_id: number; name: string; currency: string; c
 
 export type AdeskRef = { kind: "category" | "contractor" | "legal_entity" | "project"; adesk_id: number; name: string; data: Record<string, unknown> };
 
+export type AdeskRequisites = { adesk_id: number; inn: string | null; kpp: string | null; legal_name: string | null };
+/** Не прочиталось: это не «ИНН нет». */
+export type AdeskRequisitesFailed = { adesk_id: number; failed: true };
+
 export type AdeskAccountRow = { adesk_id: number; name: string; currency: string; closed: boolean; amount: number; our_amount: number | null };
 export type AdeskMonthRow = { month: string; income: number; expense: number; transfers: number; operations: number };

@@ -1,6 +1,6 @@
 import { stoppableSleep } from "../../process-stopping.ts";
-import { AdeskError, normalizeAccount, normalizeOperation, normalizeRef } from "./normalize.ts";
-import type { AdeskAccount, AdeskOperation, AdeskRef } from "./types.ts";
+import { AdeskError, normalizeAccount, normalizeOperation, normalizeRef, normalizeRequisites } from "./normalize.ts";
+import type { AdeskAccount, AdeskOperation, AdeskRef, AdeskRequisites } from "./types.ts";
 
 const API = "https://api.adesk.ru/v1";
 const PAGE = 500;
@@ -26,7 +26,7 @@ export function adeskReader(token: string, pauseMs = PAUSE_MS): AdeskGet {
       throw new AdeskError("Adesk не отвечает. Повторим через несколько минут.", "temporary", 3);
     }
     if (status === 401 || status === 403) throw new AdeskError("Adesk отклонил ключ доступа.", "access", 60);
-    if (status === 429) throw new AdeskError("Adesk просит подождать: слишком много запросов.", "temporary", 15);
+    if (status === 429) throw Object.assign(new AdeskError("Adesk просит подождать: слишком много запросов.", "temporary", 15), { tooMany: true });
     if (status >= 500) throw new AdeskError("Adesk временно не работает. Повторим через несколько минут.", "temporary", 5);
     if (status !== 200 || !body || (body.success !== true && body.success !== "true")) throw new AdeskError(`Adesk ответил ошибкой (${status}).`, "data", 15);
     return body;
@@ -87,3 +87,6 @@ export async function readRefs(get: AdeskGet): Promise<AdeskRef[]> {
   if (!refs[0].length || !refs[2].length) throw new AdeskError("Adesk прислал пустой справочник. Повторим позже.", "data", 15);
   return refs.flat();
 }
+
+/** Реквизиты Adesk отдаёт только по одному контрагенту. */
+export const readRequisites = async (get: AdeskGet, contractor: number): Promise<AdeskRequisites> => normalizeRequisites(contractor, await get(`/contractor/${contractor}/requisites`));

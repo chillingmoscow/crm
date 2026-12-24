@@ -19,10 +19,14 @@ export async function loadBlockedChats(db: LooseDb, accountId: string, personId:
   return new Map((data ?? []).map((r) => [r.chat_id, r.created_at]));
 }
 
-/** Бан из самого Telegram: запоминаем за сотрудником. Уже стоящий запрет не трогаем. */
+/**
+ * Бан из самого Telegram: запоминаем за сотрудником. Когда его поставили, неизвестно
+ * (бывают баны от прежнего увольнения), поэтому время — самое раннее: такой запрет
+ * снимает любое приглашение. Уже стоящий запрет не трогаем.
+ */
 export async function blockBannedChat(db: LooseDb, accountId: string, personId: string, chatId: string): Promise<void> {
   const { error } = await db.from(TABLE).upsert(
-    { account_id: accountId, person_id: personId, chat_id: chatId },
+    { account_id: accountId, person_id: personId, chat_id: chatId, created_at: new Date(0).toISOString() },
     { onConflict: CONFLICT, ignoreDuplicates: true });
   if (error) throw new Error(error.message);
 }

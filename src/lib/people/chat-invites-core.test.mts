@@ -142,3 +142,12 @@ test("запрет новее приглашения: ссылки нет, ба�
   assert.equal(tables.telegram_chat_blocks.length, 1);
   assert.match(calls.messages[0].text, /Не приглашён.*Один/);
 });
+
+test("бан, замеченный проверкой, приглашению не мешает", async () => {
+  const tables = { telegram_chats: [chat("c1", "Один")], staff_telegram_actions: [] as Row[],
+    telegram_chat_blocks: [{ account_id: "a", person_id: "u", chat_id: "c1", created_at: "1970-01-01T00:00:00.000Z" }] as Row[] };
+  const { bot, calls } = fakeBot();
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.deepEqual(calls.links, ["c1"]);
+  assert.equal(tables.telegram_chat_blocks.length, 0);
+});

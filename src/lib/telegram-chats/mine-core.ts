@@ -5,7 +5,7 @@ import { classifyChatMember, type ChatRow, type MemberStatus } from "../integrat
 import { revokeStaffChatInvites } from "../people/chat-invites-revoke.ts";
 import { issueInviteLink } from "../people/invite-link.ts";
 import type { LooseDb } from "../supabase/loose.ts";
-import { loadBlockedChats } from "./blocks.ts";
+import { blockBannedChat, loadBlockedChats } from "./blocks.ts";
 import { checkableTelegramId, expectedChats, loadMemberships, loadPeople } from "./check.ts";
 
 export type MyChat = {
@@ -144,7 +144,11 @@ export async function myChatLink(
     // Telegram не ответил — не мешаем: ссылка одноразовая.
     const answer = await bot.getChatMember(chatId, Number(telegramId)).catch(() => null);
     // Бан поставил админ прямо в Telegram: сами его не снимаем.
-    if (answer?.ok && answer.result?.status === "kicked") throw new Error(REMOVED);
+    if (answer?.ok && answer.result?.status === "kicked") {
+      // Запоминаем за сотрудником: с другим Telegram он тоже сам не вернётся.
+      await blockBannedChat(db, accountId, userId, chatId);
+      throw new Error(REMOVED);
+    }
     const inChat = answer ? classifyChatMember(answer) : "unknown";
     if (inChat === "member") {
       const saved = await db.rpc("telegram_chat_membership_record", {

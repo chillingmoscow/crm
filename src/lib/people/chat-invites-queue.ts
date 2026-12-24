@@ -15,6 +15,8 @@ export async function queueStaffChatInvites(input: {
   roleId: string | null;
   name: string;
   eventKey: string;
+  /** Когда пригласивший это решил, если не сейчас (приглашение по email). */
+  authorizedAt?: string;
 }): Promise<string | null> {
   try {
     const db = asLooseDb(createAdminClient());
@@ -32,7 +34,7 @@ export async function queueStaffChatInvites(input: {
     const queued = await db.from("candidate_jobs").insert({
       account_id: venue.data.account_id,
       kind: "chat_invites",
-      payload: { user_id: input.userId, role_id: input.roleId, name: input.name, event_key: input.eventKey },
+      payload: { user_id: input.userId, role_id: input.roleId, name: input.name, event_key: input.eventKey, authorized_at: input.authorizedAt },
     });
     if (queued.error) throw new Error(queued.error.message);
     return null;
@@ -60,7 +62,7 @@ export async function dropStaffChatInvites(userId: string) {
 export async function queueAcceptedInvitationChats(input: {
   userId: string;
   email: string;
-  invitations: { id: string; venue_id: string; role_id: string; chat_invites?: boolean | null }[];
+  invitations: { id: string; venue_id: string; role_id: string; chat_invites?: boolean | null; created_at: string }[];
 }) {
   // Только те, где пригласивший включил «Пригласить в чаты Telegram».
   const invitations = input.invitations.filter((inv) => inv.chat_invites === true);
@@ -79,6 +81,7 @@ export async function queueAcceptedInvitationChats(input: {
         roleId: inv.role_id,
         name,
         eventKey: `invite:${inv.id}`,
+        authorizedAt: inv.created_at,
       }),
     ),
   );

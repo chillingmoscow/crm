@@ -15,6 +15,7 @@ function fakeDb(tables: Record<string, Row[]>) {
       delete: () => { if (t !== "telegram_chat_blocks") throw new Error(`удаление из ${t}`); deleting = true; return q; },
       eq: (c: string, v: unknown) => { rows = rows.filter(r => r[c] === v); return q; },
       is: (c: string, v: unknown) => { rows = rows.filter(r => (r[c] ?? null) === v); return q; },
+      lte: (c: string, v: string) => { rows = rows.filter(r => Date.parse(String(r[c])) <= Date.parse(v)); return q; },
       maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
       upsert: (v: Row) => {
         const store = tables[t];
@@ -44,7 +45,7 @@ function fakeBot(failIds: string[] = []) {
   };
   return { bot: bot as never, calls };
 }
-const args = { accountId: "a", userId: "u", roleId: null, name: "Иван", eventKey: "hire:1", allowPartial: false };
+const args = { accountId: "a", userId: "u", roleId: null, name: "Иван", eventKey: "hire:1", allowPartial: false, authorizedAt: "2030-01-02T00:00:00Z" };
 
 test("retry reuses a link already journaled for the event", async () => {
   const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [
@@ -125,9 +126,19 @@ test("without a Telegram ID nothing is unbanned and the message explains the exp
 });
 
 test("приглашение снимает запрет только в тех чатах, где ссылка выдана", async () => {
-  const block = (chat_id: string) => ({ account_id: "a", person_id: "u", chat_id });
+  const block = (chat_id: string) => ({ account_id: "a", person_id: "u", chat_id, created_at: "2030-01-01T00:00:00Z" });
   const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [] as Row[],
     telegram_chat_blocks: [block("c1"), block("c2")] as Row[] };
   await runChatInvites(fakeDb(tables), fakeBot(["c2"]).bot, { ...args, allowPartial: true });
   assert.deepEqual(tables.telegram_chat_blocks.map(r => r.chat_id), ["c2"]);
+});
+
+test("запрет новее приглашения: ссылки нет, бан не снимается, в сообщении названо", async () => {
+  const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [] as Row[],
+    telegram_chat_blocks: [{ account_id: "a", person_id: "u", chat_id: "c1", created_at: "2030-01-03T00:00:00Z" }] as Row[] };
+  const { bot, calls } = fakeBot();
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.deepEqual(calls.links, ["c2"]);
+  assert.equal(tables.telegram_chat_blocks.length, 1);
+  assert.match(calls.messages[0].text, /Не приглашён.*Один/);
 });

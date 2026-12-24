@@ -58,9 +58,11 @@ export function StaffChatInvites({
     setRemoveBusy(true);
     setRemoveError(null);
     try {
-      const { linksLeft } = unwrapAction(await removeStaffFromChats(userId, removeId));
+      const { linksLeft, blocked } = unwrapAction(await removeStaffFromChats(userId, removeId));
       setRemoving(false);
-      toast.success("Аккаунт убран из чатов организации");
+      toast.success(blocked
+        ? "Убран из чатов. Сам не вернётся — только по новому приглашению"
+        : "Прежний аккаунт убран из чатов. Запрета на возвращение нет: в карточке другой Telegram ID");
       if (linksLeft)
         toast.warning("Telegram не дал отменить старые ссылки-приглашения: возможно, по ним ещё можно войти. Проверьте участников чатов", { duration: 30000 });
       router.refresh();

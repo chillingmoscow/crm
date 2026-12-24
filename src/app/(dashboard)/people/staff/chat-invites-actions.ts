@@ -136,7 +136,7 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
     // Из чатов убран, а отзыв ссылки не подтверждён: исключение всё равно в журнал, повтор — после.
     let linksPending: Error | null = null;
     // Запрет — до исключения: пока бот убирает, сотрудник не должен взять новую ссылку.
-    await blockRemovedPerson(db, accountId, userId, id);
+    const blocked = await blockRemovedPerson(db, accountId, userId, id);
     try {
       await removeFromChatsJournaled(
         db,
@@ -160,6 +160,6 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
     });
     revalidatePath(`/people/staff/${userId}`);
     if (linksPending) throw linksPending;
-    return { linksLeft: Number(steps.invite_links_left ?? 0) };
+    return { blocked, linksLeft: Number(steps.invite_links_left ?? 0) };
   }, "Не удалось убрать из чатов");
 }

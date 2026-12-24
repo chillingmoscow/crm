@@ -258,6 +258,8 @@ test("убрали, пока выдавали ссылку, — она отзы�
 
 test("бан, поставленный в самом Telegram, сам сотрудник не снимает", async () => {
   const { bot, calls } = fakeBot({ getChatMember: async () => ({ ok: true, result: { status: "kicked" } }) });
-  await assert.rejects(link(tables(), bot), /убрали/);
+  const t = tables();
+  await assert.rejects(link(t, bot), /убрали/);
   assert.deepEqual(calls, []);
+  assert.deepEqual(t.telegram_chat_blocks.map((r) => r.chat_id), ["kitchen"]);
 });

@@ -1,6 +1,7 @@
 // Проверка участия в рабочих чатах: кого и когда спрашивать и что записать.
 // База и бот передаются снаружи, поэтому всё проверяется без приложения.
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
+import { blockBannedChat } from "./blocks.ts";
 import { chatsForRole, classifyChatMember, type ChatRow, type MemberStatus } from "../integrations/telegram-membership.ts";
 import { chunk, fetchAllRows, POSTGREST_PAGE_SIZE } from "../supabase/fetch-all.ts";
 import type { LooseDb, LooseQuery } from "../supabase/loose.ts";
@@ -263,6 +264,7 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
     let status: MemberStatus = "unknown";
     // Брошенная ошибка — Telegram не отвечает или просит подождать: пара записывается (иначе заняла бы каждый проход), а проход кончается.
     let outage = false;
+    let banned = false;
     try {
       let sees = botSees.get(chatKey);
       if (sees === undefined) {
@@ -273,6 +275,7 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
       const answer = await item.bot.getChatMember(item.chatId, Number(item.telegramId));
       assertNotThrottled(answer);
       status = classifyForCheck(answer, sees);
+      banned = answer.ok && answer.result?.status === "kicked";
     } catch {
       outage = true;
     }
@@ -287,7 +290,12 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
     if (saved.error) {
       if (opts.accountId) throw new Error(saved.error.message);
       console.error(`[telegram-chats] account ${item.accountId}:`, saved.error.message);
-    } else if (saved.data) checked++;
+    } else if (saved.data) {
+      checked++;
+      // `saved.data` — у человека всё ещё этот Telegram: бан относится к нему.
+      if (banned) await blockBannedChat(db, item.accountId, item.personId, item.chatId)
+        .catch((e) => console.error("[telegram-chats] ban:", e instanceof Error ? e.message : "unknown"));
+    }
     if (outage) break;
   }
   return { checked };

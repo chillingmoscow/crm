@@ -17,11 +17,12 @@ type Job = {
   kind: string;
   payload: Record<string, unknown>;
   attempts: number;
+  created_at: string;
 };
-export async function enqueueChatInvites(db: ReturnType<typeof asLooseDb>, h: { id: string; account_id: string; candidate_id: string; target_user_id: string; input: { role_id?: string; first_name?: string; last_name?: string } }) {
+export async function enqueueChatInvites(db: ReturnType<typeof asLooseDb>, h: { id: string; account_id: string; candidate_id: string; target_user_id: string; created_at: string; input: { role_id?: string; first_name?: string; last_name?: string } }) {
   check(await db.from("candidate_jobs").upsert({
     account_id: h.account_id, candidate_id: h.candidate_id, kind: "chat_invites",
-    payload: { user_id: h.target_user_id, role_id: h.input.role_id, name: `${h.input.first_name ?? ""} ${h.input.last_name ?? ""}`.trim(), event_key: `hire:${h.id}` },
+    payload: { user_id: h.target_user_id, role_id: h.input.role_id, name: `${h.input.first_name ?? ""} ${h.input.last_name ?? ""}`.trim(), event_key: `hire:${h.id}`, authorized_at: h.created_at },
   }, { onConflict: "candidate_id,kind", ignoreDuplicates: true }));
 }
 /** Столько попыток выдаёт `candidate_claim_job`. */
@@ -66,13 +67,14 @@ export async function processCandidateJobs(limit = 5) {
           check(await admin.storage.from("candidate-files").remove(paths));
       }
       if (job.kind === "chat_invites") {
-        const { user_id, role_id, name, event_key } = job.payload as Record<string, unknown>;
+        const { user_id, role_id, name, event_key, authorized_at } = job.payload as Record<string, unknown>;
         if (typeof user_id !== "string" || typeof name !== "string" || typeof event_key !== "string")
           throw new Error("Некорректное задание приглашений в чаты");
         await sendChatInvites(db, {
           accountId: job.account_id, userId: user_id, name, eventKey: event_key,
           roleId: typeof role_id === "string" ? role_id : null,
           allowPartial: job.attempts >= PARTIAL_FROM_ATTEMPT,
+          authorizedAt: typeof authorized_at === "string" ? authorized_at : job.created_at,
         });
       }
       if (["notify", "hired"].includes(job.kind) && job.candidate_id) {

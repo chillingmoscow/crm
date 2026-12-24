@@ -5,6 +5,7 @@ import { readImpersonationStatus } from "@/lib/impersonation/session";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { recordBans } from "@/lib/telegram-chats/blocks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { getCachedActiveAccountId, getCachedUser, getCachedWorkstationState } from "@/lib/supabase/server";
@@ -115,13 +116,17 @@ export async function connectTelegram(token: string, nonce: string, page: LoginP
         accountIds: login.accountIds,
         removeOld: plan.removeOld,
         revokeLinks: (id) => revokeLinks(db, id, user.id),
-        removeFromChats: (id, telegramId) =>
-          removeFromChatsJournaled(
+        removeFromChats: async (id, telegramId) => {
+          // Пока прежний аккаунт ещё в чатах: бан за сотрудником сохраняется. Сбой уборку не отменяет.
+          const bot = await loadTelegramBot(db, id);
+          if (bot) await recordBans(db, bot, id, user.id, telegramId).catch((e) => console.error("[telegram-login] bans:", e));
+          await removeFromChatsJournaled(
             db,
             // Ссылки уже отозваны шагом выше.
             { accountId: id, userId: user.id, eventKey, telegramId, steps: { invite_links: true } },
             async () => undefined,
-          ),
+          );
+        },
         onError: (error) => console.error("[telegram-login] old account:", error),
       })
     : { chatsFailed: false, linksFailed: false };

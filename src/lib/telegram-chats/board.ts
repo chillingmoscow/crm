@@ -3,9 +3,10 @@
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import { chunk, fetchAllRows } from "../supabase/fetch-all.ts";
 import type { LooseDb, LooseQuery } from "../supabase/loose.ts";
-import { blockKey, loadAllBlocks } from "./blocks.ts";
+import { loadAllBlocks } from "./blocks.ts";
 import { loadMemberships, loadPeople, type CheckPerson, type MembershipRow } from "./check.ts";
-import { chatStatuses } from "./summary.ts";
+import { loadIgnores } from "./ignores.ts";
+import { chatSummary, hasDiscrepancy, NO_MARKS, type ChatMarks } from "./summary.ts";
 
 export type BoardPerson = CheckPerson & { name: string; avatarUrl: string | null; casual: boolean };
 export type ChatBoard = {
@@ -14,9 +15,10 @@ export type ChatBoard = {
   people: BoardPerson[];
   chats: ChatRow[];
   rows: MembershipRow[];
+  marks: ChatMarks;
 };
 
-const NOT_READY: ChatBoard = { ready: false, people: [], chats: [], rows: [] };
+const NOT_READY: ChatBoard = { ready: false, people: [], chats: [], rows: [], marks: NO_MARKS };
 
 async function rowsOf<T>(query: LooseQuery<T[]>): Promise<T[]> {
   const { data, error } = await query;
@@ -41,9 +43,11 @@ export async function readVenueBoard(db: LooseDb, accountId: string, venueId: st
   const chats = await readChats(db, accountId);
   if (!chats.length) return NOT_READY;
 
-  const [everyone, rows, members, casual] = await Promise.all([
+  const [everyone, rows, hidden, removed, members, casual] = await Promise.all([
     loadPeople(db, accountId),
     loadMemberships(db, accountId),
+    loadIgnores(db, accountId),
+    loadAllBlocks(db, accountId),
     fetchAllRows(() =>
       db.from<{ user_id: string }[]>("user_venue_roles").select("id,user_id").eq("venue_id", venueId).eq("status", "active").is("fired_at", null),
     ),
@@ -72,23 +76,13 @@ export async function readVenueBoard(db: LooseDb, accountId: string, venueId: st
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name, "ru"));
-  return { ready: true, people, chats, rows };
+  return { ready: true, people, chats, rows, marks: { hidden, removed } };
 }
 
-/**
- * Для главной: кто не вступил хотя бы в один положенный чат. Только точное «не
- * состоит» и без чатов, откуда человека убрал управляющий. Пока таких отметок нет ни
- * одной, остальное не читаем.
- */
-export async function readNotJoined(db: LooseDb, accountId: string, venueId: string): Promise<BoardPerson[]> {
-  const absent = await rowsOf(
-    db.from<{ person_id: string }[]>("telegram_chat_memberships").select("person_id").eq("account_id", accountId).eq("status", "absent").limit(1),
-  );
-  if (!absent.length) return [];
-  const [board, removed] = await Promise.all([readVenueBoard(db, accountId, venueId), loadAllBlocks(db, accountId)]);
-  return board.people.filter((p) =>
-    chatStatuses(p, board.chats, board.rows).some((c) => c.expected && c.state === "absent" && !removed.has(blockKey(p.personId, c.chatId))),
-  );
+/** Для главной: люди с расхождениями — ровно те, что в таблице «Чаты» по умолчанию. */
+export async function readDiscrepant(db: LooseDb, accountId: string, venueId: string): Promise<BoardPerson[]> {
+  const board = await readVenueBoard(db, accountId, venueId);
+  return board.people.filter((p) => hasDiscrepancy(chatSummary(p, board.chats, board.rows, board.marks)));
 }
 
 /** Для карточки сотрудника; `null` — показывать нечего (бота или чатов нет). */

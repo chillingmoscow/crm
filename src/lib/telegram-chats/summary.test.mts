@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import type { CheckPerson, MembershipRow } from "./check.ts";
-import { chatStateLabel, chatStatuses, chatSummary, hasDiscrepancy, recheckReport } from "./summary.ts";
+import { blockKey } from "./blocks.ts";
+import { WHOLE_PERSON } from "./ignores.ts";
+import { chatStateLabel, chatStatuses, chatSummary, hasDiscrepancy, hasHidden, recheckReport, type ChatStatus } from "./summary.ts";
 
 const NOW = Date.parse("2030-01-10T12:00:00Z");
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -13,30 +15,36 @@ const person = (over: Partial<CheckPerson> = {}): CheckPerson => ({ personId: "p
 const row = (chat_id: string, status: MembershipRow["status"], minutesAgo = 5, over: Partial<MembershipRow> = {}): MembershipRow =>
   ({ person_id: "p1", chat_id, status, checked_at: at(minutesAgo), confirmedAt: status === "unknown" ? null : at(minutesAgo), ...over });
 
+const titles = (list: ChatStatus[]) => list.map((c) => c.title);
+const lists = (s: ReturnType<typeof chatSummary>) => [titles(s.missing), titles(s.extra), titles(s.unknown)];
+/** `hidden` — чаты, скрытые управляющим (`*` — человек целиком), `removed` — откуда он убрал намеренно. */
+const marks = (hidden: string[], removed: string[] = []) =>
+  ({ hidden: new Set(hidden.map((c) => blockKey("p1", c))), removed: new Set(removed.map((c) => blockKey("p1", c))) });
+
 test("an expected chat where the person is absent is missing", () => {
   const s = chatSummary(person(), [chat("Бар")], [row("Бар", "absent")]);
-  assert.deepEqual([s.missing, s.extra, s.unknown, s.blocked], [["Бар"], [], [], null]);
+  assert.deepEqual([...lists(s), s.blocked], [["Бар"], [], [], null]);
   assert.equal(hasDiscrepancy(s), true);
 });
 
 test("a chat without invitations is not set up for roles: never extra, never missing", () => {
   const chats = [chat("Общий", { invite: false }), chat("Склад", { invite: false, role_ids: ["cook"] })];
   const s = chatSummary(person(), chats, [row("Общий", "member"), row("Склад", "absent")]);
-  assert.deepEqual([s.missing, s.extra, s.unknown], [[], [], []]);
+  assert.deepEqual(lists(s), [[], [], []]);
   assert.equal(hasDiscrepancy(s), false);
   assert.deepEqual(chatStatuses(person(), chats, [row("Общий", "member")]), []);
 });
 
 test("membership outside the role is extra; absence there is nothing", () => {
-  const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] })];
-  const s = chatSummary(person(), chats, [row("Кухня", "member"), row("Зал", "absent")]);
-  assert.deepEqual([s.missing, s.extra, s.unknown], [[], ["Кухня"], []]);
+  const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] }), chat("Бар")];
+  const s = chatSummary(person(), chats, [row("Кухня", "member"), row("Зал", "absent"), row("Бар", "member")]);
+  assert.deepEqual(lists(s), [[], ["Кухня"], []]);
   assert.equal(hasDiscrepancy(s), true);
 });
 
 test("unknown and never checked are unknown, never missing", () => {
   const s = chatSummary(person(), [chat("Бар"), chat("Объявления")], [row("Бар", "unknown")]);
-  assert.deepEqual([s.missing, s.extra, s.unknown], [[], [], ["Бар", "Объявления"]]);
+  assert.deepEqual(lists(s), [[], [], ["Бар", "Объявления"]]);
   assert.equal(hasDiscrepancy(s), false);
   assert.equal(s.checkedAt, null);
   const states = chatStatuses(person(), [chat("Бар"), chat("Объявления")], [row("Бар", "unknown")]);
@@ -46,7 +54,7 @@ test("unknown and never checked are unknown, never missing", () => {
 test("without a Telegram ID the person is blocked and nothing is listed", () => {
   for (const telegramId of [null, "", "@nick"]) {
     const s = chatSummary(person({ telegramId }), [chat("Бар")], [row("Бар", "absent")]);
-    assert.deepEqual(s, { missing: [], extra: [], unknown: [], blocked: "no-id", checkedAt: null });
+    assert.deepEqual([lists(s), s.blocked, s.noId, s.checkedAt], [[[], [], []], "no-id", true, null]);
     assert.equal(hasDiscrepancy(s), true);
   }
 });
@@ -54,7 +62,8 @@ test("without a Telegram ID the person is blocked and nothing is listed", () => 
 test("archived chats are ignored", () => {
   const archived = chat("Старый", { archived_at: at(1000) });
   const s = chatSummary(person(), [archived], [row("Старый", "member")]);
-  assert.deepEqual(s, { missing: [], extra: [], unknown: [], blocked: null, checkedAt: null });
+  assert.deepEqual([lists(s), s.blocked, s.checkedAt], [[[], [], []], null, null]);
+  assert.equal(hasDiscrepancy(s), false);
 });
 
 test("checkedAt is the oldest definite answer among expected chats", () => {
@@ -101,4 +110,56 @@ test("recheck report: a recent absent mark that was not asked again is not «all
     "Недавние отметки заново не спрашивали: 1 проверка моложе 10 минут",
   );
   assert.equal(recheckReport([person()], chats, [row("a", "absent", 0)], old, NOW), null);
+});
+
+test("у должностей нет ни одного чата — лишних не бывает, и без Telegram ID человек в порядке", () => {
+  const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] })];
+  assert.deepEqual(chatStatuses(person({ roleIds: ["owner"] }), chats, [row("Кухня", "member"), row("Зал", "member")]), []);
+  assert.equal(hasDiscrepancy(chatSummary(person({ roleIds: ["owner"] }), chats, [row("Кухня", "member")])), false);
+  const noId = chatSummary(person({ roleIds: ["owner"], telegramId: null }), chats, []);
+  assert.deepEqual([noId.blocked, noId.noId, hasDiscrepancy(noId)], ["no-id", false, false]);
+  // Одной из должностей чат положен — остальные снова лишние.
+  assert.deepEqual(lists(chatSummary(person({ roleIds: ["owner", "chef"] }), chats, [row("Кухня", "member"), row("Зал", "member")])), [[], ["Зал"], []]);
+});
+
+test("скрытый чат — не расхождение, остальные остаются", () => {
+  const chats = [chat("Бар"), chat("Досуг"), chat("Кухня", { role_ids: ["chef"] }), chat("Новости")];
+  const rows = [row("Бар", "absent"), row("Досуг", "absent"), row("Кухня", "member")];
+  const some = chatSummary(person(), chats, rows, marks(["Досуг", "Кухня", "Новости"]));
+  assert.deepEqual(lists(some), [["Бар"], [], []]);
+  assert.deepEqual(titles(some.hidden), ["Досуг", "Кухня", "Новости"]);
+  assert.equal(hasDiscrepancy(some), true);
+  const all = chatSummary(person(), chats, rows, marks(["Бар", "Досуг", "Кухня"]));
+  assert.deepEqual([hasDiscrepancy(all), hasHidden(all)], [false, true]);
+});
+
+test("скрытое видно, даже когда расхождения уже нет; архивного чата — нет", () => {
+  const chats = [chat("Бар"), chat("Кухня", { role_ids: ["chef"] }), chat("Старый", { archived_at: at(1) })];
+  const s = chatSummary(person(), chats, [row("Бар", "member"), row("Кухня", "absent")], marks(["Бар", "Кухня", "Старый"]));
+  assert.deepEqual(s.hidden.map((c) => [c.title, c.expected, c.state]), [["Бар", true, "member"], ["Кухня", false, "absent"]]);
+});
+
+test("за человеком не следим — расхождений нет, и без Telegram ID тоже", () => {
+  const chats = [chat("Бар"), chat("Кухня", { role_ids: ["chef"] })];
+  const s = chatSummary(person(), chats, [row("Бар", "absent"), row("Кухня", "member")], marks([WHOLE_PERSON]));
+  assert.deepEqual([lists(s), s.ignored, hasDiscrepancy(s), hasHidden(s)], [[[], [], []], true, false, true]);
+  assert.equal(hasDiscrepancy(chatSummary(person({ telegramId: null }), chats, [], marks([WHOLE_PERSON]))), false);
+});
+
+test("чужие отметки человека не касаются", () => {
+  const other = { hidden: new Set([blockKey("p2", "Бар"), blockKey("p2", WHOLE_PERSON)]), removed: new Set([blockKey("p2", "Бар")]) };
+  const s = chatSummary(person(), [chat("Бар")], [row("Бар", "absent")], other);
+  assert.deepEqual([titles(s.missing), hasHidden(s)], [["Бар"], false]);
+});
+
+test("убранный намеренно не «не состоит»; лишним он быть может", () => {
+  const chats = [chat("Бар"), chat("Зал"), chat("Кухня", { role_ids: ["chef"] })];
+  const s = chatSummary(person(), chats, [row("Бар", "absent"), row("Зал", "member"), row("Кухня", "member")], marks([], ["Бар", "Кухня"]));
+  assert.deepEqual([lists(s), titles(s.removed)], [[[], ["Кухня"], []], ["Бар"]]);
+});
+
+test("нет Telegram ID — расхождение, пока есть хоть один не скрытый положенный чат", () => {
+  const chats = [chat("Бар"), chat("Зал")];
+  const s = (hidden: string[]) => hasDiscrepancy(chatSummary(person({ telegramId: null }), chats, [], marks(hidden)));
+  assert.deepEqual([s(["Бар"]), s(["Бар", "Зал"])], [true, false]);
 });

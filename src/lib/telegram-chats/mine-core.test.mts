@@ -88,6 +88,15 @@ test("«не проверить» и непроверенные в счёт не
   assert.equal(countToJoin([{ status: "unknown" }, { status: null }, { status: "member" }]), 0);
 });
 
+test("скрытый управляющим чат остаётся на странице, но «Вступите в чаты» о нём не напоминает", async () => {
+  const count = (ignores: string[]) =>
+    countAbsentExpected(fakeDb({ ...tables(), telegram_chat_ignores: ignores.map((chat_id) => ({ account_id: "a", person_id: "u", chat_id })) }), "a", "u");
+  assert.deepEqual([await count([]), await count(["team"]), await count(["kitchen"]), await count(["*"])], [1, 1, 0, 0]);
+  const hidden = { ...tables(), telegram_chat_ignores: [{ account_id: "a", person_id: "u", chat_id: "kitchen" }] };
+  const page = await readMyChats(fakeDb(hidden), "a", "u");
+  assert.deepEqual(page.chats.find((c) => c.chatId === "kitchen"), { chatId: "kitchen", title: "kitchen", status: "absent", confirmedAt: null, removed: false });
+});
+
 const NOW = Date.parse("2030-01-01T12:00:00Z");
 const own = (agoMs: number) => ({
   ...invite("s", "kitchen", "https://t.me/+own"), event_key: "self:u:kitchen", created_at: new Date(NOW - agoMs).toISOString(),

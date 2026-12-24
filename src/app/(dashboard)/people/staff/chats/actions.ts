@@ -1,8 +1,10 @@
 "use server";
 
 import { actionResult } from "@/lib/actions/result";
+import { writeAuditEvent } from "@/lib/audit/write";
 import { readVenueBoard } from "@/lib/telegram-chats/board";
 import { RECHECK_FRESH_MS } from "@/lib/telegram-chats/check";
+import { loadIgnores, setIgnored, WHOLE_PERSON } from "@/lib/telegram-chats/ignores";
 import { createCooldown } from "@/lib/telegram-chats/mine-core";
 import { recheckReport } from "@/lib/telegram-chats/summary";
 import { processChatChecks } from "@/lib/telegram-chats/worker";
@@ -46,4 +48,36 @@ export async function recheckStaffChats() {
     board = await readVenueBoard(db, accountId, venueId);
     return view(recheckReport(board.people, board.chats, board.rows, before, Date.now()) ?? "Проверили всех");
   }, "Не удалось проверить чаты");
+}
+
+/**
+ * Скрыть расхождение или вернуть его: `chatId` — один чат, `null` — человек целиком.
+ * Из чатов никого не удаляет. Человек — из списка выбранного заведения, чат — из
+ * чатов организации. Отвечает свежим списком.
+ */
+export async function setStaffChatHidden(personId: string, chatId: string | null, hidden: boolean) {
+  return actionResult(async () => {
+    const context = await chatManagerContext();
+    if (!context) throw new Error("Нет права менять сотрудников");
+    const { db, userId, accountId, venueId, canOpenCard } = context;
+    const board = await readVenueBoard(db, accountId, venueId);
+    const person = board.people.find((p) => p.personId === personId);
+    if (!person) throw new Error("Этого сотрудника уже нет в списке. Обновите страницу");
+    const chat = chatId === null ? null : board.chats.find((c) => c.chat_id === chatId);
+    if (chat === undefined) throw new Error("Этого чата уже нет среди рабочих. Обновите страницу");
+
+    const changed = await setIgnored(db, { accountId, personId, chatId: chat?.chat_id ?? WHOLE_PERSON, by: userId }, hidden);
+    if (changed)
+      await writeAuditEvent({
+        accountId,
+        venueId,
+        userId,
+        actionCode: hidden ? "staff.chats.hidden" : "staff.chats.shown",
+        entityType: "staff",
+        entityId: personId,
+        details: { ...(chat && { chat_id: chat.chat_id, chat: chat.title || chat.chat_id }), ...(person.casual && { name: person.name }) },
+      });
+    const marks = { ...board.marks, hidden: await loadIgnores(db, accountId) };
+    return { ready: board.ready, people: toPeopleView({ ...board, marks }, canOpenCard) };
+  }, hidden ? "Не удалось скрыть" : "Не удалось вернуть");
 }

@@ -235,9 +235,9 @@ export function stationPinsTitle(count: number): string {
   return `Нет ПИНа для рабочей станции: ${count.toLocaleString("ru-RU")}`;
 }
 
-/** «Не вступили в чаты: 3 сотрудника». */
+/** «Расхождения в чатах: 3 сотрудника». */
 export function telegramChatsTitle(count: number): string {
-  return `Не вступили в чаты: ${countRu(count, "сотрудник", "сотрудника", "сотрудников")}`;
+  return `Расхождения в чатах: ${countRu(count, "сотрудник", "сотрудника", "сотрудников")}`;
 }
 
 /** Первые три имени и сколько ещё: «Анна, Борис, Вера и ещё 2». */

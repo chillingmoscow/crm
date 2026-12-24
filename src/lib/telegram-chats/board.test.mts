@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { LooseDb } from "../supabase/loose.ts";
-import { readNotJoined, readVenueBoard } from "./board.ts";
+import { readDiscrepant, readVenueBoard } from "./board.ts";
+import { chatSummary, hasDiscrepancy } from "./summary.ts";
 
 type Row = Record<string, unknown>;
 
@@ -64,27 +65,30 @@ test("a venue of another account, or a bot without chats, gives nothing", async 
   assert.deepEqual([empty.ready, empty.people], [false, []]);
 });
 
-test("не вступили: только точное «не состоит» в положенном чате, откуда не убирали", async () => {
-  const staff = ["absent", "member", "unknown", "unchecked", "extra", "removed", "removed-other"];
+test("на главной те же люди, что в таблице: не состоит, лишний, нет Telegram ID — без скрытого и убранных", async () => {
+  const staff = ["absent", "member", "unknown", "unchecked", "extra", "no-id", "owner", "removed", "removed-other", "hidden", "hidden-other", "ignored"];
   const row = (person_id: string, chat_id: string, status: string) => ({ account_id: "org", person_id, chat_id, status, checked_at: "2030-01-01", confirmedAt: null });
+  const mark = (person_id: string, chat_id: string) => ({ account_id: "org", person_id, chat_id });
   const db = fakeDb({
     ...tables(),
-    telegram_chats: [["a", []], ["b", []], ["chef", ["chef"]]].map(([id, role_ids]) => ({ account_id: "org", chat_id: id, title: id, invite: true, role_ids, archived_at: null })),
-    user_venue_roles: [...staff.map((id) => member(id, "v1")), member("elsewhere", "v2")],
-    profiles: [...staff, "elsewhere"].map((id) => profile(id, id)),
-    payroll_employees: [],
+    telegram_chats: [["a", ["cook"]], ["b", ["cook"]], ["chef", ["chef"]]].map(([id, role_ids]) => ({ account_id: "org", chat_id: id, title: id, invite: true, role_ids, archived_at: null })),
+    user_venue_roles: [...staff.map((id) => member(id, "v1", id === "owner" ? { role_id: "owner" } : {})), member("elsewhere", "v2")],
+    profiles: [...staff, "elsewhere"].map((id) => ({ ...profile(id, id), telegram_id: id === "no-id" ? null : "1" })),
+    payroll_employees: [casual("c1", "v1"), casual("c3", "v1")],
+    payroll_casual_contacts: ["c1", "c3"].map((employee_id) => ({ employee_id, telegram_id: "5" })),
     telegram_chat_memberships: [
       row("absent", "a", "absent"), row("member", "a", "member"), row("member", "chef", "absent"), row("unknown", "a", "unknown"),
-      row("extra", "chef", "member"), row("elsewhere", "a", "absent"),
+      row("extra", "chef", "member"), row("owner", "chef", "member"), row("elsewhere", "a", "absent"),
       row("removed", "a", "absent"), row("removed-other", "a", "absent"), row("removed-other", "b", "absent"),
+      row("hidden", "a", "absent"), row("hidden-other", "a", "absent"), row("hidden-other", "b", "absent"), row("ignored", "a", "absent"),
+      row("c1", "a", "absent"), row("c3", "a", "absent"),
     ],
-    telegram_chat_blocks: ["removed", "removed-other"].map((person_id) => ({ account_id: "org", person_id, chat_id: "a" })),
+    telegram_chat_blocks: [mark("removed", "a"), mark("removed-other", "a")],
+    telegram_chat_ignores: [mark("hidden", "a"), mark("hidden-other", "a"), mark("ignored", "*"), mark("c1", "*")],
   });
-  assert.deepEqual((await readNotJoined(db, "org", "v1")).map((p) => p.personId), ["absent", "removed-other"]);
-});
-
-test("ни одного «не состоит» — доску не читаем", async () => {
-  const reads: string[] = [];
-  assert.deepEqual(await readNotJoined(fakeDb(tables(), reads), "org", "v1"), []);
-  assert.deepEqual(reads, ["telegram_chat_memberships"]);
+  const home = (await readDiscrepant(db, "org", "v1")).map((p) => p.personId);
+  assert.deepEqual([...home].sort(), ["absent", "c3", "extra", "hidden-other", "no-id", "removed-other"]);
+  const board = await readVenueBoard(db, "org", "v1");
+  const table = board.people.filter((p) => hasDiscrepancy(chatSummary(p, board.chats, board.rows, board.marks))).map((p) => p.personId);
+  assert.deepEqual(table, home);
 });

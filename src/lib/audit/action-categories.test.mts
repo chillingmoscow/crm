@@ -74,3 +74,8 @@ test("сохранённые настройки разделов — «Изме�
 test("сотрудник подключил Telegram — «Изменение»", () => {
   assert.ok(matches("changed", "staff.telegram.connected"));
 });
+
+test("расхождение в чатах скрыли или вернули — «Изменение»", () => {
+  assert.ok(matches("changed", "staff.chats.hidden"));
+  assert.ok(matches("changed", "staff.chats.shown"));
+});

@@ -1,7 +1,10 @@
 // Что видит управляющий: кто где не состоит и где состоит лишнее. Правило
-// «что положено» — то же, что у проверки (`expectedChats`).
+// «что положено» — то же, что у проверки (`expectedChats`). Расхождения для таблицы,
+// строки на главной и «Вступите в чаты» считаются здесь.
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import { countRu } from "../format/plural.ts";
+import { blockKey } from "./blocks.ts";
+import { isIgnored, WHOLE_PERSON } from "./ignores.ts";
 import { checkableTelegramId, expectedChats, RECHECK_FRESH_MS, type CheckPerson, type MembershipRow } from "./check.ts";
 
 /** `unknown` — Telegram не дал ответа, `unchecked` — ещё не спрашивали. */
@@ -16,10 +19,28 @@ export type ChatStatus = {
   linkLeft?: boolean;
 };
 
+/** Решения управляющего, ключи — `blockKey`. */
+export type ChatMarks = {
+  /** Скрытое в «Чатах» (`telegram_chat_ignores`). */
+  hidden: ReadonlySet<string>;
+  /** Убран из чата намеренно (`telegram_chat_blocks`). */
+  removed: ReadonlySet<string>;
+};
+export const NO_MARKS: ChatMarks = { hidden: new Set(), removed: new Set() };
+
 export type ChatSummary = {
-  missing: string[];
-  extra: string[];
-  unknown: string[];
+  /** Расхождения — без скрытого и без чатов, откуда человека убрали намеренно. */
+  missing: ChatStatus[];
+  extra: ChatStatus[];
+  /** Telegram ID нет, а проверять есть что. */
+  noId: boolean;
+  unknown: ChatStatus[];
+  /** Не состоит, потому что убрал управляющий. */
+  removed: ChatStatus[];
+  /** Скрытые чаты — даже если расхождения в них уже нет. */
+  hidden: ChatStatus[];
+  /** За человеком не следим совсем. */
+  ignored: boolean;
   blocked: "no-id" | null;
   /** Самый давний определённый ответ по положенным чатам (их нет — по всем). */
   checkedAt: string | null;
@@ -28,9 +49,18 @@ export type ChatSummary = {
 const oldest = (dates: (string | null)[]) =>
   dates.reduce<string | null>((at, d) => (d && (!at || Date.parse(d) < Date.parse(at)) ? d : at), null);
 
+const toStatus = (chat: ChatRow, row: MembershipRow | undefined, expected: boolean): ChatStatus => ({
+  chatId: chat.chat_id,
+  title: chat.title || chat.chat_id,
+  expected,
+  state: row?.status ?? "unchecked",
+  confirmedAt: row?.confirmedAt ?? null,
+});
+
 /**
  * Положенные чаты и те, где человек состоит лишним; архивные не в счёт. Чат без
  * приглашений по должностям не настроен — он не бывает ни положенным, ни лишним.
+ * Должностям человека не положен ни один чат (владелец) — лишних у него нет.
  */
 export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[]): ChatStatus[] {
   if (!checkableTelegramId(person.telegramId)) return [];
@@ -39,17 +69,8 @@ export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: Member
   const known = new Map(rows.filter((r) => r.person_id === person.personId).map((r) => [r.chat_id, r]));
   const open = new Set(live.filter((c) => !c.invite).map((c) => c.chat_id));
   return live
-    .map((c) => {
-      const row = known.get(c.chat_id);
-      return {
-        chatId: c.chat_id,
-        title: c.title || c.chat_id,
-        expected: expected.has(c.chat_id),
-        state: row?.status ?? ("unchecked" as const),
-        confirmedAt: row?.confirmedAt ?? null,
-      };
-    })
-    .filter((c) => c.expected || (c.state === "member" && !open.has(c.chatId)))
+    .map((c) => toStatus(c, known.get(c.chat_id), expected.has(c.chat_id)))
+    .filter((c) => c.expected || (expected.size > 0 && c.state === "member" && !open.has(c.chatId)))
     .sort((a, b) => a.title.localeCompare(b.title, "ru"));
 }
 
@@ -83,26 +104,49 @@ export function withPendingLinks(
     .sort((a, b) => a.title.localeCompare(b.title, "ru"));
 }
 
-export function chatSummary(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[]): ChatSummary {
+/** «Не состоит», о котором стоит напоминать. Одно правило для управляющего и для самого сотрудника. */
+export function isMissing(c: { state: ChatState | null; removed: boolean; hidden: boolean }): boolean {
+  return c.state === "absent" && !c.removed && !c.hidden;
+}
+
+export function chatSummary(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[], marks: ChatMarks = NO_MARKS): ChatSummary {
   const blocked = checkableTelegramId(person.telegramId) ? null : ("no-id" as const);
   const list = chatStatuses(person, chats, rows);
-  const expected = list.filter((c) => c.expected);
-  const live = new Set(chats.filter((c) => !c.archived_at).map((c) => c.chat_id));
-  const answered = expected.length
-    ? expected.map((c) => c.confirmedAt)
-    : rows.filter((r) => r.person_id === person.personId && live.has(r.chat_id)).map((r) => r.confirmedAt);
-  const titles = (keep: (c: ChatStatus) => boolean) => list.filter(keep).map((c) => c.title);
+  const live = chats.filter((c) => !c.archived_at);
+  const mine = new Map(rows.filter((r) => r.person_id === person.personId).map((r) => [r.chat_id, r]));
+  const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
+
+  const hidden = (chatId: string) => isIgnored(marks.hidden, person.personId, chatId);
+  const removed = (chatId: string) => marks.removed.has(blockKey(person.personId, chatId));
+  const watched = list.filter((c) => !hidden(c.chatId));
+
+  const expectedList = list.filter((c) => c.expected);
+  const answered = expectedList.length
+    ? expectedList.map((c) => c.confirmedAt)
+    : live.map((c) => mine.get(c.chat_id)?.confirmedAt ?? null);
   return {
-    missing: titles((c) => c.expected && c.state === "absent"),
-    extra: titles((c) => !c.expected),
-    unknown: titles((c) => c.expected && (c.state === "unknown" || c.state === "unchecked")),
+    missing: watched.filter((c) => c.expected && isMissing({ state: c.state, removed: removed(c.chatId), hidden: false })),
+    extra: watched.filter((c) => !c.expected),
+    noId: blocked !== null && [...expected].some((id) => !hidden(id) && !removed(id)),
+    unknown: watched.filter((c) => c.expected && (c.state === "unknown" || c.state === "unchecked")),
+    removed: watched.filter((c) => c.expected && c.state === "absent" && removed(c.chatId)),
+    hidden: live
+      .filter((c) => marks.hidden.has(blockKey(person.personId, c.chat_id)))
+      .map((c) => toStatus(c, mine.get(c.chat_id), expected.has(c.chat_id)))
+      .sort((a, b) => a.title.localeCompare(b.title, "ru")),
+    ignored: marks.hidden.has(blockKey(person.personId, WHOLE_PERSON)),
     blocked,
     checkedAt: blocked ? null : oldest(answered),
   };
 }
 
 export function hasDiscrepancy(s: ChatSummary): boolean {
-  return s.blocked !== null || s.missing.length > 0 || s.extra.length > 0;
+  return s.noId || s.missing.length > 0 || s.extra.length > 0;
+}
+
+/** Есть что вернуть: скрыт чат или человек целиком. */
+export function hasHidden(s: ChatSummary): boolean {
+  return s.ignored || s.hidden.length > 0;
 }
 
 export function chatStateLabel(c: Pick<ChatStatus, "expected" | "state">): string {

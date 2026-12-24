@@ -21,6 +21,9 @@ import { getOfficialEmployment } from "../official-actions";
 import { getActiveAccountTimezone } from "@/lib/settings/account";
 import { loadOnShift } from "@/lib/people/staff-presence-server";
 import { loadStaffMonthStats } from "@/lib/people/staff-card-stats";
+import type { StaffChatStatusesState } from "@/components/people/staff-chat-statuses";
+import { readPersonChats } from "@/lib/telegram-chats/board";
+import { chatStatuses, chatSummary } from "@/lib/telegram-chats/summary";
 
 export const metadata: Metadata = { title: "Сотрудник" };
 
@@ -59,6 +62,7 @@ type StaffTerminationRow = {
   employee_id: number | null;
   guest_id: number | null;
   attempts: number;
+  steps: Record<string, boolean | number> | null;
 };
 
 // Контекст перехода → куда ведёт хлебная крошка «назад». Whitelist
@@ -191,6 +195,7 @@ export default async function StaffMemberPage({
     chatInvites,
     extraPhonesRes,
     ownTelegramLogin,
+    chatMemberships,
   ] = await Promise.all([
     admin
       .from("profiles")
@@ -264,7 +269,7 @@ export default async function StaffMemberPage({
       return canEdit && state?.fired
         ? adminDb
             .from<StaffTerminationRow>("staff_terminations")
-            .select("state,error,door_revoked,shared_access,employee_id,guest_id,attempts")
+            .select("state,error,door_revoked,shared_access,employee_id,guest_id,attempts,steps")
             .eq("account_id", accountId)
             .eq("uvr_id", state.id)
             .order("created_at", { ascending: false })
@@ -351,6 +356,10 @@ export default async function StaffMemberPage({
       .order("position"),
     // Свой Telegram ID там, где вход настроен, меняют кнопкой в профиле (536).
     user.id === userId ? loadTelegramLogin(userId) : null,
+    // Участие в рабочих чатах — тому же, кому и таблица «Чаты».
+    uvrPromise.then((uvr) =>
+      canEdit && uvr && uvr.status !== "fired" ? loadChatStatuses(accountId, userId) : null,
+    ),
   ]);
 
   if (!profileRow) redirect("/people/staff");
@@ -403,6 +412,7 @@ export default async function StaffMemberPage({
               }
             : null
         }
+        chatStatuses={chatMemberships}
         terminationStatus={
           isFired && restoration ? (
             <StaffRestoreStatus uvrId={targetUvr.id} status={restoration} />
@@ -557,4 +567,19 @@ async function loadChatInvites(
     chats: rows.length,
     queued: (jobs.data?.length ?? 0) > 0,
   };
+}
+
+/** `null` — бота или чатов нет, либо прочитать не вышло: карточка открывается без списка. */
+async function loadChatStatuses(accountId: string, userId: string): Promise<StaffChatStatusesState | null> {
+  try {
+    const data = await readPersonChats(asLooseDb(createAdminClient()), accountId, userId);
+    if (!data) return null;
+    return {
+      statuses: chatStatuses(data.person, data.chats, data.rows),
+      blocked: chatSummary(data.person, data.chats, data.rows).blocked,
+    };
+  } catch (error) {
+    console.error("[telegram-chats] card:", error instanceof Error ? error.message : "unknown");
+    return null;
+  }
 }

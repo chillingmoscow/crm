@@ -2,7 +2,10 @@ import type { LooseDb } from "../supabase/loose.ts";
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
 import { chatsForRole, type ChatRow } from "../integrations/telegram-membership.ts";
 import { buildInviteMessage, MESSAGE_MARKER, type InviteLink } from "./chat-invites-message.ts";
+import { loadBlockedChats, unblockChat } from "../telegram-chats/blocks.ts";
+import { issueInviteLink, recordInvite } from "./invite-link.ts";
 import { normalizeTelegramId } from "./telegram-id.ts";
+import { revokeStaffChatInvites } from "./chat-invites-revoke.ts";
 
 type Journal = { chat_id: string; result: string; detail: string | null };
 
@@ -12,8 +15,10 @@ type Journal = { chat_id: string; result: string; detail: string | null };
  * created are reused, and a message already sent is not sent again.
  * Throws when something is not confirmed, so the caller's job is retried.
  */
-export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { accountId, userId, roleId, name, eventKey, allowPartial }: {
+export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { accountId, userId, roleId, name, eventKey, allowPartial, authorizedAt }: {
   accountId: string; userId: string; roleId: string | null; name: string; eventKey: string;
+  /** Когда приглашение велели отправить: запрет новее него остаётся в силе. */
+  authorizedAt: string;
   /** Send the links that succeeded (and list the failed chats) instead of retrying. */
   allowPartial: boolean;
 }) {
@@ -26,17 +31,17 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   const prior = new Map((journal.data ?? []).map(r => [r.chat_id, r]));
   if (prior.get(MESSAGE_MARKER)?.result === "invited") return;
 
-  const record = async (chatId: string, result: "invited" | "error", detail: string | null) => {
-    const r = await db.from("staff_telegram_actions").upsert(
-      { account_id: accountId, user_id: userId, kind: "invite", event_key: eventKey, chat_id: chatId, result, detail },
-      { onConflict: "account_id,event_key,chat_id" });
-    if (r.error) throw new Error(r.error.message);
-  };
+  const record = (chatId: string, result: "invited" | "error", detail: string | null) =>
+    recordInvite(db, { accountId, userId, eventKey, chatId, result, detail });
 
   const chatsRes = await db.from<ChatRow[]>("telegram_chats").select("chat_id,title,invite,role_ids,archived_at")
     .eq("account_id", accountId).is("archived_at", null).order("title");
   if (chatsRes.error) throw new Error(chatsRes.error.message);
   const chats = chatsForRole(chatsRes.data ?? [], roleId);
+  const blocks = await loadBlockedChats(db, accountId, userId);
+  const removedLater = (at: string | undefined) => !!at && Date.parse(at) > Date.parse(authorizedAt);
+  /** Чаты, откуда человека убрали уже после того, как велели пригласить. */
+  const skipped: string[] = [];
 
   let roleName: string | null = null;
   if (roleId) {
@@ -52,9 +57,6 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
     roleName = inAccount ? role.data?.name ?? null : null;
   }
 
-  // A person banned in a chat cannot join by any invite: Telegram answers "the link has expired".
-  // Bans are left by the old Glide/n8n dismissals and by hand, so lift them first (only_if_banned:
-  // a member or a stranger is not touched). Without a Telegram ID there is nobody to unban.
   const profile = await db.from<{ telegram_id: string | null }>("profiles").select("telegram_id").eq("id", userId).maybeSingle();
   if (profile.error) throw new Error(profile.error.message);
   const telegramId = normalizeTelegramId(profile.data?.telegram_id);
@@ -64,17 +66,20 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   const failures: Array<{ title: string; detail: string }> = [];
   for (const chat of chats) {
     const title = chat.title || chat.chat_id;
+    if (removedLater(blocks.get(chat.chat_id))) { skipped.push(title); continue; }
     const existing = prior.get(chat.chat_id);
-    if (existing?.result === "invited" && existing.detail) { links.push({ title, url: existing.detail }); continue; }
     try {
-      if (telegramUserId !== null) {
-        const unban = await bot.unbanChatMember(chat.chat_id, telegramUserId);
-        if (!unban.ok) throw new Error(`Не удалось снять блокировку в чате: ${unban.description ?? "Telegram не ответил"}`);
+      const reused = existing?.result === "invited" ? existing.detail : null;
+      // Новая ссылка заодно снимает бан в Telegram и пишется в журнал.
+      const url = reused || await issueInviteLink(db, bot, { accountId, userId, chatId: chat.chat_id, name, telegramId, eventKey });
+      // Приглашение есть — снимаем и наш запрет; не раньше, иначе при сбое человек вернётся сам.
+      await unblockChat(db, accountId, userId, chat.chat_id, authorizedAt);
+      // Убрали, пока готовили: эту ссылку не отдаём.
+      if (removedLater((await loadBlockedChats(db, accountId, userId)).get(chat.chat_id))) {
+        await revokeStaffChatInvites(db, bot, accountId, userId, chat.chat_id);
+        skipped.push(title);
+        continue;
       }
-      const res = await bot.createChatInviteLink(chat.chat_id, name);
-      const url = res.result?.invite_link;
-      if (!res.ok || !url) throw new Error(res.description ?? "Telegram не создал ссылку");
-      await record(chat.chat_id, "invited", url);
       links.push({ title, url });
     } catch (e) {
       const detail = e instanceof Error ? e.message.slice(0, 300) : "Ошибка Telegram";
@@ -86,7 +91,7 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   if (failures.length && !allowPartial)
     throw new Error(`Не удалось создать приглашения: ${failures.map(f => `${f.title}: ${f.detail}`).join("; ")}`);
 
-  const message = buildInviteMessage(name, roleName, links, failures.map(f => f.title), { unbanned: telegramUserId !== null });
+  const message = buildInviteMessage(name, roleName, links, failures.map(f => f.title), { unbanned: telegramUserId !== null, skipped });
   const sent = await bot.sendMessage(bot.invitesChatId, message.text, message.buttons);
   if (!sent.ok) throw new Error(sent.description ?? "Telegram не подтвердил отправку приглашений");
   await record(MESSAGE_MARKER, "invited", null);

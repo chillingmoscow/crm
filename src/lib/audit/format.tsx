@@ -889,6 +889,17 @@ const SPECS: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "staff.chat_invites.not_revoked": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        не удалось отменить ссылки-приглашения в Telegram ({Number(e.details.count ?? 0)}), возможно, по ним
+        ещё можно войти:{" "}
+        {e.details.employee_name ? <>подменный · {String(e.details.employee_name)}</> : <StaffName event={e} />}
+      </>
+    ),
+  },
   "staff.celebration.sent": {
     icon: Send,
     iconClass: "text-brand bg-brand/10",

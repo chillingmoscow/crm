@@ -54,6 +54,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".permissions_changed",
     ".toggled",
     ".changed",
+    // `staff.chat_invites.not_revoked` — ссылки-приглашения отменить не удалось.
+    ".not_revoked",
     ".saved",
     // Настройки разделов: `crm.guest.rules_saved`, `crm.guest.taste_saved`, `cash.control.rules_saved`.
     "_saved",

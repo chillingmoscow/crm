@@ -92,6 +92,7 @@ import { listAuditEvents, type AuditEvent } from "@/lib/audit/list";
 import { EmployeeDocuments, BasicMedicalCard } from "./employee-documents";
 import { OfficialEmploymentSection } from "./official-employment-section";
 import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
+import { StaffChatStatuses, type StaffChatStatusesState } from "@/components/people/staff-chat-statuses";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import {
   fireStaff,
@@ -168,6 +169,8 @@ interface Props {
   doorCode?: ReactNode;
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
   chatInvites?: { name: string; state: StaffChatInvitesState; timezone: string } | null;
+  /** Участие в рабочих чатах — тому, кто меняет сотрудников, у работающего. */
+  chatStatuses?: StaffChatStatusesState | null;
   /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
   extraPhones?: ExtraPhone[];
   terminationStatus?: ReactNode;
@@ -340,6 +343,7 @@ export function StaffDetailPage({
   candidateId,
   doorCode,
   chatInvites = null,
+  chatStatuses = null,
   extraPhones = [],
   terminationStatus,
   profile,
@@ -1635,6 +1639,7 @@ export function StaffDetailPage({
                         После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
                       </p>
                     ) : null}
+                    {chatStatuses ? <StaffChatStatuses {...chatStatuses} /> : null}
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label

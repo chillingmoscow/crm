@@ -6,7 +6,8 @@ import { writeAuditEvent } from "@/lib/audit/write";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
-import { removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -132,11 +133,20 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
 
     // Каждое нажатие — своя запись в журнале: прежнее исключение не засчитывается новому.
     const steps: Record<string, boolean | number> = {};
-    await removeFromChatsJournaled(
-      db,
-      { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId: id, steps },
-      async () => undefined,
-    );
+    // Из чатов убран, а отзыв ссылки не подтверждён: исключение всё равно в журнал, повтор — после.
+    let linksPending: Error | null = null;
+    // Запрет — до исключения: пока бот убирает, сотрудник не должен взять новую ссылку.
+    const blocked = await blockRemovedPerson(db, accountId, userId, id);
+    try {
+      await removeFromChatsJournaled(
+        db,
+        { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId: id, steps },
+        async () => undefined,
+      );
+    } catch (error) {
+      if (!(error instanceof InviteLinksPendingError)) throw error;
+      linksPending = error;
+    }
     // Нет бота и чатов — исключать не из чего: не рапортуем об успехе, которого не было.
     if (steps.telegram_skipped)
       throw new Error("Подключите Telegram-бота и чаты в «Настройки → Интеграции»: убирать не из чего");
@@ -149,5 +159,7 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
       details: { telegram_id: id },
     });
     revalidatePath(`/people/staff/${userId}`);
+    if (linksPending) throw linksPending;
+    return { blocked, linksLeft: Number(steps.invite_links_left ?? 0) };
   }, "Не удалось убрать из чатов");
 }

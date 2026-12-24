@@ -40,3 +40,10 @@ test("вход через Telegram настроен — пункт зовёт п
   assert.equal(todo.href, "/profile");
   assert.equal(list(false)[0].detail, "Чтобы вас пригласили в рабочие чаты");
 });
+
+test("не вступил в чаты — пункт со счётчиком и ссылкой; все вступили — пункта нет", () => {
+  const list = (chatsToJoin: number) =>
+    myTodos(full, { required: false, present: false, validUntil: null }, "2026-12-10", "2027-01-09", false, chatsToJoin);
+  assert.deepEqual(list(3), [{ key: "chats", title: "Вступите в чаты", detail: "Осталось 3", href: "/profile/chats", tone: "warning" }]);
+  assert.deepEqual(list(0), []);
+});

@@ -66,18 +66,29 @@ async function removeFromChat(chat: { chat_id: string; title: string }, userId: 
 }
 
 /**
+ * What a revoke run means for the removal. `pending`: Telegram did not answer — revoke
+ * again later. `left`: links refused for good; nothing to retry, but they may still work.
+ */
+export function linkRevokeOutcome({ kept, unconfirmed }: { kept: number; unconfirmed: number }) {
+  return { pending: unconfirmed > 0, left: unconfirmed > 0 ? 0 : kept };
+}
+
+/**
  * Removes the person from each chat. Chats whose journal already says removed/absent
  * are not touched again. Without a bot or a valid Telegram ID nothing is proven, so the
  * result is "unconfirmed" — even with zero chats, the step must not pass silently. The
  * caller decides applicability first (`telegramStepApplies`: no bot and no chats → skipped)
  * and passes the ID snapshotted on the job, never the live profile.
+ * `recheck`: an invite link stayed alive after an earlier attempt, so the person may have
+ * rejoined — finished chats are asked again; "removed" stays "removed" if they are not there.
  */
-export async function removeFromTelegramChats({ configured, telegramId, chats, previous, transport }: {
+export async function removeFromTelegramChats({ configured, telegramId, chats, previous, transport, recheck = false }: {
   configured: boolean;
   telegramId: string | null;
   chats: Array<{ chat_id: string; title: string }>;
   previous: Array<{ chat_id: string; result: string; detail?: string | null }>;
   transport: TelegramRemovalTransport;
+  recheck?: boolean;
 }): Promise<ChatOutcome[]> {
   const id = telegramId?.trim() ?? "";
   const userId = /^\d{1,15}$/.test(id) ? Number(id) : null;
@@ -99,9 +110,11 @@ export async function removeFromTelegramChats({ configured, telegramId, chats, p
   const pending = new Set(previous.filter(p => !FINAL.includes(p.result as RemovalResult) && p.detail === NOT_UNBANNED).map(p => p.chat_id));
   for (const chat of chats) {
     const prior = done.get(chat.chat_id);
-    if (prior) { outcomes.push({ chat_id: chat.chat_id, title: chat.title, result: prior, detail: null }); continue; }
+    if (prior && !recheck) { outcomes.push({ chat_id: chat.chat_id, title: chat.title, result: prior, detail: null }); continue; }
     await transport.save?.();
-    const o = await removeFromChat(chat, userId!, transport, pending.has(chat.chat_id));
+    const asked = await removeFromChat(chat, userId!, transport, pending.has(chat.chat_id));
+    // Убрали в прошлый раз и на повторе не нашли — для отчёта он по-прежнему «исключён».
+    const o: ChatOutcome = prior === "removed" && asked.result === "absent" ? { ...asked, result: "removed" } : asked;
     await transport.record(o);
     outcomes.push(o);
   }
@@ -119,12 +132,13 @@ export function unconfirmedChats(outcomes: ChatOutcome[]) {
 }
 
 /** Message for the organization reports chat once the dismissal is complete. */
-export function terminationReport(name: string, outcomes: ChatOutcome[], writtenOff: number[], telegramId: string | null = null) {
+export function terminationReport(name: string, outcomes: ChatOutcome[], writtenOff: number[], telegramId: string | null = null, linksLeft = 0) {
   const bonus = writtenOff.reduce((a, b) => a + b, 0);
   return [
     `Сотрудник уволен: ${name}`,
     ...(telegramId ? [`Telegram ID: ${telegramId}`] : []),
     outcomes.length ? "Чаты:\n" + outcomes.map(o => "• " + line(o)).join("\n") : "Чаты: нет чатов организации",
+    ...(linksLeft > 0 ? [`Внимание: Telegram не дал отменить ссылки-приглашения (${linksLeft}) — возможно, по ним ещё можно войти. Проверьте участников чатов`] : []),
     // Only dismissals started before the write-off was removed can carry an amount.
     ...(bonus > 0 ? [`Списано бонусов: ${bonus.toLocaleString("ru-RU")}`] : []),
   ].join("\n");

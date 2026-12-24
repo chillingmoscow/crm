@@ -17,6 +17,7 @@ import {
 type Job = {
   id: string;
   account_id: string;
+  venue_id: string;
   employee_id: string;
   quickresto_employee_id: number | null;
   telegram_id: string | null;
@@ -51,6 +52,7 @@ export async function processCasualDismissal(id?: string) {
     eventKey: `casual-dismissal:${job.id}`,
     telegramId: job.telegram_id,
     steps: job.steps,
+    casual: { venueId: job.venue_id, name: job.name },
   };
   const telegram = (step: () => Promise<void>) => telegramStep(step, (e) => e instanceof LeaseLostError);
   try {

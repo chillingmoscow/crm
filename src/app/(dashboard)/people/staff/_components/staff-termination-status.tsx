@@ -25,6 +25,7 @@ export function StaffTerminationStatus({
     employee_id: number | null;
     guest_id: number | null;
     attempts: number;
+    steps?: Record<string, boolean | number> | null;
   };
 }) {
   const router = useRouter();
@@ -34,7 +35,8 @@ export function StaffTerminationStatus({
   const manualDoorCheck = status.door_revoked;
   // Раскрыт, пока что-то требует внимания; когда статус снова требует
   // внимания (ошибка, ручная проверка замка), блок раскрывается сам.
-  const attention = error || manualDoorCheck || !complete;
+  const linksLeft = Number(status.steps?.invite_links_left ?? 0);
+  const attention = error || manualDoorCheck || linksLeft > 0 || !complete;
   const [open, setOpen] = useState(attention);
   useEffect(() => {
     if (attention) setOpen(true);
@@ -49,7 +51,7 @@ export function StaffTerminationStatus({
     ? AlertCircle
     : !complete
       ? Loader2
-      : manualDoorCheck
+      : manualDoorCheck || linksLeft
         ? AlertCircle
         : CheckCircle2;
   const label = error
@@ -58,7 +60,9 @@ export function StaffTerminationStatus({
       ? "В процессе"
       : manualDoorCheck
         ? "Проверить замок"
-        : "Завершено";
+        : linksLeft
+          ? "Проверить чаты"
+          : "Завершено";
   return (
     <Disclosure
       open={open}
@@ -70,7 +74,7 @@ export function StaffTerminationStatus({
         <>
         <span className="flex-1 font-medium">Закрытие доступов</span>
         <StatusBadge
-          tone={error ? "danger" : !complete ? "neutral" : manualDoorCheck ? "warning" : "success"}
+          tone={error ? "danger" : !complete ? "neutral" : manualDoorCheck || linksLeft ? "warning" : "success"}
           icon={
             <Icon
               className={!error && !complete ? "animate-spin motion-reduce:animate-none" : undefined}
@@ -127,6 +131,12 @@ export function StaffTerminationStatus({
               ? `пользователя ${docNumber(doorNumbers.join(", "))}`
               : "его"}{" "}
             из замка вручную.
+          </p>
+        )}
+        {linksLeft > 0 && (
+          <p className="rounded-lg bg-amber-500/5 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+            Telegram не дал отменить ссылки-приглашения ({linksLeft}): возможно, по ним ещё можно войти
+            в рабочие чаты. Проверьте участников чатов.
           </p>
         )}
         {!complete && (

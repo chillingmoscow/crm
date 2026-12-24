@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport } from "./termination-telegram.ts";
+import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport, linkRevokeOutcome } from "./termination-telegram.ts";
 import { removalComplete } from "../integrations/telegram-membership.ts";
 
 const chats = [{ chat_id: "-1", title: "Бар" }, { chat_id: "-2", title: "Кухня" }];
@@ -182,4 +182,30 @@ test("missing or invalid snapshot ID: unconfirmed with a «Повторить» 
     assert.match(detail, /нажмите «Повторить»/);
     assert.deepEqual(f.calls, []);
   }
+});
+
+test("refused links are counted, unanswered ones are retried", () => {
+  assert.deepEqual(linkRevokeOutcome({ kept: 2, unconfirmed: 0 }), { pending: false, left: 2 });
+  assert.deepEqual(linkRevokeOutcome({ kept: 2, unconfirmed: 1 }), { pending: true, left: 0 });
+  assert.match(terminationReport("Иван", [], [], null, 2), /ещё можно войти/);
+  assert.doesNotMatch(terminationReport("Иван", [], []), /ещё можно войти/);
+});
+
+test("after an unconfirmed link revoke finished chats are asked again; 'removed' stays 'removed'", async () => {
+  const asked: string[] = [];
+  const transport: TelegramRemovalTransport = {
+    getChatMember: async (chat) => (asked.push(chat), { ok: true, result: { status: "left" } }),
+    banChatMember: async () => ({ ok: true }),
+    unbanChatMember: async () => ({ ok: true }),
+    record: async () => undefined,
+  };
+  const run = (recheck: boolean) => removeFromTelegramChats({
+    configured: true, telegramId: "1", transport, recheck,
+    chats: [{ chat_id: "a", title: "A" }, { chat_id: "b", title: "B" }],
+    previous: [{ chat_id: "a", result: "removed" }, { chat_id: "b", result: "absent" }],
+  });
+  assert.deepEqual((await run(false)).map((o) => o.result), ["removed", "absent"]);
+  assert.deepEqual(asked, []);
+  assert.deepEqual((await run(true)).map((o) => o.result), ["removed", "absent"]);
+  assert.deepEqual(asked, ["a", "b"]);
 });

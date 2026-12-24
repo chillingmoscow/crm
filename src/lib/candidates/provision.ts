@@ -26,6 +26,7 @@ type Hire = {
   existing_user: boolean;
   actor_id: string;
   state: string;
+  created_at: string;
   input: {
     venue_id: string;
     role_id: string;

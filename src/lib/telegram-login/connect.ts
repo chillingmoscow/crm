@@ -5,6 +5,7 @@ import { readImpersonationStatus } from "@/lib/impersonation/session";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { recordBans } from "@/lib/telegram-chats/blocks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { getCachedActiveAccountId, getCachedUser, getCachedWorkstationState } from "@/lib/supabase/server";
@@ -80,6 +81,9 @@ export async function connectTelegram(token: string, nonce: string, page: LoginP
   });
   if ("error" in plan) throw new Error(plan.error);
 
+  // Баны прежнего аккаунта — за сотрудника и до записи нового: после неё он уже мог бы взять ссылку.
+  if (plan.write && current) await recordOldBans(db, login.accountIds, user.id, current);
+
   if (plan.write) {
     // Проверку «свободен» и запись база делает разом под блокировкой ID (536):
     // двое, подключающие один Telegram одновременно, не пройдут оба. Пишет поверх
@@ -130,6 +134,19 @@ export async function connectTelegram(token: string, nonce: string, page: LoginP
     switched,
     warning: relinkWarning({ old: current, oldStays: plan.oldStays, ...cleanup }),
   };
+}
+
+/** Дольше подключение не держим: Telegram с сервера отвечает не всегда. */
+const BANS_WAIT_MS = 8_000;
+
+/** Сбой или молчание Telegram подключение не отменяют. */
+async function recordOldBans(db: LooseDb, accountIds: string[], userId: string, telegramId: string) {
+  const work = Promise.all(accountIds.map(async (accountId) => {
+    const bot = await loadTelegramBot(db, accountId);
+    if (bot) await recordBans(db, bot, accountId, userId, telegramId);
+  })).catch((e) => console.error("[telegram-login] bans:", e instanceof Error ? e.message : "unknown"));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work, new Promise<void>((done) => (timer = setTimeout(done, BANS_WAIT_MS)))]).finally(() => clearTimeout(timer));
 }
 
 async function revokeLinks(db: LooseDb, accountId: string, userId: string) {

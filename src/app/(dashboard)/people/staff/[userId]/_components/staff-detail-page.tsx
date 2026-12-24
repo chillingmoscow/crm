@@ -1639,7 +1639,7 @@ export function StaffDetailPage({
                         После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
                       </p>
                     ) : null}
-                    {chatStatuses ? <StaffChatStatuses {...chatStatuses} /> : null}
+                    {chatStatuses ? <StaffChatStatuses userId={profile.id} {...chatStatuses} /> : null}
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label

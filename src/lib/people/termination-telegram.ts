@@ -22,6 +22,18 @@ export const MISSING_TELEGRAM_ID = "Нет Telegram ID — заполните в
 export const INVALID_TELEGRAM_ID = "Некорректный Telegram ID — исправьте в карточке и нажмите «Повторить»";
 export const NOT_UNBANNED = "Исключён, но не разблокирован — повтор";
 
+export const PROTECTED_MEMBER = "Владельца и администраторов чата убрать нельзя";
+
+/** Telegram refuses to remove this member by its own rules (the bot's own rights are another matter). */
+export const isProtectedMember = (detail: string | null) =>
+  /can't remove chat owner|user is an administrator of the chat/i.test(detail ?? "");
+
+/** What the manager reads when a removal failed: our Russian text as is, Telegram's English never. */
+export function removalErrorText(detail: string | null): string {
+  if (isProtectedMember(detail)) return PROTECTED_MEMBER;
+  return detail && /[а-яё]/i.test(detail) ? detail : "Telegram не убрал участника";
+}
+
 /**
  * The Telegram step applies unless the organization has neither a bot nor any
  * active chat: then there is nothing to remove the person from. With chats

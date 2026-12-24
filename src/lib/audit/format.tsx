@@ -844,11 +844,18 @@ const SPECS: Record<string, AuditEventSpec> = {
   "staff.chats.removed": {
     icon: Send,
     iconClass: "text-brand bg-brand/10",
-    buildHeadline: (e) => (
-      <>
-        убрал(а) из чатов Telegram: <StaffName event={e} />
-      </>
-    ),
+    buildHeadline: (e) =>
+      // С названием — убрали из одного чата, без него — из всех.
+      e.details.chat ? (
+        <>
+          убрал(а) из чата Telegram «{String(e.details.chat)}»: <StaffName event={e} />
+          {e.details.still_banned === true ? " (блокировку в Telegram снять не удалось)" : null}
+        </>
+      ) : (
+        <>
+          убрал(а) из чатов Telegram: <StaffName event={e} />
+        </>
+      ),
   },
   "staff.telegram.connected": {
     icon: Send,

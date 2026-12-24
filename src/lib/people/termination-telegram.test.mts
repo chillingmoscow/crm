@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport, linkRevokeOutcome } from "./termination-telegram.ts";
+import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport, linkRevokeOutcome, removalErrorText, isProtectedMember, PROTECTED_MEMBER } from "./termination-telegram.ts";
 import { removalComplete } from "../integrations/telegram-membership.ts";
 
 const chats = [{ chat_id: "-1", title: "Бар" }, { chat_id: "-2", title: "Кухня" }];
@@ -208,4 +208,23 @@ test("after an unconfirmed link revoke finished chats are asked again; 'removed'
   assert.deepEqual(asked, []);
   assert.deepEqual((await run(true)).map((o) => o.result), ["removed", "absent"]);
   assert.deepEqual(asked, ["a", "b"]);
+});
+
+test("владельца и администраторов чата Telegram убрать не даёт — говорим это по-русски", () => {
+  for (const detail of [
+    "Bad Request: can't remove chat owner",
+    "Bad Request: user is an administrator of the chat",
+  ]) {
+    assert.equal(isProtectedMember(detail), true, detail);
+    assert.equal(removalErrorText(detail), PROTECTED_MEMBER, detail);
+  }
+});
+
+test("прочий английский ответ не показываем, свой русский — как есть", () => {
+  // Нет прав у самого бота — это не «нельзя убрать администратора».
+  for (const detail of ["Bad Request: CHAT_ADMIN_REQUIRED", "Bad Request: USER_ADMIN_INVALID", "Bad Request: not enough rights to restrict/unrestrict chat member", "fetch failed", "", null]) {
+    assert.equal(isProtectedMember(detail), false, String(detail));
+    assert.equal(removalErrorText(detail), "Telegram не убрал участника", String(detail));
+  }
+  assert.equal(removalErrorText(NOT_UNBANNED), NOT_UNBANNED);
 });

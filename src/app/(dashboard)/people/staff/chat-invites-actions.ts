@@ -8,6 +8,7 @@ import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
 import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
+import { removeFromOneChat } from "@/lib/telegram-chats/remove-from-chat";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -162,4 +163,40 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
     if (linksPending) throw linksPending;
     return { blocked, linksLeft: Number(steps.invite_links_left ?? 0) };
   }, "Не удалось убрать из чатов");
+}
+
+/**
+ * «Убрать» у одного чата в карточке сотрудника: бот исключает нынешний Telegram
+ * сотрудника из этого чата. Сам вернуться он не сможет, пока не пригласят снова.
+ */
+export async function removeStaffFromChat(userId: string, chatId: string) {
+  return actionResult(async () => {
+    const [user, can, accountId] = await Promise.all([
+      getCachedUser(),
+      getCachedPermissionChecker(),
+      getCachedActiveAccountId(),
+    ]);
+    if (!user) throw new Error("Войдите в систему");
+    if (!can("people.edit_staff")) throw new Error("Нет права менять сотрудников");
+    if (!accountId) throw new Error("Выберите заведение");
+
+    const db = asLooseDb(createAdminClient());
+    const bot = await loadTelegramBot(db, accountId);
+    if (!bot) throw new Error("Подключите Telegram-бота в «Настройки → Интеграции»");
+    try {
+      return await removeFromOneChat(db, bot, { accountId, userId, chatId }, ({ actionCode, byActor, details }) =>
+        writeAuditEvent({
+          accountId,
+          userId: byActor ? user.id : null,
+          actionCode,
+          entityType: "staff",
+          entityId: userId,
+          details,
+        }),
+      );
+    } finally {
+      // И после отказа: запрет и ссылки уже могли измениться.
+      revalidatePath(`/people/staff/${userId}`);
+    }
+  }, "Не удалось убрать из чата");
 }

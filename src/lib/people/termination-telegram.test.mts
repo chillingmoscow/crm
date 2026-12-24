@@ -214,7 +214,6 @@ test("владельца и администраторов чата Telegram у�
   for (const detail of [
     "Bad Request: can't remove chat owner",
     "Bad Request: user is an administrator of the chat",
-    "Bad Request: USER_ADMIN_INVALID",
   ]) {
     assert.equal(isProtectedMember(detail), true, detail);
     assert.equal(removalErrorText(detail), PROTECTED_MEMBER, detail);
@@ -223,7 +222,7 @@ test("владельца и администраторов чата Telegram у�
 
 test("прочий английский ответ не показываем, свой русский — как есть", () => {
   // Нет прав у самого бота — это не «нельзя убрать администратора».
-  for (const detail of ["Bad Request: CHAT_ADMIN_REQUIRED", "Bad Request: not enough rights to restrict/unrestrict chat member", "fetch failed", "", null]) {
+  for (const detail of ["Bad Request: CHAT_ADMIN_REQUIRED", "Bad Request: USER_ADMIN_INVALID", "Bad Request: not enough rights to restrict/unrestrict chat member", "fetch failed", "", null]) {
     assert.equal(isProtectedMember(detail), false, String(detail));
     assert.equal(removalErrorText(detail), "Telegram не убрал участника", String(detail));
   }

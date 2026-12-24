@@ -6,10 +6,9 @@ import { writeAuditEvent } from "@/lib/audit/write";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
-import { InviteLinksPendingError, removeChats, removeFromChatsJournaled } from "@/lib/people/termination-io";
-import { isProtectedMember, linkRevokeOutcome, NOT_UNBANNED, removalErrorText } from "@/lib/people/termination-telegram";
-import { blockChat, blockRemovedPerson, unblockChat } from "@/lib/telegram-chats/blocks";
-import { checkableTelegramId } from "@/lib/telegram-chats/check";
+import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
+import { removeFromOneChat } from "@/lib/telegram-chats/remove-from-chat";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -182,84 +181,22 @@ export async function removeStaffFromChat(userId: string, chatId: string) {
     if (!accountId) throw new Error("Выберите заведение");
 
     const db = asLooseDb(createAdminClient());
-    const [member, chat, profile] = await Promise.all([
-      db
-        .from<{ id: string }>("user_venue_roles")
-        .select("id,venues!inner(account_id)")
-        .eq("user_id", userId)
-        .eq("venues.account_id", accountId)
-        .limit(1)
-        .maybeSingle(),
-      db
-        .from<{ chat_id: string; title: string }>("telegram_chats")
-        .select("chat_id,title")
-        .eq("account_id", accountId)
-        .eq("chat_id", chatId)
-        .is("archived_at", null)
-        .maybeSingle(),
-      db.from<{ telegram_id: string | null }>("profiles").select("telegram_id").eq("id", userId).maybeSingle(),
-    ]);
-    if (member.error || !member.data) throw new Error("Сотрудник не найден");
-    if (chat.error || !chat.data) throw new Error("Чат не найден");
-    if (profile.error) throw new Error("Не удалось загрузить сотрудника");
-    const telegramId = checkableTelegramId(profile.data?.telegram_id ?? null);
-    if (!telegramId) throw new Error("В карточке нет Telegram ID: убирать некого");
     const bot = await loadTelegramBot(db, accountId);
     if (!bot) throw new Error("Подключите Telegram-бота в «Настройки → Интеграции»");
-    const title = chat.data.title || chatId;
-
-    // Прошлое нажатие забанило, а разбанить не смогло: повтор должен это доделать,
-    // а не принять наш же бан за «уже не состоит».
-    const last = await db
-      .from<{ chat_id: string; result: string; detail: string | null }[]>("staff_telegram_actions")
-      .select("chat_id,result,detail")
-      .eq("account_id", accountId)
-      .eq("user_id", userId)
-      .eq("chat_id", chatId)
-      .eq("kind", "remove")
-      .order("created_at", { ascending: false })
-      .limit(1);
-    if (last.error) throw new Error(last.error.message);
-
-    // Запрет — до исключения: пока бот убирает, сотрудник не должен взять новую ссылку.
-    const blockedAt = await blockChat(db, accountId, userId, chatId);
-    const links = linkRevokeOutcome(await revokeStaffChatInvites(db, bot, accountId, userId, chatId));
-    if (links.left)
-      await writeAuditEvent({
-        accountId,
-        userId: null,
-        actionCode: "staff.chat_invites.not_revoked",
-        entityType: "staff",
-        entityId: userId,
-        details: { count: links.left },
-      });
-
-    const [outcome] = await removeChats(
-      db,
-      { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId, steps: {} },
-      bot,
-      {
-        chats: [{ chat_id: chatId, title }],
-        previous: (last.data ?? []).filter((row) => row.detail === NOT_UNBANNED),
-      },
-    );
-    if (outcome.result !== "removed" && outcome.result !== "absent") {
-      // Владелец и администраторы остаются в чате по правилам Telegram — запрет ни к чему.
-      if (isProtectedMember(outcome.detail)) await unblockChat(db, accountId, userId, chatId, blockedAt);
-      throw new Error(removalErrorText(outcome.detail));
+    try {
+      return await removeFromOneChat(db, bot, { accountId, userId, chatId }, ({ actionCode, byActor, details }) =>
+        writeAuditEvent({
+          accountId,
+          userId: byActor ? user.id : null,
+          actionCode,
+          entityType: "staff",
+          entityId: userId,
+          details,
+        }),
+      );
+    } finally {
+      // И после отказа: запрет и ссылки уже могли измениться.
+      revalidatePath(`/people/staff/${userId}`);
     }
-
-    await writeAuditEvent({
-      accountId,
-      userId: user.id,
-      actionCode: "staff.chats.removed",
-      entityType: "staff",
-      entityId: userId,
-      details: { telegram_id: telegramId, chat_id: chatId, chat: title },
-    });
-    revalidatePath(`/people/staff/${userId}`);
-    if (links.pending)
-      throw new Error("Из чата убран, но отмену ссылки-приглашения Telegram не подтвердил. Повторите");
-    return { linksLeft: links.left };
   }, "Не удалось убрать из чата");
 }

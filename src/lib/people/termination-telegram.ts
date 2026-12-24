@@ -26,7 +26,7 @@ export const PROTECTED_MEMBER = "Владельца и администрато�
 
 /** Telegram refuses to remove this member by its own rules (the bot's own rights are another matter). */
 export const isProtectedMember = (detail: string | null) =>
-  /can't remove chat owner|user is an administrator of the chat|USER_ADMIN_INVALID/i.test(detail ?? "");
+  /can't remove chat owner|user is an administrator of the chat/i.test(detail ?? "");
 
 /** What the manager reads when a removal failed: our Russian text as is, Telegram's English never. */
 export function removalErrorText(detail: string | null): string {

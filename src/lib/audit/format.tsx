@@ -849,6 +849,7 @@ const SPECS: Record<string, AuditEventSpec> = {
       e.details.chat ? (
         <>
           убрал(а) из чата Telegram «{String(e.details.chat)}»: <StaffName event={e} />
+          {e.details.still_banned === true ? " (блокировку в Telegram снять не удалось)" : null}
         </>
       ) : (
         <>

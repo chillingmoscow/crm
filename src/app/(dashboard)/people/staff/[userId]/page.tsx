@@ -23,7 +23,8 @@ import { loadOnShift } from "@/lib/people/staff-presence-server";
 import { loadStaffMonthStats } from "@/lib/people/staff-card-stats";
 import type { StaffChatStatusesState } from "@/components/people/staff-chat-statuses";
 import { readPersonChats } from "@/lib/telegram-chats/board";
-import { chatStatuses, chatSummary } from "@/lib/telegram-chats/summary";
+import { loadBlockedChats } from "@/lib/telegram-chats/blocks";
+import { chatStatuses, chatSummary, withPendingLinks } from "@/lib/telegram-chats/summary";
 
 export const metadata: Metadata = { title: "Сотрудник" };
 
@@ -572,10 +573,29 @@ async function loadChatInvites(
 /** `null` — бота или чатов нет, либо прочитать не вышло: карточка открывается без списка. */
 async function loadChatStatuses(accountId: string, userId: string): Promise<StaffChatStatusesState | null> {
   try {
-    const data = await readPersonChats(asLooseDb(createAdminClient()), accountId, userId);
+    const db = asLooseDb(createAdminClient());
+    const data = await readPersonChats(db, accountId, userId);
     if (!data) return null;
+    const [blocked, invites] = await Promise.all([
+      loadBlockedChats(db, accountId, userId),
+      db
+        .from<{ chat_id: string }[]>("staff_telegram_actions")
+        .select("chat_id")
+        .eq("account_id", accountId)
+        .eq("user_id", userId)
+        .eq("kind", "invite")
+        .eq("result", "invited"),
+    ]);
+    if (invites.error) throw new Error(invites.error.message);
     return {
-      statuses: chatStatuses(data.person, data.chats, data.rows),
+      statuses: withPendingLinks(
+        chatStatuses(data.person, data.chats, data.rows),
+        data.chats,
+        data.rows,
+        data.person.personId,
+        new Set(blocked.keys()),
+        new Set((invites.data ?? []).map((r) => r.chat_id)),
+      ),
       blocked: chatSummary(data.person, data.chats, data.rows).blocked,
     };
   } catch (error) {

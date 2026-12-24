@@ -13,6 +13,9 @@ import { cn } from "@/lib/utils";
 
 export type StaffChatStatusesState = { statuses: ChatStatus[]; blocked: ChatSummary["blocked"] };
 
+/** В чате человека не видно, осталась только ссылка. */
+const onlyLink = (chat: ChatStatus) => !!chat.linkLeft && chat.state !== "member";
+
 /**
  * «Контакты» в карточке сотрудника: где он состоит из рабочих чатов. Карточка
  * отдаёт список только тому, кто меняет сотрудников, поэтому «Убрать» — тут же.
@@ -31,12 +34,14 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
     try {
       const { linksLeft } = unwrapAction(await removeStaffFromChat(userId, chat.chatId));
       setOpen(false);
-      toast.success(`Убран из чата «${chat.title}»`);
+      // Telegram отказал отменить ссылку насовсем — об успехе ссылки не рапортуем.
+      if (!linksLeft) toast.success(onlyLink(chat) ? `Ссылка в чат «${chat.title}» отменена` : `Убран из чата «${chat.title}»`);
       if (linksLeft)
         toast.warning("Telegram не дал отменить старые ссылки-приглашения: возможно, по ним ещё можно войти. Проверьте участников чата", { duration: 30000 });
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось убрать из чата");
+      router.refresh();
     } finally {
       setBusy(false);
     }
@@ -61,20 +66,20 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
               >
                 {chatStateLabel(chat)}
               </span>
-              {chat.state === "member" && (
+              {(chat.state === "member" || chat.linkLeft) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="shrink-0"
-                  aria-label={`Убрать из чата «${chat.title}»`}
+                  className="touch-target shrink-0"
+                  aria-label={onlyLink(chat) ? `Отменить ссылку в чат «${chat.title}»` : `Убрать из чата «${chat.title}»`}
                   onClick={() => {
                     setTarget(chat);
                     setError(null);
                     setOpen(true);
                   }}
                 >
-                  Убрать
+                  {onlyLink(chat) ? "Отменить ссылку" : "Убрать"}
                 </Button>
               )}
             </li>
@@ -89,14 +94,16 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
           onOpenChange={(next) => {
             if (!busy) setOpen(next);
           }}
-          title="Убрать из чата?"
+          title={onlyLink(target) ? `Отменить ссылку в чат «${target.title}»?` : `Убрать из чата «${target.title}»?`}
           description={
-            target.expected
-              ? `Бот уберёт сотрудника из чата «${target.title}». Сам он вернуться не сможет — только по новому приглашению («Отправить новые»), это чат его должности.`
-              : `Бот уберёт сотрудника из чата «${target.title}». Сам он вернуться не сможет.`
+            onlyLink(target)
+              ? "Бот ещё раз отменит ссылку-приглашение, а если сотрудник успел по ней войти — уберёт его."
+              : target.expected
+                ? "Бот уберёт сотрудника из этого чата. Сам он вернуться не сможет — только по новому приглашению от управляющего."
+                : "Бот уберёт сотрудника из этого чата. Сам он вернуться не сможет."
           }
-          confirmLabel="Убрать"
-          pendingLabel="Убираем…"
+          confirmLabel={onlyLink(target) ? "Отменить ссылку" : "Убрать из чата"}
+          pendingLabel={onlyLink(target) ? "Отменяем…" : "Убираем…"}
           busy={busy}
           error={error}
           onConfirm={() => void remove(target)}

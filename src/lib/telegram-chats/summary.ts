@@ -6,7 +6,15 @@ import { checkableTelegramId, expectedChats, RECHECK_FRESH_MS, type CheckPerson,
 
 /** `unknown` — Telegram не дал ответа, `unchecked` — ещё не спрашивали. */
 export type ChatState = "member" | "absent" | "unknown" | "unchecked";
-export type ChatStatus = { chatId: string; title: string; expected: boolean; state: ChatState; confirmedAt: string | null };
+export type ChatStatus = {
+  chatId: string;
+  title: string;
+  expected: boolean;
+  state: ChatState;
+  confirmedAt: string | null;
+  /** Убран управляющим, а ссылка-приглашение в этот чат не отменена. */
+  linkLeft?: boolean;
+};
 
 export type ChatSummary = {
   missing: string[];
@@ -42,6 +50,36 @@ export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: Member
       };
     })
     .filter((c) => c.expected || (c.state === "member" && !open.has(c.chatId)))
+    .sort((a, b) => a.title.localeCompare(b.title, "ru"));
+}
+
+/**
+ * Карточка сотрудника: чат с запретом и неотменённой ссылкой остаётся в списке,
+ * даже если человек в нём уже не состоит и чат не его должности, — там повтор отмены.
+ */
+export function withPendingLinks(
+  list: ChatStatus[],
+  chats: ChatRow[],
+  rows: MembershipRow[],
+  personId: string,
+  blocked: ReadonlySet<string>,
+  invited: ReadonlySet<string>,
+): ChatStatus[] {
+  const pending = chats.filter((c) => !c.archived_at && blocked.has(c.chat_id) && invited.has(c.chat_id));
+  const shown = new Set(list.map((c) => c.chatId));
+  const known = new Map(rows.filter((r) => r.person_id === personId).map((r) => [r.chat_id, r]));
+  const added = pending
+    .filter((c) => !shown.has(c.chat_id))
+    .map((c) => ({
+      chatId: c.chat_id,
+      title: c.title || c.chat_id,
+      expected: false,
+      state: known.get(c.chat_id)?.status ?? ("absent" as const),
+      confirmedAt: known.get(c.chat_id)?.confirmedAt ?? null,
+    }));
+  const left = new Set(pending.map((c) => c.chat_id));
+  return [...list, ...added]
+    .map((c) => (left.has(c.chatId) ? { ...c, linkLeft: true } : c))
     .sort((a, b) => a.title.localeCompare(b.title, "ru"));
 }
 

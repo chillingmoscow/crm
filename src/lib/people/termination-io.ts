@@ -8,10 +8,10 @@ import { loadTelegramBot } from '@/lib/integrations/telegram-bot';
 import { removalComplete } from '@/lib/integrations/telegram-membership';
 import { revokeStaffChatInvites } from './chat-invites-revoke';
 import { writeAuditEvent } from '@/lib/audit/write';
-import { markRemovedFromChat } from '@/lib/telegram-chats/check';
+import { removeChats } from './chat-removal';
 import type { asLooseDb } from '@/lib/supabase/loose';
 import type { RemoteRow, TerminationSteps, TerminationTransport } from './termination-remote';
-import { ALL_CHATS, linkRevokeOutcome, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
+import { ALL_CHATS, linkRevokeOutcome, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
 
 export type LooseAdmin = ReturnType<typeof asLooseDb>;
 /** Telegram failures carry their own text; they must not be rewritten as Quick Resto errors. */
@@ -84,26 +84,6 @@ async function chatOutcomes(db:LooseAdmin,accountId:string,eventKey:string){
  const journal=checked(await db.from<{chat_id:string;result:ChatOutcome['result'];detail:string|null}[]>('staff_telegram_actions').select('chat_id,result,detail')
   .eq('account_id',accountId).eq('event_key',eventKey).eq('kind','remove'));
  return {chats:chats??[],journal:journal??[]};
-}
-
-/**
- * Removes the person from exactly these chats: a journal row per chat and the
- * membership mark. The outcomes are returned as is, the caller decides what they mean.
- */
-export async function removeChats(db:LooseAdmin,job:ChatRemovalJob,bot:Awaited<ReturnType<typeof loadTelegramBot>>,{chats,previous,recheck=false,save}:{
- chats:Array<{chat_id:string;title:string}>;
- previous:Array<{chat_id:string;result:string;detail?:string|null}>;
- recheck?:boolean;
- save?:()=>Promise<void>;
-}){
- const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
-  event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
-  // Сбой таблицы участия не должен останавливать увольнение: проверка потом поправит строку сама.
-  if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id,job.telegramId)
-   .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
- const missing=async()=>{throw new Error('Telegram не настроен');};
- return removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous,recheck,transport:{
-  getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
 }
 
 /** Removes the person from every organization chat; throws TelegramStepError until every chat is confirmed. */

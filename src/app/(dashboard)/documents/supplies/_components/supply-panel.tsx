@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, CalendarDays, FileCheck2, Hash, MessageSquare, UserRound } from "lucide-react";
+import { CalendarClock, CalendarDays, FileCheck2, FileText, Hash, MessageSquare, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
 import { hasActActions, isUnsent, useActActions } from "@/components/shared/stock-acts/act-actions";
@@ -37,6 +37,7 @@ import {
 import { loadStockActCard } from "../../writeoffs/acts-actions";
 import { loadSupply } from "../actions";
 import { SupplyPaymentPanel } from "../payment-panel";
+import { PaidMark } from "./paid-mark";
 import { PAYMENT } from "./payment-badge";
 
 const HISTORY_PAGE = 20;
@@ -47,6 +48,8 @@ const historyActions: Record<SupplyHistory["action"], string> = {
   updated: "Накладная изменилась в Quick Resto",
   missing: "Накладной нет в Quick Resto",
   returned: "Накладная снова есть в Quick Resto",
+  marked_paid: "Отмечена оплаченной",
+  marked_unpaid: "Отметка об оплате снята",
   payment_linked: "Расход связан с накладной",
   payment_updated: "Изменена сумма связи с расходом",
   payment_unlinked: "Связь с расходом убрана",
@@ -125,6 +128,11 @@ function History({
                 ))}
               </dl>
             )}
+            {h.action === "marked_paid" && (
+              <p className="text-xs">
+                {[formatDayMonth(String(h.after_data?.paidDate ?? "")), h.after_data?.accountTitle].filter(Boolean).join(", ")}
+              </p>
+            )}
             {h.action.startsWith("payment_") && (
               <p className="text-xs tabular-nums">
                 {h.after_data?.publicId != null
@@ -162,15 +170,6 @@ function History({
         );
       })}
     </DrawerTimeline>
-  );
-}
-
-function ReadValue({ label, children }: { label: string; children: string }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-[13px] text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-words text-sm">{children}</dd>
-    </div>
   );
 }
 
@@ -342,6 +341,11 @@ export function SupplyPanel({
     void load();
   }, [load, status, row.revision]);
 
+  const changed = useCallback(async () => {
+    await onChanged();
+    await load();
+  }, [onChanged, load]);
+
   const moreHistory = async () => {
     const before = detail?.history.at(-1)?.id;
     if (!documentId || !before || historyLoading) return;
@@ -414,6 +418,11 @@ export function SupplyPanel({
             {quickRestoNumbers.map(docNumber).join(", ")}
           </DrawerSummaryItem>
         )}
+        {documentId && (
+          <DrawerSummaryItem icon={<FileText />} label="Документ Quick Resto">
+            {String(data.id)}
+          </DrawerSummaryItem>
+        )}
         {backdated && (
           <DrawerSummaryItem icon={<CalendarClock />} label="Внесена в Sheerly">
             {formatDayMonthTime(act.createdAt, new Date(), timezone)}
@@ -446,30 +455,18 @@ export function SupplyPanel({
         </div>
       )}
 
+      {(data.processed || data.paid) && (
+        <PaidMark row={row} venueId={venueId} canMark={rights.canPost} busyRef={busyRef} onChanged={changed} />
+      )}
+
       {detail && rights.finance && (
         <SupplyPaymentPanel
           key={`${detail.id}:${detail.revision}`}
           venue={venueId}
           detail={detail}
           timezone={timezone}
-          onChanged={async () => {
-            await onChanged();
-            await load();
-          }}
+          onChanged={changed}
         />
-      )}
-
-      {detail && (
-        <DrawerSection title="Данные Quick Resto">
-          <dl className="grid gap-3 sm:grid-cols-2">
-            <ReadValue label="Отметка об оплате">{detail.data.paid ? "Оплачена" : "Не оплачена"}</ReadValue>
-            {detail.data.paidDate ? (
-              <ReadValue label="Дата оплаты">{formatDateCell(detail.data.paidDate) ?? "—"}</ReadValue>
-            ) : null}
-            {detail.data.accountTitle ? <ReadValue label="Счёт оплаты">{detail.data.accountTitle}</ReadValue> : null}
-            <ReadValue label="Номер документа">{String(detail.data.id)}</ReadValue>
-          </dl>
-        </DrawerSection>
       )}
 
       {detail && (
@@ -525,7 +522,7 @@ export function SupplyPanel({
             ) : !data.processed ? (
               <DrawerStatus label="Черновик" tone="neutral" />
             ) : null}
-            {documentId && rights.finance && (
+            {(rights.finance ? documentId || data.paid : ["marked", "checking"].includes(row.payment.state)) && (
               <DrawerStatus label={PAYMENT[row.payment.state].label} tone={PAYMENT[row.payment.state].tone} />
             )}
           </>

@@ -1,4 +1,5 @@
-// Фразы журнала актов из Sheerly (`stock.acts.*`, миграции 526, 533, 537 и src/lib/stock/acts/runtime.ts).
+// Фразы журнала актов из Sheerly (`stock.acts.*`, миграции 526, 533, 537 и src/lib/stock/acts/runtime.ts)
+// и отметок оплаты накладных (`stock.supplies.*`, миграция 541).
 // Номер, позиции, причину и комментарий записи несут с 537; у более старых — только «Позиций: N».
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет stock-acts.tsx.
 // Автора действия ставит лента перед фразой («Система» для событий без автора); «(а)» согласует
@@ -23,7 +24,11 @@ export const STOCK_ACT_VERBS = [
 ] as const;
 export type StockActVerb = (typeof STOCK_ACT_VERBS)[number];
 
-export const STOCK_ACT_AUDIT_CODES: string[] = STOCK_ACT_VERBS.map((v) => `stock.acts.${v}`);
+export const STOCK_ACT_AUDIT_CODES: string[] = [
+  ...STOCK_ACT_VERBS.map((v) => `stock.acts.${v}`),
+  "stock.supplies.paid",
+  "stock.supplies.unpaid",
+];
 
 const KINDS: Record<string, [noun: string, genitive: string]> = {
   writeoff: ["акт списания", "акта списания"],
@@ -101,6 +106,23 @@ function capped(lines: string[]): string[] {
 function wallDate(v: unknown): string {
   const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(str(v));
   return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]}` : "";
+}
+
+/** «2026-12-23» → «23.12.2026». */
+function plainDate(v: unknown): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(str(v));
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : "";
+}
+
+/** Оплата накладной; у снятой отметки дата и счёт — прежние. */
+function payment(d: Record<string, unknown>): string[] {
+  const rows: Array<[string, string]> = [
+    ["Поставщик", str(d.supplier)],
+    ["Сумма", total(d)],
+    ["Дата оплаты", plainDate(d.paidDate)],
+    ["Счёт", str(d.account)],
+  ];
+  return rows.flatMap(([label, value]) => (value ? [`${label}: ${value}`] : []));
 }
 
 /** Содержимое акта: дата, причина, комментарий, позиции. */
@@ -216,6 +238,20 @@ export function stockActPhrase(code: string, d: Record<string, unknown>): StockA
         str(d.source) === "quickresto"
           ? `заметил(а), что проведение ${genitive} отменено в Quick Resto`
           : `отменил(а) проведение ${genitive}`,
+      );
+    case "stock.supplies.paid":
+      return text(
+        str(d.source) === "quickresto"
+          ? `заметил(а), что накладную${number} отметили оплаченной в Quick Resto`
+          : `отметил(а) накладную${number} оплаченной`,
+        payment(d),
+      );
+    case "stock.supplies.unpaid":
+      return text(
+        str(d.source) === "quickresto"
+          ? `заметил(а), что отметку об оплате накладной${number} сняли в Quick Resto`
+          : `снял(а) отметку об оплате накладной${number}`,
+        payment(d),
       );
     case "stock.acts.send_failed": {
       const error = str(d.error);

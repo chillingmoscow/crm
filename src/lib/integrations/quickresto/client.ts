@@ -2396,6 +2396,7 @@ export function removeProcessingInvoiceBackOffice(
 
 // Приходная накладная: контракт — docs/quickresto-integration.md, «Операции над приходной накладной».
 const INCOMING_MODULE = MARKED_INVOICES.supply.moduleName;
+const PAYMENT_ACCOUNT_CLASS = "ru.edgex.quickresto.modules.finances.tranaccounts.TranAccount";
 const INCOMING_ITEMS_MODULE = "warehouse.documents.items.incoming";
 const INCOMING_INVOICE_CLASS = MARKED_INVOICES.supply.className;
 
@@ -2444,6 +2445,31 @@ export function processIncomingInvoiceBackOffice(input: BackOfficeAuth & { docum
 /** Отменить проведение накладной. */
 export function unprocessIncomingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
   return runDocumentAction(INCOMING_MODULE, input, "unprocess");
+}
+
+/** Отметить накладную оплаченной (счёт и момент) или снять отметку. `document` — свежий `read`. */
+export async function updateIncomingPaymentBackOffice(
+  input: BackOfficeAuth & {
+    document: QuickRestoWarehouseInvoice;
+    payment: { paidAt: number; accountId: number } | null;
+  },
+): Promise<void> {
+  const original = cloneJson(input.document) as Record<string, unknown>;
+  delete original.invoiceItems;
+  await callQuickRestoBackOfficeData<unknown>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${INCOMING_MODULE}/update`,
+    query: discardWriteQuery(input.timeZoneOffset),
+    body: {
+      ...original,
+      paid: input.payment !== null,
+      paymentDate: input.payment?.paidAt ?? null,
+      transactionAccount: input.payment && { id: input.payment.accountId, className: PAYMENT_ACCOUNT_CLASS },
+      original_entity_sent: cloneJson(original),
+    },
+  });
 }
 
 /** Удалить непроведённую накладную (удаление мягкое). */
@@ -2538,6 +2564,16 @@ export async function listVatRates(input: { layerName: string; login: string; pa
     path: "list",
     moduleName: "core.dictionaries.vat",
     className: "ru.edgex.quickresto.modules.core.dictionaries.vat.Vat",
+  });
+}
+
+/** Счета оплаты: название — в `name`. */
+export async function listPaymentAccounts(input: { layerName: string; login: string; password: string }) {
+  return callQuickResto<Array<Record<string, unknown>>>({
+    ...input,
+    path: "list",
+    moduleName: "finances.tranaccounts",
+    className: PAYMENT_ACCOUNT_CLASS,
   });
 }
 

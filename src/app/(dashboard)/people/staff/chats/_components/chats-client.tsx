@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   getCoreRowModel,
   getPaginationRowModel,
@@ -113,6 +113,15 @@ export function StaffChatsClient({
   const people = data.people.filter(
     (p) => (show === "all" || hasDiscrepancy(p.summary)) && (!q || p.name.toLocaleLowerCase("ru").includes(q)),
   );
+
+  // Список укоротился (после проверки) — не оставаться на пустой странице.
+  const { setPagination } = st;
+  useEffect(() => {
+    setPagination((p) => {
+      const last = Math.max(0, Math.ceil(people.length / p.pageSize) - 1);
+      return p.pageIndex > last ? { ...p, pageIndex: last } : p;
+    });
+  }, [people.length, st.pagination.pageSize, setPagination]);
 
   const checked = (at: string | null) => {
     if (!at) return null;
@@ -338,13 +347,14 @@ export function StaffChatsClient({
                   media: <Avatar person={p} />,
                   title: p.name,
                   meta: [p.casual ? "подменный" : null, at ? `проверено ${at}` : null],
-                  note: (
-                    <span className="block space-y-0.5 break-words">
+                  // Не `note`: та обрезает на трёх строках, а расхождения нужны целиком.
+                  badges: (
+                    <span className="block w-full min-w-0 space-y-0.5 break-words text-[13px] leading-[18px] text-muted-foreground empty:hidden">
                       {p.summary.blocked && <span className="block text-amber-700 dark:text-amber-400">Не проверить: нет Telegram ID</span>}
                       {p.summary.missing.length > 0 && <span className="block">Не состоит: {p.summary.missing.join(", ")}</span>}
                       {p.summary.extra.length > 0 && <span className="block">Лишние: {p.summary.extra.join(", ")}</span>}
                       {notes.map((n) => (
-                        <span key={n} className="block text-muted-foreground">
+                        <span key={n} className="block">
                           {n}
                         </span>
                       ))}

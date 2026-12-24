@@ -19,12 +19,18 @@ export type CheckOptions = {
   personIds?: string[];
   /** Не смотреть на давность — «Проверить сейчас», всегда вместе с `accountId`. */
   force?: boolean;
+  /** Сначала положенные пары, потом остальные (только вместе с `accountId`). */
+  expectedFirst?: boolean;
+  /** Пары, которые спрашивали не дольше этого назад, не брать. */
+  skipAttemptedMs?: number;
   /** Только эти чаты, в этом порядке. */
   chatIds?: string[];
 };
 
 /** Сколько пар «человек — чат» проверяется за один проход. */
 export const CHECKS_PER_RUN = 30;
+/** «Проверить сейчас» у управляющего: спрошенное за это время считается свежим. */
+export const RECHECK_FRESH_MS = 10 * 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -70,23 +76,31 @@ export function dueChecks(
   now: number,
   limit: number,
   force = false,
+  { expectedFirst = false, skipAttemptedMs = 0 }: Pick<CheckOptions, "expectedFirst" | "skipAttemptedMs"> = {},
 ): DueCheck[] {
   const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
   const live = chats.filter((c) => !c.archived_at);
-  const due: (DueCheck & { at: number })[] = [];
+  const due: (DueCheck & { at: number; rank: number })[] = [];
   for (const person of people) {
     const telegramId = checkableTelegramId(person.telegramId);
     if (!telegramId) continue;
     const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
     for (const chat of live) {
       const row = known.get(rowKey(person.personId, chat.chat_id));
+      if (row && skipAttemptedMs && now - checkedAt(row) <= skipAttemptedMs) continue;
       const maxAge = expected.has(chat.chat_id) && row?.status !== "member" ? HOUR : DAY;
       if (force || !row || now - checkedAt(row) > maxAge)
-        due.push({ personId: person.personId, telegramId, chatId: chat.chat_id, at: checkedAt(row) });
+        due.push({
+          personId: person.personId,
+          telegramId,
+          chatId: chat.chat_id,
+          at: checkedAt(row),
+          rank: expectedFirst && !expected.has(chat.chat_id) ? 1 : 0,
+        });
     }
   }
   return due
-    .sort((a, b) => a.at - b.at)
+    .sort((a, b) => a.rank - b.rank || a.at - b.at)
     .slice(0, limit)
     .map(({ personId, telegramId, chatId }) => ({ personId, telegramId, chatId }));
 }
@@ -171,7 +185,7 @@ async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, o
   const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
   const only = opts.personIds && new Set(opts.personIds);
   const wanted = only ? people.filter((p) => only.has(p.personId)) : people;
-  return dueChecks(wanted, chats, rows, Date.now(), CHECKS_PER_RUN, opts.force).map((check) => ({
+  return dueChecks(wanted, chats, rows, Date.now(), CHECKS_PER_RUN, opts.force, opts).map((check) => ({
     ...check,
     accountId,
     bot,
@@ -225,7 +239,8 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
   }
   // Лимит общий: самые давние по всем организациям.
   const order = opts.chatIds;
-  pending.sort((a, b) => (order ? order.indexOf(a.chatId) - order.indexOf(b.chatId) : a.at - b.at));
+  // `expectedFirst` — одна организация, порядок уже задан `dueChecks`.
+  if (!opts.expectedFirst) pending.sort((a, b) => (order ? order.indexOf(a.chatId) - order.indexOf(b.chatId) : a.at - b.at));
 
   const botSees = new Map<string, boolean>();
   let checked = 0;

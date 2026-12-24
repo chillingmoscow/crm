@@ -2,7 +2,7 @@
 // «что положено» — то же, что у проверки (`expectedChats`).
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import { countRu } from "../format/plural.ts";
-import { checkableTelegramId, expectedChats, type CheckPerson, type MembershipRow } from "./check.ts";
+import { checkableTelegramId, expectedChats, RECHECK_FRESH_MS, type CheckPerson, type MembershipRow } from "./check.ts";
 
 /** `unknown` — Telegram не дал ответа, `unchecked` — ещё не спрашивали. */
 export type ChatState = "member" | "absent" | "unknown" | "unchecked";
@@ -13,18 +13,23 @@ export type ChatSummary = {
   extra: string[];
   unknown: string[];
   blocked: "no-id" | null;
-  /** Последний определённый ответ Telegram по этому человеку. */
+  /** Самый давний определённый ответ по положенным чатам (их нет — по всем). */
   checkedAt: string | null;
 };
 
-const latest = (a: string | null, b: string | null) => (b && (!a || Date.parse(b) > Date.parse(a)) ? b : a);
+const oldest = (dates: (string | null)[]) =>
+  dates.reduce<string | null>((at, d) => (d && (!at || Date.parse(d) < Date.parse(at)) ? d : at), null);
 
-/** Положенные чаты и те, где человек состоит лишним; архивные не в счёт. */
+/**
+ * Положенные чаты и те, где человек состоит лишним; архивные не в счёт. Чат без
+ * приглашений по должностям не настроен — он не бывает ни положенным, ни лишним.
+ */
 export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[]): ChatStatus[] {
   if (!checkableTelegramId(person.telegramId)) return [];
   const live = chats.filter((c) => !c.archived_at);
   const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
   const known = new Map(rows.filter((r) => r.person_id === person.personId).map((r) => [r.chat_id, r]));
+  const open = new Set(live.filter((c) => !c.invite).map((c) => c.chat_id));
   return live
     .map((c) => {
       const row = known.get(c.chat_id);
@@ -36,20 +41,25 @@ export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: Member
         confirmedAt: row?.confirmedAt ?? null,
       };
     })
-    .filter((c) => c.expected || c.state === "member")
+    .filter((c) => c.expected || (c.state === "member" && !open.has(c.chatId)))
     .sort((a, b) => a.title.localeCompare(b.title, "ru"));
 }
 
 export function chatSummary(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[]): ChatSummary {
   const blocked = checkableTelegramId(person.telegramId) ? null : ("no-id" as const);
   const list = chatStatuses(person, chats, rows);
+  const expected = list.filter((c) => c.expected);
+  const live = new Set(chats.filter((c) => !c.archived_at).map((c) => c.chat_id));
+  const answered = expected.length
+    ? expected.map((c) => c.confirmedAt)
+    : rows.filter((r) => r.person_id === person.personId && live.has(r.chat_id)).map((r) => r.confirmedAt);
   const titles = (keep: (c: ChatStatus) => boolean) => list.filter(keep).map((c) => c.title);
   return {
     missing: titles((c) => c.expected && c.state === "absent"),
     extra: titles((c) => !c.expected),
     unknown: titles((c) => c.expected && (c.state === "unknown" || c.state === "unchecked")),
     blocked,
-    checkedAt: list.reduce<string | null>((at, c) => latest(at, c.confirmedAt), null),
+    checkedAt: blocked ? null : oldest(answered),
   };
 }
 
@@ -63,9 +73,6 @@ export function chatStateLabel(c: Pick<ChatStatus, "expected" | "state">): strin
   return c.state === "unknown" ? "не проверить" : "ещё не проверяли";
 }
 
-/** Проверенное не раньше этого считаем свежим: несколько нажатий подряд складываются. */
-const FRESH_MS = 10 * 60_000;
-
 /** Что сказать после «Проверить сейчас»; `null` — проверено всё. */
 export function recheckReport(people: CheckPerson[], chats: ChatRow[], rows: MembershipRow[], now: number): string | null {
   const known = new Map(rows.map((r) => [`${r.person_id}\n${r.chat_id}`, r]));
@@ -76,7 +83,7 @@ export function recheckReport(people: CheckPerson[], chats: ChatRow[], rows: Mem
     if (!checkableTelegramId(person.telegramId)) continue;
     for (const chat of live) {
       const row = known.get(`${person.personId}\n${chat.chat_id}`);
-      if (!row || now - Date.parse(row.checked_at) > FRESH_MS) left++;
+      if (!row || now - Date.parse(row.checked_at) > RECHECK_FRESH_MS) left++;
       else if (!row.confirmedAt || Date.parse(row.confirmedAt) < Date.parse(row.checked_at)) silent++;
     }
   }

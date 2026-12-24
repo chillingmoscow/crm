@@ -19,6 +19,14 @@ test("an expected chat where the person is absent is missing", () => {
   assert.equal(hasDiscrepancy(s), true);
 });
 
+test("a chat without invitations is not set up for roles: never extra, never missing", () => {
+  const chats = [chat("Общий", { invite: false }), chat("Склад", { invite: false, role_ids: ["cook"] })];
+  const s = chatSummary(person(), chats, [row("Общий", "member"), row("Склад", "absent")]);
+  assert.deepEqual([s.missing, s.extra, s.unknown], [[], [], []]);
+  assert.equal(hasDiscrepancy(s), false);
+  assert.deepEqual(chatStatuses(person(), chats, [row("Общий", "member")]), []);
+});
+
 test("membership outside the role is extra; absence there is nothing", () => {
   const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] })];
   const s = chatSummary(person(), chats, [row("Кухня", "member"), row("Зал", "absent")]);
@@ -49,9 +57,19 @@ test("archived chats are ignored", () => {
   assert.deepEqual(s, { missing: [], extra: [], unknown: [], blocked: null, checkedAt: null });
 });
 
-test("checkedAt is the last definite answer, not the last attempt", () => {
-  const rows = [row("Бар", "member", 1, { confirmedAt: at(90) }), row("Зал", "member", 40)];
-  assert.equal(chatSummary(person(), [chat("Бар"), chat("Зал")], rows).checkedAt, at(40));
+test("checkedAt is the oldest definite answer among expected chats", () => {
+  const chats = [chat("Бар"), chat("Зал"), chat("Кухня", { role_ids: ["chef"] })];
+  const rows = [row("Бар", "member", 1, { confirmedAt: at(90) }), row("Зал", "member", 1), row("Кухня", "member", 1, { confirmedAt: at(500) })];
+  // Чат не по должности и свежесть попытки не в счёт.
+  assert.equal(chatSummary(person(), chats, rows).checkedAt, at(90));
+  // Ни разу не отвеченный положенный чат показывается отдельно, дату не стирает.
+  assert.equal(chatSummary(person(), chats, [rows[1]]).checkedAt, at(1));
+});
+
+test("with no expected chats checkedAt is the oldest among all live chats", () => {
+  const chats = [chat("a", { role_ids: ["chef"] }), chat("b", { invite: false }), chat("old", { archived_at: at(1) })];
+  const rows = [row("a", "absent", 30), row("b", "member", 70), row("old", "member", 900)];
+  assert.equal(chatSummary(person(), chats, rows).checkedAt, at(70));
 });
 
 test("statuses list expected chats and extra memberships, sorted by title", () => {

@@ -2,6 +2,7 @@
 
 import { actionResult } from "@/lib/actions/result";
 import { readVenueBoard } from "@/lib/telegram-chats/board";
+import { RECHECK_FRESH_MS } from "@/lib/telegram-chats/check";
 import { createCooldown } from "@/lib/telegram-chats/mine-core";
 import { recheckReport } from "@/lib/telegram-chats/summary";
 import { processChatChecks } from "@/lib/telegram-chats/worker";
@@ -30,6 +31,8 @@ export async function recheckStaffChats() {
         accountId,
         personIds: board.people.map((p) => p.personId),
         force: true,
+        expectedFirst: true,
+        skipAttemptedMs: RECHECK_FRESH_MS,
         deadline: Date.now() + DEADLINE_MS,
       });
       run.catch((e) => console.error("[telegram-chats] recheck:", e instanceof Error ? e.message : "unknown"));

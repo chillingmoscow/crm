@@ -325,3 +325,24 @@ test("personIds limits the run to those people, before the limit is applied", as
   assert.deepEqual(await run(t, f.bot, { accountId: "org", personIds: ["u2"], force: true }), { checked: 1 });
   assert.deepEqual(f.calls, ["a:200"]);
 });
+
+test("a manager recheck takes expected pairs first and skips recently attempted ones", () => {
+  const chats = [chat("other", { role_ids: ["bar"] }), chat("mine"), chat("mine-2")];
+  const rows = [row("mine-2", "member", 11 * 60_000), row("mine", "member", 9 * 60_000)];
+  const opts = { expectedFirst: true, skipAttemptedMs: 10 * 60_000 };
+  assert.deepEqual(ids(dueChecks([person("p1")], chats, rows, NOW, 30, true, opts)), ["mine-2", "other"]);
+  assert.deepEqual(ids(dueChecks([person("p1")], chats, rows, NOW, 1, true, opts)), ["mine-2"]);
+});
+
+test("repeated manager rechecks reach zero: nothing attempted is taken again", async () => {
+  const chats = Array.from({ length: 35 }, (_, i) => ({ ...chatRow("org", `c${i}`), role_ids: i < 30 ? ["bar"] : [] }));
+  const t = tables({ telegram_chats: chats });
+  const f = fakeBot(member);
+  const press = () => run(t, f.bot, { accountId: "org", force: true, expectedFirst: true, skipAttemptedMs: 10 * 60_000 });
+  assert.deepEqual(await press(), { checked: CHECKS_PER_RUN });
+  assert.deepEqual(f.calls.slice(0, 5).sort(), [30, 31, 32, 33, 34].map((i) => `c${i}:100`));
+  assert.deepEqual(await press(), { checked: 5 });
+  assert.deepEqual(await press(), { checked: 0 });
+  assert.equal(new Set(f.calls).size, 35);
+  assert.equal(f.calls.length, 35);
+});

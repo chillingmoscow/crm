@@ -12,6 +12,7 @@ import {
   ClockAlert,
   KeyRound,
   Landmark,
+  MessageCircle,
   PackageMinus,
   PackageOpen,
   Truck,
@@ -44,6 +45,7 @@ const ICON: Record<AttentionKind, LucideIcon> = {
   payout_plan: Banknote,
   medical_books: HeartPulse,
   station_pins: KeyRound,
+  telegram_chats: MessageCircle,
 };
 
 /** Что не удалось проверить — словами, без технических названий. */
@@ -64,6 +66,7 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   payout_plan: "план выплат",
   medical_books: "медкнижки",
   station_pins: "ПИНы для рабочей станции",
+  telegram_chats: "рабочие чаты сотрудников",
 };
 
 /**

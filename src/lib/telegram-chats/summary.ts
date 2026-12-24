@@ -101,6 +101,11 @@ export function chatSummary(person: CheckPerson, chats: ChatRow[], rows: Members
   };
 }
 
+/** Кто точно не состоит хотя бы в одном положенном чате; «не проверить» и «ещё не проверяли» не в счёт. */
+export function notJoined<P extends CheckPerson>(people: P[], chats: ChatRow[], rows: MembershipRow[]): P[] {
+  return people.filter((p) => chatSummary(p, chats, rows).missing.length > 0);
+}
+
 export function hasDiscrepancy(s: ChatSummary): boolean {
   return s.blocked !== null || s.missing.length > 0 || s.extra.length > 0;
 }

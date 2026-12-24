@@ -35,6 +35,7 @@ import {
   stationPinsTitle,
   stockActsOldestDetail,
   stockActsTitle,
+  telegramChatsTitle,
   unassignedShiftsDetail,
   unassignedShiftsTitle,
   unassignedWriteoffsDetail,
@@ -47,6 +48,8 @@ import { getHomeContext, type HomeContext } from "./context";
 import { unassignedByMonth, type UnassignedDocRow, type UnassignedMarkRow } from "./unassigned-writeoffs";
 import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
 import { readPendingActs } from "@/lib/stock/acts/pending";
+import { readVenueBoard } from "@/lib/telegram-chats/board";
+import { notJoined } from "@/lib/telegram-chats/summary";
 import { addDaysIso, relativeDayLabel } from "./today";
 
 export type { AttentionItem, AttentionKind } from "./attention-text";
@@ -88,6 +91,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
   // ПИН выдают в карточке сотрудника — с тем же правом, с каким его там видно.
   station_pins: (can) => can("people.edit_staff"),
+  // То же право, что у «Сотрудники → Чаты».
+  telegram_chats: (can) => can("people.edit_staff"),
 };
 
 type MedicalRow = {
@@ -487,6 +492,23 @@ const SOURCES: Record<AttentionKind, Source> = {
       detail: namesPreview(names),
       href: "/people/staff",
       action: "Выдать",
+    };
+  },
+
+  // По последним отметкам фоновой проверки, без запросов в Telegram: люди и правило — как
+  // в «Сотрудники → Чаты». Бот или чаты не настроены — пункта нет.
+  telegram_chats: async (ctx) => {
+    const board = await readVenueBoard(asLooseDb(createAdminClient()), ctx.accountId, ctx.venueId);
+    const names = notJoined(board.people, board.chats, board.rows).map((p) => p.name);
+    if (!names.length) return null;
+    return {
+      kind: "telegram_chats",
+      count: names.length,
+      urgent: false,
+      title: telegramChatsTitle(names.length),
+      detail: namesPreview(names),
+      href: "/people/staff/chats",
+      action: "Открыть",
     };
   },
 

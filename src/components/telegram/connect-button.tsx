@@ -122,12 +122,7 @@ export function ConnectTelegramButton({ clientId, connected, primary = false, on
       setDone(true);
       onConnected?.(telegramId);
       if (!primary) toast.success("Telegram подключён", switched
-        ? {
-            description: window.location.pathname === "/profile/chats"
-              ? "Вступите в рабочие чаты заново"
-              : "В рабочие чаты нужны новые приглашения: попросите управляющего их отправить",
-            duration: 15000,
-          }
+        ? { description: "В рабочие чаты нужны новые приглашения: попросите управляющего их отправить", duration: 15000 }
         : undefined);
       if (warning) toast.warning(warning, { duration: 30000 });
     } catch (e) {

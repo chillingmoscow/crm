@@ -90,7 +90,12 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
  delete job.steps.telegram_skipped;
  // Unused invite links stay valid after a dismissal: revoke them first, so the
  // person cannot join a chat right after being removed from it.
- if(bot&&!job.steps.invite_links){await revokeStaffChatInvites(db,bot,job.accountId,job.userId);job.steps.invite_links=true;await save();}
+ // Telegram did not answer for some link: still remove from the chats, then fail so the job revokes again.
+ let linksPending=false;
+ if(bot&&!job.steps.invite_links){
+  linksPending=(await revokeStaffChatInvites(db,bot,job.accountId,job.userId)).unconfirmed>0;
+  if(!linksPending){job.steps.invite_links=true;await save();}
+ }
  const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
   event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
   // Сбой таблицы участия не должен останавливать увольнение: проверка потом поправит строку сама.
@@ -101,6 +106,7 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
   getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
  if(!removalComplete(outcomes.map(o=>o.result)))
   throw new TelegramStepError('Не подтверждено исключение из чатов: '+unconfirmedChats(outcomes)+'. Повтор проверит только эти чаты');
+ if(linksPending)throw new TelegramStepError('Из чатов убран, но отмену ссылок-приглашений Telegram не подтвердил. Повторите');
  // A stale "all chats" marker from an earlier blocked attempt no longer describes the result.
  await clearAllChatsMarker();
 }

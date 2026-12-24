@@ -50,9 +50,9 @@ test("отзывает выданные ссылки и убирает их из
     },
   };
   const result = await revokeStaffChatInvites(fakeDb(rows), bot as never, "a", "u");
-  assert.deepEqual(result, { revoked: 1, failed: 1 });
+  assert.deepEqual(result, { revoked: 1, failed: 1, kept: 1, unconfirmed: 0 });
   assert.deepEqual(revokedCalls, ["c1 https://t.me/+one", "c2 https://t.me/+two"]);
-  assert.deepEqual(rows.map((r) => r.id), ["3", "4", "5"]);
+  assert.deepEqual(rows.map((r) => r.id), ["2", "3", "4", "5"]);
 });
 
 test("без выданных ссылок ничего не делает", async () => {
@@ -63,6 +63,31 @@ test("без выданных ссылок ничего не делает", asyn
     "a",
     "u",
   );
-  assert.deepEqual(result, { revoked: 0, failed: 0 });
+  assert.deepEqual(result, { revoked: 0, failed: 0, kept: 0, unconfirmed: 0 });
   assert.equal(rows.length, 1);
+});
+
+test("строка уходит из журнала, только когда ссылка точно мертва", async () => {
+  const rows = [
+    link("net", "net", "https://t.me/+1"),
+    link("429", "429", "https://t.me/+2"),
+    link("odd", "odd", "https://t.me/+3"),
+    link("dead", "dead", "https://t.me/+4"),
+    link("nochat", "nochat", "https://t.me/+5"),
+  ];
+  const answers: Record<string, unknown> = {
+    "429": { ok: false, description: "Too Many Requests: retry after 5" },
+    odd: { ok: false, uncertain: true },
+    dead: { ok: false, description: "Bad Request: INVITE_HASH_EXPIRED" },
+    nochat: { ok: false, description: "Bad Request: chat not found" },
+  };
+  const bot = {
+    revokeChatInviteLink: async (chat: string) => {
+      if (chat === "net") throw new Error("нет связи");
+      return answers[chat];
+    },
+  };
+  const result = await revokeStaffChatInvites(fakeDb(rows), bot as never, "a", "u");
+  assert.deepEqual(result, { revoked: 0, failed: 5, kept: 3, unconfirmed: 3 });
+  assert.deepEqual(rows.map((r) => r.id), ["net", "429", "odd"]);
 });

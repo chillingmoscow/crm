@@ -9,7 +9,7 @@ export const TELEGRAM_TRIAL_HREF = `${CONNECT_TELEGRAM_PATH}?trial=1`;
  * даёт, поэтому каждый путь владелец регистрирует в @BotFather. Кнопка на новой
  * странице — новая строка здесь (список показывают настройки Telegram).
  */
-export const TELEGRAM_LOGIN_PATHS = ["/profile", "/profile/chats", "/onboarding", "/onboarding/employee", CONNECT_TELEGRAM_PATH] as const;
+export const TELEGRAM_LOGIN_PATHS = ["/profile", "/onboarding", "/onboarding/employee", CONNECT_TELEGRAM_PATH] as const;
 
 export type LoginPage = { path: string; trial: boolean };
 

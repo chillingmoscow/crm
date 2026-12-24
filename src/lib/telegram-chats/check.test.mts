@@ -300,3 +300,18 @@ test("removing an old Telegram account says nothing about the current one", asyn
   await markRemovedFromChat(fakeDb(t), "org", "u1", "a", null);
   assert.deepEqual(memberships(t), ["u1:a:member"]);
 });
+
+test("chatIds limits the run to those chats, in that order", async () => {
+  const asked: string[] = [];
+  const bot = {
+    getOwnMembership: async () => ({ ok: true, result: { status: "administrator" } }),
+    getChatMember: async (chatId: string) => (asked.push(chatId), { ok: true, result: { status: "member" } }),
+  } as unknown as TelegramBot;
+  const tables = {
+    telegram_chats: [chat("a"), chat("b"), chat("c")].map((c) => ({ ...c, account_id: "acc" })),
+    user_venue_roles: [{ user_id: "p1", role_id: "cook", status: "active", venues: { account_id: "acc" } }],
+    profiles: [{ id: "p1", telegram_id: "100" }],
+  };
+  await runChatChecks(fakeDb(tables), async () => bot, { accountId: "acc", personId: "p1", force: true, chatIds: ["c", "a"], deadline: Date.now() + 5_000 });
+  assert.deepEqual(asked, ["c", "a"]);
+});

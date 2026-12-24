@@ -6,7 +6,18 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getCachedActiveAccountId, getCachedUser, getCachedWorkstationState } from "@/lib/supabase/server";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
-import { countToJoin, createCooldown, myChatLink, readMyChats, type MyChats } from "./mine-core";
+import {
+  countAbsentExpected,
+  createCooldown,
+  createLinkLimit,
+  createQueue,
+  myChatLink,
+  readMyChats,
+  recheckNote,
+  recheckOrder,
+  type LinkResult,
+  type MyChats,
+} from "./mine-core";
 import { processChatChecks } from "./worker";
 
 // Всё здесь — только про вошедшего: id пользователя от клиента не принимается.
@@ -20,9 +31,12 @@ export type MyChatsView = MyChats & {
 
 const RECHECK_MS = 30_000;
 const RECHECK_DEADLINE_MS = 8_000;
-const recheckWait = createCooldown(RECHECK_MS);
-/** Двойное нажатие не должно выдать две ссылки: повтор ждёт первую. */
-const issuing = new Map<string, Promise<string>>();
+/** Дольше кнопку не держим, даже если запрос к Telegram ещё идёт. */
+const RECHECK_WAIT_MS = 10_000;
+const recheckLimit = createCooldown(RECHECK_MS);
+const linkLimit = createLinkLimit(60_000, 20);
+/** Нажатия по одному чату — по очереди, чтобы не выдать две ссылки разом. */
+const queue = createQueue();
 
 async function session() {
   const user = await getCachedUser();
@@ -56,30 +70,22 @@ export async function loadMyChats(): Promise<MyChatsView> {
 /** Для главной: сколько чатов осталось. Без бота или Telegram ID — ноль. */
 export async function countMyChatsToJoin(accountId: string, userId: string): Promise<number> {
   const db = asLooseDb(createAdminClient());
-  const settings = await db
-    .from<{ secret: unknown }>("organization_telegram_settings")
-    .select("secret")
-    .eq("account_id", accountId)
-    .maybeSingle();
+  const [count, settings] = await Promise.all([
+    countAbsentExpected(db, accountId, userId),
+    db.from<{ secret: unknown }>("organization_telegram_settings").select("secret").eq("account_id", accountId).maybeSingle(),
+  ]);
   if (settings.error) throw new Error(settings.error.message);
-  if (!settings.data?.secret) return 0;
-  const mine = await readMyChats(db, accountId, userId);
-  return mine.telegramId ? countToJoin(mine.chats) : 0;
+  return settings.data?.secret ? count : 0;
 }
 
-export async function getMyChatLink(chatId: string, fresh: boolean): Promise<string> {
+export async function getMyChatLink(chatId: string, fresh: boolean): Promise<LinkResult> {
   const { db, accountId, userId, readOnly } = await session();
   if (readOnly) throw new Error(readOnly);
-  const key = `${accountId}:${userId}:${chatId}`;
-  const running = issuing.get(key);
-  if (running) return running;
-  const task = (async () => {
+  return queue(`${accountId}:${userId}:${chatId}`, async () => {
     const bot = await loadTelegramBot(db, accountId);
     if (!bot) throw new Error("Telegram в организации не настроен");
-    return myChatLink(db, bot, { accountId, userId, chatId, fresh });
-  })().finally(() => issuing.delete(key));
-  issuing.set(key, task);
-  return task;
+    return myChatLink(db, bot, { accountId, userId, chatId, fresh }, linkLimit);
+  });
 }
 
 export async function recheckMyChats(): Promise<{ view: MyChatsView; note: string | null }> {
@@ -87,17 +93,24 @@ export async function recheckMyChats(): Promise<{ view: MyChatsView; note: strin
   if (current.readOnly) throw new Error(current.readOnly);
   const before = await view(current);
   if (!before.botReady || !before.telegramId || !before.chats.length) return { view: before, note: null };
-  const wait = recheckWait(current.userId);
+  const wait = recheckLimit.take(current.userId);
   if (wait) return { view: before, note: `Только что проверяли. Повторить можно через ${wait} с` };
 
-  await processChatChecks({
-    accountId: current.accountId,
-    personId: current.userId,
-    force: true,
-    deadline: Date.now() + RECHECK_DEADLINE_MS,
-  });
+  try {
+    const run = processChatChecks({
+      accountId: current.accountId,
+      personId: current.userId,
+      force: true,
+      chatIds: recheckOrder(before.chats),
+      deadline: Date.now() + RECHECK_DEADLINE_MS,
+    });
+    run.catch((e) => console.error("[telegram-chats] recheck:", e instanceof Error ? e.message : "unknown"));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([run, new Promise<void>((done) => (timer = setTimeout(done, RECHECK_WAIT_MS)))]).finally(() => clearTimeout(timer));
+  } catch (error) {
+    recheckLimit.release(current.userId);
+    throw error;
+  }
   const after = await view(current);
-  const was = new Map(before.chats.map((c) => [c.chatId, c.checkedAt]));
-  const skipped = after.chats.some((c) => !c.checkedAt || c.checkedAt === was.get(c.chatId));
-  return { view: after, note: skipped ? "Успели проверить не все чаты. Нажмите ещё раз через полминуты" : null };
+  return { view: after, note: recheckNote(before.chats, after.chats) };
 }

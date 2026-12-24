@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { LooseDb } from "../supabase/loose.ts";
-import { countToJoin, createCooldown, myChatLink, readMyChats } from "./mine-core.ts";
+import {
+  countAbsentExpected, countToJoin, createCooldown, createLinkLimit, createQueue,
+  myChatLink, readMyChats, recheckNote, recheckOrder, type MyChat,
+} from "./mine-core.ts";
 
 type Row = Record<string, unknown>;
 
-function fakeDb(tables: Record<string, Row[]>) {
+function fakeDb(tables: Record<string, Row[]>, recorded: Row[] = []) {
   return {
+    rpc: async (_fn: string, a: Row) => (recorded.push(a), { data: true, error: null }),
     from(table: string) {
       const filters: ((r: Row) => boolean)[] = [];
       let removing = false;
@@ -56,15 +60,17 @@ const tables = (journal: Row[] = [], telegram: string | null = "100"): Record<st
   staff_telegram_actions: journal,
 });
 
-function fakeBot() {
+function fakeBot(over: Record<string, unknown> = {}) {
   const calls: string[] = [];
   return {
     calls,
     bot: {
+      getChatMember: async () => ({ ok: true, result: { status: "left" } }),
       unbanChatMember: async (c: string, id: number) => (calls.push(`unban ${c} ${id}`), { ok: true }),
       createChatInviteLink: async (c: string) => (calls.push(`create ${c}`), { ok: true, result: { invite_link: `https://t.me/+new-${c}` } }),
       revokeChatInviteLink: async (c: string, url: string) => (calls.push(`revoke ${c} ${url}`), { ok: true }),
-    },
+      ...over,
+    } as Parameters<typeof myChatLink>[1],
   };
 }
 const invite = (id: string, chat_id: string, detail: string) =>
@@ -82,40 +88,124 @@ test("«не проверить» и непроверенные в счёт не
   assert.equal(countToJoin([{ status: "unknown" }, { status: null }, { status: "member" }]), 0);
 });
 
-test("действующая ссылка из журнала используется повторно", async () => {
+const NOW = Date.parse("2030-01-01T12:00:00Z");
+const own = (agoMs: number) => ({
+  ...invite("s", "kitchen", "https://t.me/+own"), event_key: "self:u:kitchen", created_at: new Date(NOW - agoMs).toISOString(),
+});
+const link = (t: Record<string, Row[]>, bot: Parameters<typeof myChatLink>[1], over: Partial<typeof ask> = {}, limit?: () => number) =>
+  myChatLink(fakeDb(t), bot, { ...ask, ...over }, limit, NOW);
+
+test("своя ссылка несколько минут открывается повторно, без запросов в Telegram", async () => {
   const { bot, calls } = fakeBot();
-  const url = await myChatLink(fakeDb(tables([invite("1", "kitchen", "https://t.me/+old")])), bot, ask);
-  assert.equal(url, "https://t.me/+old");
+  assert.deepEqual(await link(tables([own(60_000)]), bot), { url: "https://t.me/+own", member: false });
   assert.deepEqual(calls, []);
 });
 
-test("ссылки нет — снимается блокировка, создаётся новая и пишется в журнал", async () => {
-  const t = tables();
+test("старая своя или чужая ссылка не переиспользуется: отзыв, снятие блокировки, новая", async () => {
+  const t = tables([own(6 * 60_000), invite("1", "kitchen", "https://t.me/+hire"), invite("2", "team", "https://t.me/+team")]);
   const { bot, calls } = fakeBot();
-  assert.equal(await myChatLink(fakeDb(t), bot, ask), "https://t.me/+new-kitchen");
-  assert.deepEqual(calls, ["unban kitchen 100", "create kitchen"]);
-  assert.equal(t.staff_telegram_actions[0].detail, "https://t.me/+new-kitchen");
+  assert.equal((await link(t, bot)).url, "https://t.me/+new-kitchen");
+  assert.deepEqual(calls, ["revoke kitchen https://t.me/+own", "revoke kitchen https://t.me/+hire", "unban kitchen 100", "create kitchen"]);
+  assert.deepEqual(t.staff_telegram_actions.map((r) => r.detail), ["https://t.me/+team", "https://t.me/+new-kitchen"]);
 });
 
-test("«Получить новую» отзывает прежние ссылки только этого чата", async () => {
-  const t = tables([invite("1", "kitchen", "https://t.me/+old"), invite("2", "team", "https://t.me/+team")]);
+test("отзыв не подтверждён — новую ссылку не выдаём, строка остаётся", async () => {
+  const t = tables([invite("1", "kitchen", "https://t.me/+hire")]);
+  const { bot, calls } = fakeBot({ revokeChatInviteLink: async () => { throw new Error("нет связи"); } });
+  await assert.rejects(link(t, bot, { fresh: true }), /прежнюю ссылку/);
+  assert.deepEqual(calls, []);
+  assert.equal(t.staff_telegram_actions.length, 1);
+});
+
+test("уже в чате: по записи или по ответу Telegram ссылка не выдаётся", async () => {
+  const stored = tables();
+  stored.telegram_chat_memberships[1].status = "member";
+  const first = fakeBot();
+  assert.deepEqual(await link(stored, first.bot), { url: null, member: true });
+  const recorded: Row[] = [];
+  const second = fakeBot({ getChatMember: async () => ({ ok: true, result: { status: "member" } }) });
+  assert.deepEqual(await myChatLink(fakeDb(tables(), recorded), second.bot, ask), { url: null, member: true });
+  assert.deepEqual([first.calls, second.calls], [[], []]);
+  assert.equal(recorded[0].p_status, "member");
+});
+
+test("Telegram не ответил, в чате ли человек, — ссылку всё равно даём", async () => {
+  const { bot } = fakeBot({ getChatMember: async () => { throw new Error("нет связи"); } });
+  assert.equal((await link(tables(), bot)).url, "https://t.me/+new-kitchen");
+});
+
+test("текст Telegram по-английски человеку не показывается", async () => {
+  const { bot } = fakeBot({ createChatInviteLink: async () => ({ ok: false, description: "Bad Request: not enough rights" }) });
+  await assert.rejects(link(tables(), bot), (e: Error) => /Telegram не дал ссылку/.test(e.message) && !/rights/.test(e.message));
+});
+
+test("пока выдавали ссылку, сменился Telegram — ссылка отзывается", async () => {
+  const t = tables();
+  const { bot, calls } = fakeBot({
+    createChatInviteLink: async () => {
+      t.profiles[0].telegram_id = "200";
+      return { ok: true, result: { invite_link: "https://t.me/+late" } };
+    },
+  });
+  await assert.rejects(link(t, bot), /изменились/);
+  assert.ok(calls.includes("revoke kitchen https://t.me/+late"));
+  assert.equal(t.staff_telegram_actions.length, 0);
+});
+
+test("лимит не даёт выдать ссылку и ничего не отзывает", async () => {
   const { bot, calls } = fakeBot();
-  assert.equal(await myChatLink(fakeDb(t), bot, { ...ask, fresh: true }), "https://t.me/+new-kitchen");
-  assert.deepEqual(calls, ["revoke kitchen https://t.me/+old", "unban kitchen 100", "create kitchen"]);
-  assert.deepEqual(t.staff_telegram_actions.map((r) => r.detail), ["https://t.me/+team", "https://t.me/+new-kitchen"]);
+  await assert.rejects(link(tables([invite("1", "kitchen", "https://t.me/+hire")]), bot, { fresh: true }, () => 40), /через 40 с/);
+  assert.deepEqual(calls, []);
 });
 
 test("чужой чат и человек без Telegram ссылку не получают", async () => {
   const { bot, calls } = fakeBot();
-  await assert.rejects(myChatLink(fakeDb(tables()), bot, { ...ask, chatId: "bar" }), /нет среди ваших/);
-  await assert.rejects(myChatLink(fakeDb(tables([], null)), bot, ask), /подключите Telegram/i);
+  await assert.rejects(link(tables(), bot, { chatId: "bar" }), /нет среди ваших/);
+  await assert.rejects(link(tables([], null), bot), /подключите Telegram/i);
   assert.deepEqual(calls, []);
 });
 
-test("повторная проверка — не чаще раза в 30 секунд на человека", () => {
-  const wait = createCooldown(30_000);
-  assert.equal(wait("u", 1_000), 0);
-  assert.equal(wait("u", 11_000), 20);
-  assert.equal(wait("other", 11_000), 0);
-  assert.equal(wait("u", 31_000), 0);
+test("на главной считаем только «не состоит» среди положенных", async () => {
+  assert.equal(await countAbsentExpected(fakeDb(tables()), "a", "u"), 1);
+  const none = tables();
+  none.telegram_chat_memberships = [];
+  delete none.profiles; // без строк «не состоит» остальное не читается
+  assert.equal(await countAbsentExpected(fakeDb(none), "a", "u"), 0);
+});
+
+test("после «Проверить» называем чаты без определённого ответа; не вступившие идут первыми", () => {
+  const c = (chatId: string, status: MyChat["status"], confirmedAt: string | null): MyChat => ({ chatId, title: chatId, status, confirmedAt });
+  const before = [c("a", "member", "1"), c("b", "absent", "1")];
+  assert.equal(recheckNote(before, [c("a", "member", "2"), c("b", "absent", "2")]), null);
+  assert.match(recheckNote(before, [c("a", "member", "2"), c("b", "absent", "1")])!, /^Не удалось проверить: b\./);
+  assert.match(recheckNote(before, [c("n", null, null)])!, /: n\./);
+  assert.deepEqual(recheckOrder(before), ["b", "a"]);
+});
+
+test("пауза на проверку снимается после сбоя", () => {
+  const limit = createCooldown(30_000);
+  assert.equal(limit.take("u", 1_000), 0);
+  assert.equal(limit.take("u", 11_000), 20);
+  limit.release("u");
+  assert.equal(limit.take("u", 11_000), 0);
+});
+
+test("ссылки: пауза на чат и потолок в час на человека", () => {
+  const limit = createLinkLimit(60_000, 2);
+  assert.equal(limit("u", "a", 0), 0);
+  assert.equal(limit("u", "a", 1_000), 59);
+  assert.equal(limit("u", "b", 1_000), 0);
+  assert.equal(limit("u", "c", 2_000), 3598);
+  assert.equal(limit("other", "a", 2_000), 0);
+  assert.equal(limit("u", "c", 3_600_000), 0);
+});
+
+test("очередь по ключу: следующая задача ждёт прежнюю, сбой не ломает очередь", async () => {
+  const queue = createQueue();
+  const log: string[] = [];
+  const first = queue("k", async () => { await new Promise((r) => setTimeout(r, 5)); log.push("1"); throw new Error("x"); });
+  const second = queue("k", async () => void log.push("2"));
+  await assert.rejects(first);
+  await second;
+  assert.deepEqual(log, ["1", "2"]);
 });

@@ -21,7 +21,12 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
   const ctx = await getHomeContext();
   if (!ctx) return [];
   const db = asLooseDb(createAdminClient());
-  const [profile, membership, card, details] = await Promise.all([
+  const [chatsToJoin, profile, membership, card, details] = await Promise.all([
+    // Сбой чтения чатов не прячет остальные пункты.
+    countMyChatsToJoin(ctx.accountId, ctx.userId).catch((e) => {
+      console.error("[home] my chats:", e);
+      return 0;
+    }),
     db.from<MyProfileFields>("profiles").select("avatar_url,birth_date,phone,telegram_id").eq("id", ctx.userId).maybeSingle(),
     db
       .from<{ roles: Role }>("user_venue_roles")
@@ -65,10 +70,5 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
   const soon = new Date(`${ctx.calendarDay}T00:00:00Z`);
   soon.setUTCDate(soon.getUTCDate() + 30);
   const telegramLogin = !profile.data.telegram_id?.trim() && !!(await loadTelegramLogin(ctx.userId));
-  // Сбой чтения чатов не прячет остальные пункты.
-  const chatsToJoin = await countMyChatsToJoin(ctx.accountId, ctx.userId).catch((e) => {
-    console.error("[home] my chats:", e);
-    return 0;
-  });
   return myTodos(profile.data, { required, present, validUntil }, ctx.calendarDay, soon.toISOString().slice(0, 10), telegramLogin, chatsToJoin);
 }

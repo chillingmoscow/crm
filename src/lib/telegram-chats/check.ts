@@ -17,6 +17,8 @@ export type CheckOptions = {
   personId?: string;
   /** Не смотреть на давность — «Проверить сейчас», всегда вместе с `accountId`. */
   force?: boolean;
+  /** Только эти чаты, в этом порядке. */
+  chatIds?: string[];
 };
 
 /** Сколько пар «человек — чат» проверяется за один проход. */
@@ -152,9 +154,10 @@ type Pending = DueCheck & { accountId: string; bot: TelegramBot; at: number };
 async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, opts: CheckOptions): Promise<Pending[]> {
   const bot = await loadBot(db, accountId);
   if (!bot) return [];
-  const chats = await rowsOf(
+  const all = await rowsOf(
     db.from<ChatRow[]>("telegram_chats").select("chat_id,title,invite,role_ids,archived_at").eq("account_id", accountId).is("archived_at", null),
   );
+  const chats = opts.chatIds ? all.filter((c) => opts.chatIds!.includes(c.chat_id)) : all;
   if (!chats.length) return [];
   const [people, rows] = await Promise.all([loadPeople(db, accountId, opts.personId), loadMemberships(db, accountId, opts.personId)]);
   const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
@@ -211,7 +214,8 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
     }
   }
   // Лимит общий: самые давние по всем организациям.
-  pending.sort((a, b) => a.at - b.at);
+  const order = opts.chatIds;
+  pending.sort((a, b) => (order ? order.indexOf(a.chatId) - order.indexOf(b.chatId) : a.at - b.at));
 
   const botSees = new Map<string, boolean>();
   let checked = 0;

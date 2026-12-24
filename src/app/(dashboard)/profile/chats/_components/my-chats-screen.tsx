@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
-import { ConnectTelegramButton } from "@/components/telegram/connect-button";
 import { Button } from "@/components/ui/button";
 import { actionErrorMessage, unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
@@ -25,7 +24,7 @@ const recheckMyChats = deploySafe(recheckMyChatsRaw);
 
 const FAILED = "Не получилось. Проверьте интернет и попробуйте ещё раз";
 
-export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsView; telegramClientId: string | null }) {
+export function MyChatsScreen({ initial }: { initial: MyChatsView }) {
   // Экран обновляет данные сам — ответами действий.
   const [view, setView] = useState(initial);
   const [links, setLinks] = useState<Record<string, string>>({});
@@ -38,14 +37,22 @@ export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsV
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
     setBusy(chatId);
+    let opened = false;
     try {
-      const url = unwrapAction(await getMyChatLink(chatId, fresh));
-      setLinks((prev) => ({ ...prev, [chatId]: url }));
-      tab?.location.replace(url);
+      const { url, member } = unwrapAction(await getMyChatLink(chatId, fresh));
+      if (member) {
+        toast.success("Вы уже в этом чате");
+        await reload();
+      } else if (url) {
+        setLinks((prev) => ({ ...prev, [chatId]: url }));
+        tab?.location.replace(url);
+        opened = true;
+      }
     } catch (e) {
-      tab?.close();
       toast.error(actionErrorMessage(e, FAILED));
     } finally {
+      // Пустую вкладку не оставляем.
+      if (!opened) tab?.close();
       setBusy(null);
     }
   };
@@ -65,8 +72,6 @@ export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsV
   };
 
   const reload = async () => {
-    setLinks({});
-    setNote("");
     try {
       setView(unwrapAction(await loadMyChats()));
     } catch (e) {
@@ -77,9 +82,7 @@ export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsV
   const explanation = !view.botReady
     ? "Telegram в организации пока не настроен, приглашать в чаты нечем."
     : !view.telegramId
-      ? telegramClientId
-        ? "Подключите Telegram — после этого здесь появятся кнопки для вступления."
-        : "В вашем профиле не указан Telegram ID — без него нельзя проверить, в каких вы чатах."
+      ? "В вашем профиле не подключён Telegram — без этого нельзя проверить, в каких вы чатах."
       : !view.chats.length
         ? "Для вашей должности рабочих чатов нет."
         : null;
@@ -93,7 +96,7 @@ export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsV
       {explanation && (
         <p className="text-sm text-muted-foreground">
           {explanation}
-          {view.botReady && !view.telegramId && !telegramClientId && (
+          {view.botReady && !view.telegramId && !view.readOnly && (
             <> <Link href="/profile" className="text-brand hover:underline">Открыть профиль</Link></>
           )}
         </p>
@@ -125,15 +128,11 @@ export function MyChatsScreen({ initial, telegramClientId }: { initial: MyChatsV
         </section>
       )}
 
-      {view.botReady && telegramClientId && !view.readOnly && (
-        <section className="flex flex-col gap-2">
-          {view.telegramId && <h2 className="text-sm font-medium">Это не ваш Telegram?</h2>}
-          <ConnectTelegramButton
-            clientId={telegramClientId}
-            connected={Boolean(view.telegramId)}
-            onConnected={() => void reload()}
-          />
-        </section>
+      {view.botReady && view.telegramId && !view.readOnly && (
+        <p className="text-sm text-muted-foreground">
+          Это не ваш Telegram?{" "}
+          <Link href="/profile" className="touch-target text-brand hover:underline">Подключить другой</Link>
+        </p>
       )}
     </ProfilePageFrame>
   );

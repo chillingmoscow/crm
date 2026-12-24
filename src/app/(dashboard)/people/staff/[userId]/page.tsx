@@ -473,7 +473,7 @@ export default async function StaffMemberPage({
         onShift={Boolean(onShift?.userIds.includes(userId))}
         monthStats={monthStats}
         canViewShiftHeatmap={canViewSchedule || canViewPayroll}
-        initialTab={tab === "documents" || tab === "pay" ? tab : "main"}
+        initialTab={tab === "contacts" || tab === "documents" || tab === "pay" ? tab : "main"}
         initialPayMonth={payMonth}
         backHref={back?.href}
         backLabel={back?.label}

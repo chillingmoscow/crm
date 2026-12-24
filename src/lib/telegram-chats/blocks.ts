@@ -48,6 +48,16 @@ export async function recordBans(
 }
 
 /**
+ * Запрет на один чат от управляющего. Повторное удаление новее прежних
+ * приглашений, поэтому время обновляется. Отвечает этим временем.
+ */
+export async function blockChat(db: LooseDb, accountId: string, personId: string, chatId: string, at = new Date().toISOString()): Promise<string> {
+  const { error } = await db.from(TABLE).upsert({ account_id: accountId, person_id: personId, chat_id: chatId, created_at: at }, { onConflict: CONFLICT });
+  if (error) throw new Error(error.message);
+  return at;
+}
+
+/**
  * Перед «Убрать из чатов»: запрет на чаты этого сотрудника (положенные по
  * должности и те, где его видели). Не ставится, только когда в карточке уже
  * другой Telegram — тогда убирают прежний аккаунт. Отвечает, поставлен ли запрет.
@@ -67,11 +77,7 @@ export async function blockRemovedPerson(db: LooseDb, accountId: string, personI
   // Архивный чат тоже: вернут из архива — запрет должен остаться.
   if (person) for (const c of expectedChats((all.data ?? []).map((c) => ({ ...c, archived_at: null })), person.roleIds)) mine.add(c.chat_id);
   const created_at = new Date().toISOString();
-  for (const chat_id of mine) {
-    // Повторное удаление новее прежних приглашений, поэтому время обновляется.
-    const saved = await db.from(TABLE).upsert({ account_id: accountId, person_id: personId, chat_id, created_at }, { onConflict: CONFLICT });
-    if (saved.error) throw new Error(saved.error.message);
-  }
+  for (const chat_id of mine) await blockChat(db, accountId, personId, chat_id, created_at);
   return true;
 }
 

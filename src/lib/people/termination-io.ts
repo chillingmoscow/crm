@@ -86,6 +86,26 @@ async function chatOutcomes(db:LooseAdmin,accountId:string,eventKey:string){
  return {chats:chats??[],journal:journal??[]};
 }
 
+/**
+ * Removes the person from exactly these chats: a journal row per chat and the
+ * membership mark. The outcomes are returned as is, the caller decides what they mean.
+ */
+export async function removeChats(db:LooseAdmin,job:ChatRemovalJob,bot:Awaited<ReturnType<typeof loadTelegramBot>>,{chats,previous,recheck=false,save}:{
+ chats:Array<{chat_id:string;title:string}>;
+ previous:Array<{chat_id:string;result:string;detail?:string|null}>;
+ recheck?:boolean;
+ save?:()=>Promise<void>;
+}){
+ const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
+  event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
+  // Сбой таблицы участия не должен останавливать увольнение: проверка потом поправит строку сама.
+  if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id,job.telegramId)
+   .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
+ const missing=async()=>{throw new Error('Telegram не настроен');};
+ return removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous,recheck,transport:{
+  getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
+}
+
 /** Removes the person from every organization chat; throws TelegramStepError until every chat is confirmed. */
 export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,save:()=>Promise<void>){
  const [bot,{chats,journal}]=await Promise.all([loadTelegramBot(db,job.accountId),chatOutcomes(db,job.accountId,job.eventKey)]);
@@ -113,14 +133,7 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
    ...(job.casual?{venueId:job.casual.venueId,entityType:'payroll_employee',details:{count:left,employee_name:job.casual.name}}
     :{entityType:'staff',details:{count:left}})});
  }
- const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
-  event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
-  // Сбой таблицы участия не должен останавливать увольнение: проверка потом поправит строку сама.
-  if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id,job.telegramId)
-   .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
- const missing=async()=>{throw new Error('Telegram не настроен');};
- const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journal,recheck,transport:{
-  getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
+ const outcomes=await removeChats(db,job,bot,{chats,previous:journal,recheck,save});
  if(!removalComplete(outcomes.map(o=>o.result)))
   throw new TelegramStepError('Не подтверждено исключение из чатов: '+unconfirmedChats(outcomes)+'. Повтор проверит только эти чаты');
  if(linksPending)throw new InviteLinksPendingError('Из чатов убран, но отмену ссылок-приглашений Telegram не подтвердил. Повторите');

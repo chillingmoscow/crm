@@ -3,7 +3,9 @@
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import { chunk, fetchAllRows } from "../supabase/fetch-all.ts";
 import type { LooseDb, LooseQuery } from "../supabase/loose.ts";
+import { blockKey, loadAllBlocks } from "./blocks.ts";
 import { loadMemberships, loadPeople, type CheckPerson, type MembershipRow } from "./check.ts";
+import { chatStatuses } from "./summary.ts";
 
 export type BoardPerson = CheckPerson & { name: string; avatarUrl: string | null; casual: boolean };
 export type ChatBoard = {
@@ -71,6 +73,22 @@ export async function readVenueBoard(db: LooseDb, accountId: string, venueId: st
     })
     .sort((a, b) => a.name.localeCompare(b.name, "ru"));
   return { ready: true, people, chats, rows };
+}
+
+/**
+ * Для главной: кто не вступил хотя бы в один положенный чат. Только точное «не
+ * состоит» и без чатов, откуда человека убрал управляющий. Пока таких отметок нет ни
+ * одной, остальное не читаем.
+ */
+export async function readNotJoined(db: LooseDb, accountId: string, venueId: string): Promise<BoardPerson[]> {
+  const absent = await rowsOf(
+    db.from<{ person_id: string }[]>("telegram_chat_memberships").select("person_id").eq("account_id", accountId).eq("status", "absent").limit(1),
+  );
+  if (!absent.length) return [];
+  const [board, removed] = await Promise.all([readVenueBoard(db, accountId, venueId), loadAllBlocks(db, accountId)]);
+  return board.people.filter((p) =>
+    chatStatuses(p, board.chats, board.rows).some((c) => c.expected && c.state === "absent" && !removed.has(blockKey(p.personId, c.chatId))),
+  );
 }
 
 /** Для карточки сотрудника; `null` — показывать нечего (бота или чатов нет). */

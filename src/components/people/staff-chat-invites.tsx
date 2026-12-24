@@ -10,16 +10,17 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { unwrapAction } from "@/lib/actions/result";
+import type { InviteQueue } from "@/lib/people/chat-invites-state";
 import { countRu } from "@/lib/format/plural";
 import { reissueStaffChatInvites, removeStaffFromChats } from "@/app/(dashboard)/people/staff/chat-invites-actions";
 
 export type StaffChatInvitesState = {
-  /** Когда бот прислал действующие ссылки; null — ссылок нет. */
+  /** Когда бот прислал последние действующие ссылки; null — таких нет (взятые сотрудником самим не в счёт). */
   sentAt: string | null;
   /** Сколько чатов в последних ссылках. */
   chats: number;
-  /** Задание отправки ещё в очереди или выполняется. */
-  queued: boolean;
+  /** Отправки, которые ещё в очереди или выполняются. */
+  queue: InviteQueue;
 };
 
 /**
@@ -81,11 +82,12 @@ export function StaffChatInvites({
         timeZone: timezone,
       }).format(new Date(state.sentAt))
     : null;
-  const status = state.queued
+  const queued = state.queue.length > 0;
+  const status = queued
     ? "Бот готовит приглашения — они придут в чат приглашений в течение пары минут."
     : sent
       ? `Ссылки в ${countRu(state.chats, "чат", "чата", "чатов")} отправлены ${sent}. Каждая — на одно вступление.`
-      : "Действующих ссылок нет.";
+      : "Действующих приглашений от бота нет.";
 
   const reissue = async () => {
     setBusy(true);
@@ -125,7 +127,7 @@ export function StaffChatInvites({
         <Button
           type="button"
           variant="outline"
-          disabled={state.queued}
+          disabled={queued}
           onClick={() => {
             setError(null);
             setConfirming(true);
@@ -166,7 +168,7 @@ export function StaffChatInvites({
         title={sent ? "Отправить новые приглашения в чаты?" : "Пригласить в чаты Telegram?"}
         description={
           sent
-            ? `Сотрудник: ${name}. Старые ссылки перестанут работать, бот пришлёт новые в чат приглашений — перешлите их сотруднику.`
+            ? `Сотрудник: ${name}. Старые ссылки перестанут работать, бот пришлёт новые в чат приглашений — перешлите их сотруднику. В чаты, где он уже состоит, ссылок не будет.`
             : `Сотрудник: ${name}. Бот пришлёт ссылки в чаты должности в чат приглашений — перешлите их сотруднику.`
         }
         confirmLabel={sent ? "Отправить новые" : "Пригласить"}

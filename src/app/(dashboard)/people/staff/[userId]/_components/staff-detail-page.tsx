@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useTransition,
+  type FormEvent,
   type ReactNode,
 } from "react";
 import Link from "next/link";
@@ -162,7 +163,7 @@ import {
 } from "@/components/shared/card-layout";
 import { SaveBarScope, SaveBarSection } from "@/components/shared/save-bar";
 
-type TabKey = "pay" | "main" | "documents" | "history" | "activity" | "danger";
+type TabKey = "pay" | "main" | "contacts" | "documents" | "history" | "activity" | "danger";
 
 interface Props {
   candidateId?: string | null;
@@ -171,7 +172,7 @@ interface Props {
   chatInvites?: { name: string; state: StaffChatInvitesState; timezone: string } | null;
   /** Участие в рабочих чатах — тому, кто меняет сотрудников, у работающего. */
   chatStatuses?: StaffChatStatusesState | null;
-  /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
+  /** Дополнительные номера с комментарием: вкладка «Контакты» (сервер знает права и список). */
   extraPhones?: ExtraPhone[];
   terminationStatus?: ReactNode;
   profile: StaffProfile;
@@ -233,7 +234,7 @@ interface Props {
   officialTermination?: { startsOn: string; today: string } | null;
   /** Показывать ли вкладку «Оплата»: право на зарплату или своя карточка. */
   canViewPay: boolean;
-  initialTab?: "main" | "documents" | "pay";
+  initialTab?: "main" | "contacts" | "documents" | "pay";
   /** Месяц, который открывает вкладка «Оплата» (первое число); по умолчанию текущий. */
   initialPayMonth?: string;
   /** Сейчас на смене (график и отметки): точка на аватаре. */
@@ -678,11 +679,11 @@ export function StaffDetailPage({
   const FIELD_TAB: Record<keyof FormValues, TabKey> = {
     first_name: "main",
     last_name: "main",
-    phone: "main",
-    telegram_id: "main",
+    phone: "contacts",
+    telegram_id: "contacts",
     gender: "main",
     birth_date: "main",
-    address: "main",
+    address: "contacts",
     employment_date: "main",
     terminal_pin: "main",
     role_id: "main",
@@ -748,6 +749,7 @@ export function StaffDetailPage({
     }
     const previousTelegram = profile.telegram_id ?? "";
     if (canEditPersonal && changed("phone") && !isPhoneComplete(values.phone)) {
+      setActiveTab("contacts");
       toast.error(PHONE_INCOMPLETE);
       return false;
     }
@@ -755,6 +757,7 @@ export function StaffDetailPage({
       // Указанный ID заменить можно, стереть — нет.
       const error = telegramIdError(values.telegram_id, previousTelegram !== "");
       if (error) {
+        setActiveTab("contacts");
         toast.error(error);
         return false;
       }
@@ -795,7 +798,7 @@ export function StaffDetailPage({
       saved();
       toast.success("Данные сохранены");
       if (changes.profile?.telegram_id !== undefined && previousTelegram) {
-        toast.warning(`Прежний аккаунт остаётся в чатах. Уберите его: «Убрать из чатов», ID ${previousTelegram}`, {
+        toast.warning(`Прежний аккаунт остаётся в чатах. Уберите его: «Контакты» → «Убрать из чатов», ID ${previousTelegram}`, {
           duration: 30000,
         });
       }
@@ -827,6 +830,7 @@ export function StaffDetailPage({
   const cardDirty = canEdit && (isDirty || extras.dirty);
   const saveCard = async (): Promise<boolean> => {
     if (extras.dirty && extras.problem) {
+      setActiveTab("contacts");
       toast.error(extras.problem);
       return false;
     }
@@ -842,6 +846,17 @@ export function StaffDetailPage({
       setSavingMain(false);
     }
   };
+
+  // Поля карточки лежат на двух вкладках, форма у них одна. Enter в поле
+  // сохраняет её: без кнопки отправки форма с несколькими полями по Enter не
+  // отправляется. Видимая кнопка — в полосе сохранения.
+  const submitCard = (event: FormEvent) => {
+    event.preventDefault();
+    if (cardDirty) void saveCard();
+  };
+  const submitByEnter = (
+    <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
+  );
 
   const resetMain = () => {
     extras.reset();
@@ -1320,6 +1335,7 @@ export function StaffDetailPage({
         >
           <ProfileTabsList>
             <TabsTrigger value="main">Основное</TabsTrigger>
+            <TabsTrigger value="contacts">Контакты</TabsTrigger>
             <TabsTrigger value="documents">Документы</TabsTrigger>
             {canViewPay && <TabsTrigger value="pay">Оплата</TabsTrigger>}
             {canViewAudit && <TabsTrigger value="history">Журнал</TabsTrigger>}
@@ -1340,22 +1356,8 @@ export function StaffDetailPage({
             className="data-[state=inactive]:hidden"
           >
             <div className="flex flex-col gap-5">
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (cardDirty) void saveCard();
-              }}
-              className="flex flex-col gap-5"
-            >
-              {/* Enter в поле сохраняет форму: без кнопки отправки форма
-                  с несколькими полями по Enter не отправляется. Видимая
-                  кнопка — в полосе сохранения. */}
-              <button
-                type="submit"
-                tabIndex={-1}
-                aria-hidden
-                className="sr-only"
-              />
+            <form onSubmit={submitCard} className="flex flex-col gap-5">
+              {submitByEnter}
               {isFired && (firedReason || terminationStatus) && (
                 <FormSection title="Увольнение">
                   {firedReason && (
@@ -1486,176 +1488,6 @@ export function StaffDetailPage({
                       />
                     )}
                   </Field>
-                </div>
-              </FormSection>
-
-              {/* Контакты — phone/telegram/email/адрес (всё user-owned) */}
-              <FormSection
-                title="Контакты"
-                locked={{ tone: canEditPersonal ? "info" : "locked" }}
-                actions={
-                  canEdit && extras.canAdd ? (
-                    <ProfileSectionAddButton onClick={extras.add}>Добавить номер</ProfileSectionAddButton>
-                  ) : undefined
-                }
-              >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="phone" className="text-[13px] font-medium">
-                      Телефон
-                    </Label>
-                    <div className={PHONE_ROW}>
-                      <Controller
-                        control={control}
-                        name="phone"
-                        render={({ field }) => (
-                          <PhoneInput
-                            id="phone"
-                            international
-                            keepIncomplete
-                            value={field.value ?? ""}
-                            onChange={field.onChange}
-                            onBlur={field.onBlur}
-                            readOnly={!canEditPersonal}
-                            className={!canEditPersonal ? "bg-muted/50" : ""}
-                          />
-                        )}
-                      />
-                      <Input
-                        aria-label="Пометка основного номера"
-                        value="Основной"
-                        readOnly
-                        tabIndex={-1}
-                        className="bg-muted/50 text-muted-foreground"
-                      />
-                    </div>
-                    <ExtraPhoneRows phones={extras} canEdit={canEdit} />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor="staff_email"
-                      className="text-[13px] font-medium"
-                    >
-                      Email
-                      {isPendingInvite && (
-                        <StatusBadge tone="warning" className="ml-2">
-                          Ожидает подтверждения
-                        </StatusBadge>
-                      )}
-                    </Label>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <Input
-                        id="staff_email"
-                        type="email"
-                        value={contactEmail}
-                        onChange={(event) =>
-                          setContactEmail(event.target.value)
-                        }
-                        readOnly={!canManageImportedInvite}
-                        className={
-                          !canManageImportedInvite
-                            ? "bg-muted/50 text-muted-foreground"
-                            : ""
-                        }
-                        placeholder={
-                          isPlaceholderUser
-                            ? "Не указан"
-                            : "employee@example.com"
-                        }
-                      />
-                      {canManageImportedInvite && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={handleInviteImported}
-                          disabled={isInvitePending || !contactEmail.trim()}
-                          className="shrink-0"
-                        >
-                          {isInvitePending ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                          ) : null}
-                          {isPlaceholderUser
-                            ? "Пригласить"
-                            : contactEmail.trim().toLowerCase() ===
-                                email.toLowerCase()
-                              ? "Отправить повторно"
-                              : "Изменить и переслать"}
-                        </Button>
-                      )}
-                    </div>
-                    {canManageImportedInvite && (
-                      <p className="text-xs text-muted-foreground">
-                        {isPendingInvite
-                          ? "Приглашение отправлено, но сотрудник его пока не подтвердил. Можно отправить повторно (та же почта) или вписать другой email и переслать."
-                          : "Введите email и отправьте приглашение, когда понадобится дать сотруднику доступ к системе."}
-                      </p>
-                    )}
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor="telegram_id"
-                      className="text-[13px] font-medium"
-                    >
-                      Telegram ID
-                    </Label>
-                    {(() => {
-                      const field = (
-                          <Controller
-                            control={control}
-                            name="telegram_id"
-                            render={({ field }) => (
-                              <Input
-                                id="telegram_id"
-                                inputMode="numeric"
-                                pattern="[0-9]*"
-                                placeholder="123456789"
-                                value={field.value ?? ""}
-                                onChange={(e) =>
-                                  field.onChange(e.target.value.replace(/\D+/g, ""))
-                                }
-                                onBlur={field.onBlur}
-                                readOnly={!canEditTelegram}
-                                className={!canEditTelegram ? "bg-muted/50" : ""}
-                              />
-                            )}
-                          />
-                      );
-                      return chatInvites ? (
-                        <StaffChatInvites userId={profile.id} telegramId={profile.telegram_id} {...chatInvites}>
-                          {field}
-                        </StaffChatInvites>
-                      ) : (
-                        field
-                      );
-                    })()}
-                    {telegramByButton ? (
-                      <p className="text-xs text-muted-foreground">
-                        Свой Telegram подключают кнопкой в{" "}
-                        <Link href="/profile" className="text-brand underline">профиле</Link>
-                      </p>
-                    ) : null}
-                    {dirtyFields.telegram_id && profile.telegram_id ? (
-                      <p className="text-xs text-muted-foreground">
-                        После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
-                      </p>
-                    ) : null}
-                    {chatStatuses ? <StaffChatStatuses userId={profile.id} {...chatStatuses} /> : null}
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label
-                      htmlFor="address"
-                      className="text-[13px] font-medium"
-                    >
-                      Адрес проживания
-                    </Label>
-                    <Input
-                      id="address"
-                      placeholder="г. Москва, ул. Примерная, 1"
-                      {...register("address")}
-                      readOnly={!canEditPersonal}
-                      className={!canEditPersonal ? "bg-muted/50" : ""}
-                    />
-                  </div>
                 </div>
               </FormSection>
 
@@ -1827,6 +1659,188 @@ export function StaffDetailPage({
                 />
               </FormSection>
             </div>
+          </TabsContent>
+
+          {/* ── Контакты ─────────────────────────────────────── */}
+          {/* Поля той же формы, что и «Основное»: тоже смонтирована всегда,
+              сохраняет и отменяет общая полоса. */}
+          <TabsContent
+            value="contacts"
+            forceMount
+            className="data-[state=inactive]:hidden"
+          >
+            <form onSubmit={submitCard} className="flex flex-col gap-5">
+              {submitByEnter}
+              {/* Контакты — phone/telegram/email/адрес (всё user-owned) */}
+              <FormSection
+                title="Контакты"
+                locked={{ tone: canEditPersonal ? "info" : "locked" }}
+                actions={
+                  canEdit && extras.canAdd ? (
+                    <ProfileSectionAddButton onClick={extras.add}>Добавить номер</ProfileSectionAddButton>
+                  ) : undefined
+                }
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="phone" className="text-[13px] font-medium">
+                      Телефон
+                    </Label>
+                    <div className={PHONE_ROW}>
+                      <Controller
+                        control={control}
+                        name="phone"
+                        render={({ field }) => (
+                          <PhoneInput
+                            id="phone"
+                            international
+                            keepIncomplete
+                            value={field.value ?? ""}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            readOnly={!canEditPersonal}
+                            className={!canEditPersonal ? "bg-muted/50" : ""}
+                          />
+                        )}
+                      />
+                      <Input
+                        aria-label="Пометка основного номера"
+                        value="Основной"
+                        readOnly
+                        tabIndex={-1}
+                        className="bg-muted/50 text-muted-foreground"
+                      />
+                    </div>
+                    <ExtraPhoneRows phones={extras} canEdit={canEdit} />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label
+                      htmlFor="staff_email"
+                      className="text-[13px] font-medium"
+                    >
+                      Email
+                      {isPendingInvite && (
+                        <StatusBadge tone="warning" className="ml-2">
+                          Ожидает подтверждения
+                        </StatusBadge>
+                      )}
+                    </Label>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Input
+                        id="staff_email"
+                        type="email"
+                        value={contactEmail}
+                        onChange={(event) =>
+                          setContactEmail(event.target.value)
+                        }
+                        readOnly={!canManageImportedInvite}
+                        className={
+                          !canManageImportedInvite
+                            ? "bg-muted/50 text-muted-foreground"
+                            : ""
+                        }
+                        placeholder={
+                          isPlaceholderUser
+                            ? "Не указан"
+                            : "employee@example.com"
+                        }
+                      />
+                      {canManageImportedInvite && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={handleInviteImported}
+                          disabled={isInvitePending || !contactEmail.trim()}
+                          className="shrink-0"
+                        >
+                          {isInvitePending ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+                          ) : null}
+                          {isPlaceholderUser
+                            ? "Пригласить"
+                            : contactEmail.trim().toLowerCase() ===
+                                email.toLowerCase()
+                              ? "Отправить повторно"
+                              : "Изменить и переслать"}
+                        </Button>
+                      )}
+                    </div>
+                    {canManageImportedInvite && (
+                      <p className="text-xs text-muted-foreground">
+                        {isPendingInvite
+                          ? "Приглашение отправлено, но сотрудник его пока не подтвердил. Можно отправить повторно (та же почта) или вписать другой email и переслать."
+                          : "Введите email и отправьте приглашение, когда понадобится дать сотруднику доступ к системе."}
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label
+                      htmlFor="telegram_id"
+                      className="text-[13px] font-medium"
+                    >
+                      Telegram ID
+                    </Label>
+                    {(() => {
+                      const field = (
+                          <Controller
+                            control={control}
+                            name="telegram_id"
+                            render={({ field }) => (
+                              <Input
+                                id="telegram_id"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                placeholder="123456789"
+                                value={field.value ?? ""}
+                                onChange={(e) =>
+                                  field.onChange(e.target.value.replace(/\D+/g, ""))
+                                }
+                                onBlur={field.onBlur}
+                                readOnly={!canEditTelegram}
+                                className={!canEditTelegram ? "bg-muted/50" : ""}
+                              />
+                            )}
+                          />
+                      );
+                      return chatInvites ? (
+                        <StaffChatInvites userId={profile.id} telegramId={profile.telegram_id} {...chatInvites}>
+                          {field}
+                        </StaffChatInvites>
+                      ) : (
+                        field
+                      );
+                    })()}
+                    {telegramByButton ? (
+                      <p className="text-xs text-muted-foreground">
+                        Свой Telegram подключают кнопкой в{" "}
+                        <Link href="/profile" className="text-brand underline">профиле</Link>
+                      </p>
+                    ) : null}
+                    {dirtyFields.telegram_id && profile.telegram_id ? (
+                      <p className="text-xs text-muted-foreground">
+                        После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
+                      </p>
+                    ) : null}
+                    {chatStatuses ? <StaffChatStatuses userId={profile.id} inviteQueue={chatInvites?.state.queue ?? null} {...chatStatuses} /> : null}
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label
+                      htmlFor="address"
+                      className="text-[13px] font-medium"
+                    >
+                      Адрес проживания
+                    </Label>
+                    <Input
+                      id="address"
+                      placeholder="г. Москва, ул. Примерная, 1"
+                      {...register("address")}
+                      readOnly={!canEditPersonal}
+                      className={!canEditPersonal ? "bg-muted/50" : ""}
+                    />
+                  </div>
+                </div>
+              </FormSection>
+            </form>
           </TabsContent>
 
           {/* ── Оплата ───────────────────────────────────────── */}

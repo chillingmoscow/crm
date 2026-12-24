@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
 import type { StaffChatInvitesState } from "@/components/people/staff-chat-invites";
+import { inviteQueue, sentByBot, type IssuedInvite } from "@/lib/people/chat-invites-state";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -472,7 +473,7 @@ export default async function StaffMemberPage({
         onShift={Boolean(onShift?.userIds.includes(userId))}
         monthStats={monthStats}
         canViewShiftHeatmap={canViewSchedule || canViewPayroll}
-        initialTab={tab === "documents" || tab === "pay" ? tab : "main"}
+        initialTab={tab === "contacts" || tab === "documents" || tab === "pay" ? tab : "main"}
         initialPayMonth={payMonth}
         backHref={back?.href}
         backLabel={back?.label}
@@ -538,35 +539,30 @@ async function loadChatInvites(
       .eq("account_id", accountId)
       .maybeSingle(),
     db
-      .from<{ created_at: string }[]>("staff_telegram_actions")
-      .select("created_at")
+      .from<IssuedInvite[]>("staff_telegram_actions")
+      .select("chat_id,event_key,created_at")
       .eq("account_id", accountId)
       .eq("user_id", userId)
       .eq("kind", "invite")
-      .eq("result", "invited")
-      .neq("chat_id", "*message*")
-      .order("created_at", { ascending: false }),
+      .eq("result", "invited"),
     db
-      .from<{ id: string }[]>("candidate_jobs")
-      .select("id")
+      .from<{ payload: { chat_ids?: unknown } }[]>("candidate_jobs")
+      .select("payload")
       .eq("account_id", accountId)
       .eq("kind", "chat_invites")
       .eq("payload->>user_id", userId)
       .in("state", ["pending", "working", "error"])
       // После 10 попыток задание больше не берут — оно не «в очереди», и
       // кнопка отправки не должна из-за него оставаться выключенной.
-      .lt("attempts", 10)
-      .limit(1),
+      .lt("attempts", 10),
   ]);
   if (settings.error || links.error || jobs.error) return null;
   const configured =
     !!settings.data?.secret && !!(settings.data.candidate_chat_id || settings.data.default_chat_id);
   if (!configured) return null;
-  const rows = links.data ?? [];
   return {
-    sentAt: rows[0]?.created_at ?? null,
-    chats: rows.length,
-    queued: (jobs.data?.length ?? 0) > 0,
+    ...sentByBot(links.data ?? []),
+    queue: inviteQueue(jobs.data ?? []),
   };
 }
 

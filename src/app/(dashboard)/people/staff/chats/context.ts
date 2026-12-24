@@ -16,7 +16,7 @@ export type ChatPersonView = {
   name: string;
   avatarUrl: string | null;
   casual: boolean;
-  /** Карточка сотрудника, если смотрящему она доступна. */
+  /** Карточка сотрудника (вкладка «Контакты», там его чаты), если смотрящему она доступна. */
   href: string | null;
   statuses: ChatStatus[];
   summary: ChatSummary;
@@ -53,7 +53,7 @@ export function toPeopleView(board: ChatBoard, canOpenCard: boolean): ChatPerson
     name: p.name,
     avatarUrl: p.avatarUrl,
     casual: p.casual,
-    href: canOpenCard && !p.casual ? `/people/staff/${p.personId}` : null,
+    href: canOpenCard && !p.casual ? `/people/staff/${p.personId}?tab=contacts` : null,
     statuses: chatStatuses(p, board.chats, board.rows),
     summary: chatSummary(p, board.chats, board.rows),
   }));

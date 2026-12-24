@@ -26,6 +26,7 @@ export const ATTENTION_KINDS = [
   "payout_plan",
   "medical_books",
   "station_pins",
+  "telegram_chats",
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
@@ -232,6 +233,11 @@ export function capitalize(text: string): string {
 /** «Нет ПИНа для рабочей станции: 3». */
 export function stationPinsTitle(count: number): string {
   return `Нет ПИНа для рабочей станции: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** «Не вступили в чаты: 3 сотрудника». */
+export function telegramChatsTitle(count: number): string {
+  return `Не вступили в чаты: ${countRu(count, "сотрудник", "сотрудника", "сотрудников")}`;
 }
 
 /** Первые три имени и сколько ещё: «Анна, Борис, Вера и ещё 2». */

@@ -16,6 +16,7 @@ import {
   stationPinsTitle,
   stockActsOldestDetail,
   stockActsTitle,
+  telegramChatsTitle,
   unassignedWriteoffsDetail,
   unassignedWriteoffsTitle,
   unassignedShiftsTitle,
@@ -165,4 +166,10 @@ test("сколько просрочено и сколько смен без со
   assert.equal(unassignedShiftsDetail(0, 4, 3), nextDaysText(3));
   assert.equal(unassignedShiftsDetail(1, 4, 3), "Из них сегодня 1");
   assert.equal(unassignedShiftsDetail(2, 2, 3), "Сегодня");
+});
+
+test("не вступили в чаты: сколько сотрудников и кто", () => {
+  assert.equal(nb(telegramChatsTitle(1)), "Не вступили в чаты: 1 сотрудник");
+  assert.equal(nb(telegramChatsTitle(3)), "Не вступили в чаты: 3 сотрудника");
+  assert.equal(nb(telegramChatsTitle(11)), "Не вступили в чаты: 11 сотрудников");
 });

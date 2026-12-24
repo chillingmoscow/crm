@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { UserMinus } from "lucide-react";
+import { Send, UserMinus } from "lucide-react";
 import { toast } from "sonner";
-import { removeStaffFromChat } from "@/app/(dashboard)/people/staff/chat-invites-actions";
+import { inviteStaffToChat, removeStaffFromChat } from "@/app/(dashboard)/people/staff/chat-invites-actions";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { unwrapAction } from "@/lib/actions/result";
+import { isInviteQueued, type InviteQueue } from "@/lib/people/chat-invites-state";
 import { chatStateLabel, type ChatStatus, type ChatSummary } from "@/lib/telegram-chats/summary";
 import { cn } from "@/lib/utils";
 
@@ -16,11 +17,16 @@ export type StaffChatStatusesState = { statuses: ChatStatus[]; blocked: ChatSumm
 /** В чате человека не видно, осталась только ссылка. */
 const onlyLink = (chat: ChatStatus) => !!chat.linkLeft && chat.state !== "member";
 
+/** Положенный чат, где человека не видно. */
+const canInvite = (chat: ChatStatus) => chat.expected && chat.state !== "member";
+
 /**
  * «Контакты» в карточке сотрудника: где он состоит из рабочих чатов. Карточка
- * отдаёт список только тому, кто меняет сотрудников, поэтому «Убрать» — тут же.
+ * отдаёт список только тому, кто меняет сотрудников, поэтому «Убрать» и
+ * «Пригласить» — тут же. `inviteQueue` — что бот уже готовит; `null` — бот или
+ * чат приглашений не настроены.
  */
-export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatusesState & { userId: string }) {
+export function StaffChatStatuses({ userId, statuses, blocked, inviteQueue }: StaffChatStatusesState & { userId: string; inviteQueue: InviteQueue | null }) {
   const router = useRouter();
   // Чат в окне держим сами: после удаления его строка может пропасть из списка, а окно с ошибкой — нет.
   const [target, setTarget] = useState<ChatStatus | null>(null);
@@ -47,6 +53,28 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
     }
   };
 
+  const [inviteTo, setInviteTo] = useState<ChatStatus | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+
+  const invite = async (chat: ChatStatus) => {
+    setInviteBusy(true);
+    setInviteError(null);
+    try {
+      const { linksLeft } = unwrapAction(await inviteStaffToChat(userId, chat.chatId));
+      setInviteOpen(false);
+      toast.success(`Бот пришлёт в чат приглашений ссылку на «${chat.title}»`);
+      if (linksLeft)
+        toast.warning("Telegram не отменил прежнюю ссылку-приглашение: возможно, по ней ещё можно войти. Проверьте участников чата", { duration: 30000 });
+      router.refresh();
+    } catch (e) {
+      setInviteError(e instanceof Error ? e.message : "Не удалось отправить приглашение");
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
   if (blocked)
     return <p className="text-xs text-muted-foreground">Рабочие чаты: не проверить, нет Telegram ID</p>;
   return (
@@ -54,11 +82,12 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
       {statuses.length ? (
         <ul aria-label="Рабочие чаты" className="divide-y rounded-md border px-3">
           {statuses.map((chat) => (
-            <li key={chat.chatId} className="flex min-h-11 items-center gap-3 py-1 text-[13px]">
-              <span className="min-w-0 flex-1 break-words">{chat.title}</span>
+            <li key={chat.chatId} className="flex min-h-11 flex-wrap items-center gap-x-3 py-1 text-[13px] sm:flex-nowrap">
+              {/* На телефоне название — своей строкой: рядом с отметкой и кнопкой ему не хватает места. */}
+              <span className="min-w-0 flex-1 basis-full break-words sm:basis-0">{chat.title}</span>
               <span
                 className={cn(
-                  "shrink-0",
+                  "mr-auto shrink-0 sm:mr-0",
                   chat.state === "member" && chat.expected && "text-emerald-700 dark:text-emerald-400",
                   (chat.state === "absent" || !chat.expected) && "text-amber-700 dark:text-amber-400",
                   (chat.state === "unknown" || chat.state === "unchecked") && "text-muted-foreground",
@@ -66,6 +95,8 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
               >
                 {chatStateLabel(chat)}
               </span>
+              {/* Две кнопки переносятся вместе и остаются справа. */}
+              <span className="ml-auto flex shrink-0 items-center gap-1">
               {(chat.state === "member" || chat.linkLeft) && (
                 <Button
                   type="button"
@@ -82,6 +113,24 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
                   {onlyLink(chat) ? "Отменить ссылку" : "Убрать"}
                 </Button>
               )}
+              {inviteQueue && canInvite(chat) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="touch-target shrink-0"
+                  disabled={isInviteQueued(inviteQueue, chat.chatId)}
+                  aria-label={`Пригласить в чат «${chat.title}»`}
+                  onClick={() => {
+                    setInviteTo(chat);
+                    setInviteError(null);
+                    setInviteOpen(true);
+                  }}
+                >
+                  Пригласить
+                </Button>
+              )}
+              </span>
             </li>
           ))}
         </ul>
@@ -107,6 +156,22 @@ export function StaffChatStatuses({ userId, statuses, blocked }: StaffChatStatus
           busy={busy}
           error={error}
           onConfirm={() => void remove(target)}
+        />
+      )}
+      {inviteTo && (
+        <ConfirmDialog
+          icon={Send}
+          open={inviteOpen}
+          onOpenChange={(next) => {
+            if (!inviteBusy) setInviteOpen(next);
+          }}
+          title={`Пригласить в чат «${inviteTo.title}»?`}
+          description="Бот пришлёт в чат приглашений одну ссылку — только в этот чат. Перешлите её сотруднику. Прежняя ссылка в этот чат перестанет работать."
+          confirmLabel="Пригласить"
+          pendingLabel="Отправляем…"
+          busy={inviteBusy}
+          error={inviteError}
+          onConfirm={() => void invite(inviteTo)}
         />
       )}
     </>

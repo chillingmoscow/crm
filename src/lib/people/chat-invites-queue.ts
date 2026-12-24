@@ -17,6 +17,8 @@ export async function queueStaffChatInvites(input: {
   eventKey: string;
   /** Когда пригласивший это решил, если не сейчас (приглашение по email). */
   authorizedAt?: string;
+  /** Только эти чаты; без списка — все чаты должности. */
+  chatIds?: string[];
 }): Promise<string | null> {
   try {
     const db = asLooseDb(createAdminClient());
@@ -34,7 +36,7 @@ export async function queueStaffChatInvites(input: {
     const queued = await db.from("candidate_jobs").insert({
       account_id: venue.data.account_id,
       kind: "chat_invites",
-      payload: { user_id: input.userId, role_id: input.roleId, name: input.name, event_key: input.eventKey, authorized_at: input.authorizedAt },
+      payload: { user_id: input.userId, role_id: input.roleId, name: input.name, event_key: input.eventKey, authorized_at: input.authorizedAt, chat_ids: input.chatIds },
     });
     if (queued.error) throw new Error(queued.error.message);
     return null;

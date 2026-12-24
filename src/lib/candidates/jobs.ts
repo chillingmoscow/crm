@@ -67,14 +67,16 @@ export async function processCandidateJobs(limit = 5) {
           check(await admin.storage.from("candidate-files").remove(paths));
       }
       if (job.kind === "chat_invites") {
-        const { user_id, role_id, name, event_key, authorized_at } = job.payload as Record<string, unknown>;
-        if (typeof user_id !== "string" || typeof name !== "string" || typeof event_key !== "string")
+        const { user_id, role_id, name, event_key, authorized_at, chat_ids } = job.payload as Record<string, unknown>;
+        if (typeof user_id !== "string" || typeof name !== "string" || typeof event_key !== "string"
+          || (chat_ids != null && !(Array.isArray(chat_ids) && chat_ids.every((id) => typeof id === "string"))))
           throw new Error("Некорректное задание приглашений в чаты");
         await sendChatInvites(db, {
           accountId: job.account_id, userId: user_id, name, eventKey: event_key,
           roleId: typeof role_id === "string" ? role_id : null,
           allowPartial: job.attempts >= PARTIAL_FROM_ATTEMPT,
           authorizedAt: typeof authorized_at === "string" ? authorized_at : job.created_at,
+          chatIds: (chat_ids as string[] | null | undefined) ?? undefined,
         });
       }
       if (["notify", "hired"].includes(job.kind) && job.candidate_id) {

@@ -101,6 +101,12 @@ test("своя ссылка несколько минут открывается
   assert.deepEqual(calls, []);
 });
 
+test("из нескольких своих ссылок открывается самая новая", async () => {
+  const newer = { ...own(30_000), id: "n", event_key: "self:u:kitchen:2", detail: "https://t.me/+newer" };
+  const { bot } = fakeBot();
+  assert.equal((await link(tables([own(4 * 60_000), newer]), bot)).url, "https://t.me/+newer");
+});
+
 test("старая своя или чужая ссылка не переиспользуется: отзыв, снятие блокировки, новая", async () => {
   const t = tables([own(6 * 60_000), invite("1", "kitchen", "https://t.me/+hire"), invite("2", "team", "https://t.me/+team")]);
   const { bot, calls } = fakeBot();

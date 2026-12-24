@@ -11,7 +11,7 @@ import { writeAuditEvent } from '@/lib/audit/write';
 import { markRemovedFromChat } from '@/lib/telegram-chats/check';
 import type { asLooseDb } from '@/lib/supabase/loose';
 import type { RemoteRow, TerminationSteps, TerminationTransport } from './termination-remote';
-import { ALL_CHATS, journalForRemoval, linkRevokeOutcome, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
+import { ALL_CHATS, linkRevokeOutcome, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
 
 export type LooseAdmin = ReturnType<typeof asLooseDb>;
 /** Telegram failures carry their own text; they must not be rewritten as Quick Resto errors. */
@@ -75,6 +75,8 @@ export type ChatRemovalJob = {
  /** The ID snapshotted on the job, never the live profile. */
  telegramId:string|null;
  steps:TerminationSteps;
+ /** A casual worker has no account: the journal names the payroll record. */
+ casual?:{venueId:string;name:string|null};
 };
 
 async function chatOutcomes(db:LooseAdmin,accountId:string,eventKey:string){
@@ -103,12 +105,13 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
   else{
    // Processed, not necessarily revoked: refused links are counted and shown to the operator.
    job.steps.invite_links=true;
-   if(left){
-    job.steps.invite_links_left=left;
-    await writeAuditEvent({accountId:job.accountId,userId:null,actionCode:'staff.chat_invites.not_revoked',entityType:'staff',entityId:job.userId,details:{count:left}});
-   }
+   if(left)job.steps.invite_links_left=left;
   }
+  // The step is saved first: a retry must not write the journal row twice.
   await save();
+  if(left)await writeAuditEvent({accountId:job.accountId,userId:null,actionCode:'staff.chat_invites.not_revoked',entityId:job.userId,
+   ...(job.casual?{venueId:job.casual.venueId,entityType:'payroll_employee',details:{count:left,employee_name:job.casual.name}}
+    :{entityType:'staff',details:{count:left}})});
  }
  const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
   event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
@@ -116,7 +119,7 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
   if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id,job.telegramId)
    .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
  const missing=async()=>{throw new Error('Telegram не настроен');};
- const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journalForRemoval(journal,recheck),transport:{
+ const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journal,recheck,transport:{
   getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
  if(!removalComplete(outcomes.map(o=>o.result)))
   throw new TelegramStepError('Не подтверждено исключение из чатов: '+unconfirmedChats(outcomes)+'. Повтор проверит только эти чаты');

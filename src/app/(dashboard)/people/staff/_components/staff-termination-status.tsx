@@ -135,8 +135,8 @@ export function StaffTerminationStatus({
         )}
         {linksLeft > 0 && (
           <p className="rounded-lg bg-amber-500/5 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-            Telegram не дал отменить ссылки-приглашения ({linksLeft}): по ним ещё можно войти в рабочие
-            чаты. Проверьте участников чатов.
+            Telegram не дал отменить ссылки-приглашения ({linksLeft}): возможно, по ним ещё можно войти
+            в рабочие чаты. Проверьте участников чатов.
           </p>
         )}
         {!complete && (

@@ -18,7 +18,7 @@ export type CasualStaffRow = {
   pin: string | null;
   telegramId: string | null;
   /** Уволен, но доступ ещё не закрыт (Quick Resto или чаты): строка остаётся с «Повторить». */
-  dismissal: { state: "pending" | "working" | "error"; error: string | null } | null;
+  dismissal: { state: "pending" | "working" | "error"; error: string | null; linksLeft: number } | null;
 };
 
 // Casual workers of a venue for the staff page. The caller checks access.
@@ -40,8 +40,8 @@ export async function getCasualStaff(
       .eq("venue_id", venueId)
       .eq("casual", true),
     db
-      .from<{ employee_id: string; state: "pending" | "working" | "error"; error: string | null }[]>("payroll_casual_dismissals")
-      .select("employee_id,state,error")
+      .from<{ employee_id: string; state: "pending" | "working" | "error"; error: string | null; steps: Record<string, boolean | number> | null }[]>("payroll_casual_dismissals")
+      .select("employee_id,state,error,steps")
       .eq("venue_id", venueId)
       .neq("state", "complete"),
     // Telegram ID — в служебной таблице (миграция 412): читается только сервером.
@@ -85,7 +85,9 @@ export async function getCasualStaff(
       departmentName: (role?.department_id && departmentName.get(role.department_id)) || null,
       pin: p.quickresto_pin === null ? null : showPins ? p.quickresto_pin : "••••",
       telegramId: telegramIds.get(p.id) ?? null,
-      dismissal: open.has(p.id) ? { state: open.get(p.id)!.state, error: open.get(p.id)!.error } : null,
+      dismissal: open.has(p.id)
+        ? { state: open.get(p.id)!.state, error: open.get(p.id)!.error, linksLeft: Number(open.get(p.id)!.steps?.invite_links_left ?? 0) }
+        : null,
     };
   });
   return {

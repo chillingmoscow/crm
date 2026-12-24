@@ -62,7 +62,7 @@ export function StaffChatInvites({
       setRemoving(false);
       toast.success("Аккаунт убран из чатов организации");
       if (linksLeft)
-        toast.warning("Telegram не дал отменить старые ссылки-приглашения: по ним ещё можно войти. Проверьте участников чатов", { duration: 30000 });
+        toast.warning("Telegram не дал отменить старые ссылки-приглашения: возможно, по ним ещё можно войти. Проверьте участников чатов", { duration: 30000 });
       router.refresh();
     } catch (e) {
       setRemoveError(e instanceof Error ? e.message : "Не удалось убрать из чатов");

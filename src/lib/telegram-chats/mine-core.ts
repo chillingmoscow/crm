@@ -125,7 +125,9 @@ export async function myChatLink(
       .eq("chat_id", chatId)
       .eq("result", "invited");
     if (own.error) throw new Error(own.error.message);
-    const link = own.data?.find((r) => r.event_key.startsWith("self:") && r.detail?.startsWith("https://t.me/") && now - Date.parse(r.created_at) < REUSE_MS);
+    const link = (own.data ?? [])
+      .filter((r) => r.event_key.startsWith("self:") && r.detail?.startsWith("https://t.me/") && now - Date.parse(r.created_at) < REUSE_MS)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
     if (link) return { url: link.detail, member: false };
   }
 

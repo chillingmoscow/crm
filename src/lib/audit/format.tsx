@@ -894,8 +894,9 @@ const SPECS: Record<string, AuditEventSpec> = {
     iconClass: "text-brand bg-brand/10",
     buildHeadline: (e) => (
       <>
-        не удалось отменить ссылки-приглашения в Telegram ({Number(e.details.count ?? 0)}), по ним ещё можно
-        войти: <StaffName event={e} />
+        не удалось отменить ссылки-приглашения в Telegram ({Number(e.details.count ?? 0)}), возможно, по ним
+        ещё можно войти:{" "}
+        {e.details.employee_name ? <>подменный · {String(e.details.employee_name)}</> : <StaffName event={e} />}
       </>
     ),
   },

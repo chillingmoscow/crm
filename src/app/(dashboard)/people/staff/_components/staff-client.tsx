@@ -776,9 +776,12 @@ export function StaffClient({
     <span
       className="inline-flex shrink-0"
       data-tip={
-        c.dismissal.state === "error" && c.dismissal.error
+        (c.dismissal.state === "error" && c.dismissal.error
           ? `Уволен, доступ закрыт не полностью: ${c.dismissal.error}. Sheerly повторит сам, можно и «Повторить» в меню строки.`
-          : "Уволен: Sheerly закрывает доступ в Quick Resto и чатах"
+          : "Уволен: Sheerly закрывает доступ в Quick Resto и чатах") +
+        (c.dismissal.linksLeft
+          ? ` Telegram не дал отменить ссылки-приглашения (${c.dismissal.linksLeft}): возможно, по ним ещё можно войти.`
+          : "")
       }
     >
       <StatusBadge tone="warning" icon={<AlertTriangle />}>Увольняется</StatusBadge>

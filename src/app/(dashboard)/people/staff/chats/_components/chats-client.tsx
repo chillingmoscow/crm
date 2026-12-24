@@ -263,9 +263,16 @@ export function StaffChatsClient({
                       { value: "all", label: "Все" },
                     ]}
                   />
-                  <Button size="sm" className="h-9 gap-2" onClick={() => void recheck()} disabled={busy}>
+                  <Button
+                    size="sm"
+                    className="h-9 gap-2 max-sm:w-9 max-sm:px-0"
+                    onClick={() => void recheck()}
+                    disabled={busy}
+                    aria-label={busy ? "Проверяем…" : "Проверить сейчас"}
+                  >
                     {busy ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
-                    {busy ? "Проверяем…" : "Проверить сейчас"}
+                    {/* На телефоне рядом с переключателем помещается только значок. */}
+                    <span className="max-sm:hidden">{busy ? "Проверяем…" : "Проверить сейчас"}</span>
                   </Button>
                 </>
               }

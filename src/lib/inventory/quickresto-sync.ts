@@ -24,13 +24,14 @@ import {
   listInventoryDocuments,
   listProviders,
   listStores,
+  listPaymentAccounts,
   listVatRates,
   readInventoryDocument,
   type QuickRestoInventoryDocument2,
   type QuickRestoInventoryItem2,
 } from "@/lib/integrations/quickresto/client";
 import { syncDiscardReasons } from "@/lib/stock/acts/reasons-sync";
-import { syncSupplyDirectories } from "@/lib/stock/acts/supply-sync";
+import { syncPaymentAccounts, syncSupplyDirectories } from "@/lib/stock/acts/supply-sync";
 import {
   type InventoryProductLookup,
   listStockProductLookups,
@@ -247,6 +248,15 @@ export async function runQuickRestoInventorySync(input: {
     } catch (error) {
       summary.warnings.push(
         `Поставщики и ставки НДС не обновлены: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    // Счета, с которых отмечают оплату накладных.
+    try {
+      await syncPaymentAccounts(admin, { accountId, accounts: await listPaymentAccounts(auth) });
+    } catch (error) {
+      summary.warnings.push(
+        `Счета оплаты не обновлены: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
 

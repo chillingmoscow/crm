@@ -6,7 +6,7 @@ export const supplyFiltersSchema = z
     /** Свои или ждущие проведения накладные Sheerly. */
     view: z.enum(["", "pending", "mine"]),
     search: z.string().max(120),
-    paid: z.enum(["", "paid", "unpaid", "draft", "review"]),
+    paid: z.enum(["", "paid", "marked", "unpaid", "draft", "review"]),
     provider: z.number().int().positive().nullable(),
     store: z.number().int().positive().nullable(),
     missing: z.boolean(),
@@ -31,7 +31,10 @@ export type SupplyRow = {
 /** Что человеку можно в разделе накладных. */
 export type SupplyRights = { finance: boolean; canCreate: boolean; canPost: boolean };
 export type SupplyPaymentSummary = {
-  state: "unlinked" | "partial" | "paid" | "review";
+  /** «marked» — отмечена оплаченной, расход не связан; «checking» — исход отметки ещё не известен. */
+  state: "unlinked" | "marked" | "checking" | "partial" | "paid" | "review";
+  /** Отметка записана не до конца: проверяем её в Quick Resto (бывает и у связанной накладной). */
+  checking: boolean;
   allocatedCents: number;
   paidCents: number;
   remainingCents: number | null;
@@ -73,6 +76,8 @@ export type SupplyHistory = {
     | "updated"
     | "missing"
     | "returned"
+    | "marked_paid"
+    | "marked_unpaid"
     | "payment_linked"
     | "payment_updated"
     | "payment_unlinked"

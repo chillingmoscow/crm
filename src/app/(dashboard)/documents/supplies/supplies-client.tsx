@@ -84,6 +84,29 @@ import { PaymentBadge } from "./_components/payment-badge";
 import { SupplyPanel } from "./_components/supply-panel";
 import { useSupplySheet } from "./_components/supply-sheet";
 
+const sameSupply = (a: SupplyRow, b: SupplyRow) => (a.act ? b.act?.id === a.act.id : b.id === a.id);
+
+/** Строка одной накладной мимо фильтров списка; null — не нашлась или не загрузилась. */
+async function loadSupplyRow(filters: SupplyFilters, row: SupplyRow, venueId: string): Promise<SupplyRow | null> {
+  const { invoiceDate, number, providerId } = row.data;
+  const found = await loadSupplies(
+    {
+      ...filters,
+      month: invoiceDate.slice(0, 7),
+      search: number.slice(0, 120),
+      provider: providerId,
+      view: "",
+      paid: "",
+      store: null,
+      missing: true,
+      page: 0,
+      size: 100,
+    },
+    venueId,
+  ).catch(() => null);
+  return found?.rows.find((r) => sameSupply(row, r)) ?? null;
+}
+
 // ── Подписи ──────────────────────────────────────────────────
 
 /** Этапы фонового чтения Quick Resto: сначала читаем, потом сверяем. */
@@ -123,6 +146,7 @@ const SERVER_SORT: Partial<Record<ColKey, SupplyFilters["sort"]>> = {
 const PAID_OPTIONS = [
   { value: "", label: "Все накладные" },
   { value: "paid", label: "Оплачено" },
+  { value: "marked", label: "Отмечена, без расхода" },
   { value: "unpaid", label: "Не оплачено" },
   { value: "review", label: "Проверить" },
   { value: "draft", label: "Черновики" },
@@ -281,9 +305,18 @@ export function SuppliesClient({
   const [open, setOpen] = useState<SupplyRow | null>(null);
   // Пока карточка уезжает, её содержимое остаётся на месте.
   const shown = useExitValue(open);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
   const openSupply = (row: SupplyRow) => setOpen(row);
   const [waiting, setWaiting] = useState(pending);
   const reload = useCallback(async () => {
+    // Из списка с фильтром накладная может уйти (была «Не оплачено» — отметили), а карточка остаётся: берём
+    // её строку отдельно, иначе карточка показала бы прежнее состояние.
+    const current = openRef.current;
+    const fresh = current && (await loadSupplyRow(filtersRef.current, current, initial.venueId));
+    if (fresh) setOpen((old) => (old && sameSupply(old, fresh) ? fresh : old));
     const [, next] = await Promise.all([
       refresh(filtersRef.current, true),
       rights.canPost ? loadPendingStockActs(initial.venueId, "supply").catch(() => null) : null,
@@ -1029,7 +1062,7 @@ export function SuppliesClient({
         <SupplyPanel
           key={shown.act?.id ?? shown.id}
           open={open !== null}
-          row={data.rows.find((r) => (shown.act ? r.act?.id === shown.act.id : r.id === shown.id)) ?? shown}
+          row={data.rows.find((r) => sameSupply(shown, r)) ?? shown}
           venueId={initial.venueId}
           timezone={data.timezone}
           rights={rights}

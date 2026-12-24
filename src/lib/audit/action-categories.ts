@@ -149,6 +149,9 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".unposted",
     ".send_failed",
     ".post_failed",
+    // Отметка об оплате накладной и её снятие (`stock.supplies.*`).
+    ".paid",
+    ".unpaid",
     // Сотрудник подключил свой Telegram кнопкой (`staff.telegram.connected`).
     ".connected",
   ],

@@ -55,6 +55,7 @@ import {
   unprocessDiscardInvoiceBackOffice,
   unprocessProcessingInvoiceBackOffice,
   updateDiscardCustomerBackOffice,
+  updateIncomingPaymentBackOffice,
 } from "@/lib/integrations/quickresto/client";
 import { actAuditDetails } from "./audit-details";
 import { cookingDocComponents } from "./cooking";
@@ -74,6 +75,13 @@ import type {
 } from "./ports";
 import type { PostDeps } from "./post";
 import { reconcileStockActs, stockActsStepDeadline, type ReconcileSummary } from "./reconcile";
+import {
+  settleSupplyPayment,
+  UNPAID,
+  type PaymentDeps,
+  type PendingPayment,
+  type SupplyPaid,
+} from "./supply-payment";
 
 const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const LIVE_STATUSES: ActStatus[] = ["saved", "send_failed", "send_unknown", "pending", "posting"];
@@ -794,6 +802,12 @@ export function createStockActsQrPort(input: {
         ),
       updateCustomer: onlyWriteoff,
       restoreSpecial: onlyWriteoff,
+      setPayment: async (document, payment) => {
+        if (kind !== "supply") throw new Error("Оплату отмечают только у накладной");
+        await write((authorization) =>
+          updateIncomingPaymentBackOffice({ ...base, authorization, timeZoneOffset: tz(), document, payment }),
+        );
+      },
       process: async (documentId) => {
         await write((authorization) => api.process({ ...base, authorization, timeZoneOffset: tz(), documentId }));
       },
@@ -832,6 +846,9 @@ export function createStockActsQrPort(input: {
       write((authorization) =>
         restoreDiscardSpecialBackOffice({ ...base, authorization, timeZoneOffset: tz(), document, reason }),
       ),
+    setPayment: async () => {
+      throw new Error("Оплату отмечают только у накладной");
+    },
     process: async (documentId) => {
       await write((authorization) =>
         processDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
@@ -880,6 +897,7 @@ function unavailableQrPort(message: string): QrPort {
     findByMarker: fail,
     updateCustomer: fail,
     restoreSpecial: fail,
+    setPayment: fail,
     process: fail,
     unprocess: fail,
     remove: fail,
@@ -976,6 +994,117 @@ export async function createStockActDeps(input: {
     scope: { accountId: input.accountId, venueId: input.venueId },
     followUp: stockActsFollowUp({ admin, recalc: true }),
   };
+}
+
+/** Момент из базы («…Z») → мс; пусто — null. */
+const stampMs = (value: unknown): number | null => {
+  const ms = time(value);
+  return Number.isFinite(ms) ? ms : null;
+};
+export type PaidJson = { id?: string; paid?: boolean; paidAt?: string | null; accountId?: number | null; accountTitle?: string | null; at?: string };
+export const paidFromJson = (p: PaidJson): SupplyPaid => ({
+  paid: p.paid === true,
+  paidAt: stampMs(p.paidAt),
+  accountId: num(p.accountId),
+  accountTitle: p.accountTitle ?? null,
+});
+export const pendingFromJson = (p: PaidJson | null): PendingPayment | null =>
+  p && { ...paidFromJson(p), id: p.id ?? "", at: stampMs(p.at) ?? 0 };
+
+/**
+ * Отметка оплаты накладной. Намерение пишет сессия пользователя (`begin` проверяет право), подтверждённое —
+ * сервер: к тому времени Quick Resto уже изменён, и потерянное право не должно оставить нас без записи.
+ */
+function supplyPaymentDeps(input: {
+  admin: LooseDb;
+  connection: QuickRestoConnection;
+  timezone: string;
+  venueId: string;
+  qrId: number;
+  userId: string | null;
+  /** Что знали о накладной до чтения Quick Resto (`stock_supply_payment_target`). */
+  seen: string | null;
+  begin: PaymentDeps["begin"];
+}): PaymentDeps {
+  return {
+    port: createStockActsQrPort({ connection: input.connection, admin: input.admin, timeZone: input.timezone, kind: "supply" }),
+    begin: input.begin,
+    finish: async (state, intent, own) => {
+      const r = await input.admin.rpc("stock_supply_payment_finish", {
+        p_venue: input.venueId,
+        p_qr: input.qrId,
+        p_state: { ...state, paidAt: state.paidAt === null ? null : new Date(state.paidAt).toISOString() },
+        p_intent: intent,
+        p_own: own,
+        p_seen: input.seen,
+        p_user: input.userId,
+      });
+      if (r.error) throw new Error(r.error.message);
+    },
+    timezone: input.timezone,
+    now: () => Date.now(),
+  };
+}
+
+/** То же для действия пользователя; `rowId` — строка списка накладных. */
+export async function createSupplyPaymentDeps(input: {
+  accountId: string;
+  venueId: string;
+  userDb: LooseDb;
+  userId: string;
+  rowId: string;
+  qrId: number;
+  seen: string | null;
+  timezone: string;
+}): Promise<PaymentDeps> {
+  const connection = await getConnection(input.accountId);
+  if (!connection) throw new Error("Подключение к Quick Resto не настроено");
+  return supplyPaymentDeps({
+    ...input,
+    admin: asLooseDb(createAdminClient()),
+    connection,
+    begin: async (wanted) => {
+      const r = await input.userDb.rpc("stock_supply_payment_begin", {
+        p_venue: input.venueId,
+        p_row: input.rowId,
+        p_paid: wanted.paid,
+        p_paid_at: wanted.paidAt === null ? null : new Date(wanted.paidAt).toISOString(),
+        p_account: wanted.accountId,
+      });
+      if (r.error) throw new Error(r.error.message);
+      return String(r.data);
+    },
+  });
+}
+
+/** Отметки оплаты, исход которых не узнали сразу: перечитать накладную и записать, что получилось. */
+async function runSupplyPaymentChecks(admin: LooseDb, deadline: number): Promise<number> {
+  const r = await admin.rpc("stock_supply_payment_pending", {});
+  if (r.error) throw new Error(`Не удалось выбрать отметки оплаты: ${r.error.message}`);
+  let errors = 0;
+  for (const row of (r.data ?? []) as Array<{ account_id: string; venue_id: string; qr_id: number; pending: PaidJson }>) {
+    if (Date.now() >= deadline) break;
+    try {
+      const connection = await getConnection(row.account_id);
+      if (!connection) continue;
+      const qrId = Number(row.qr_id);
+      const deps = supplyPaymentDeps({
+        admin,
+        connection,
+        timezone: await venueTimeZone(admin, row.venue_id),
+        venueId: row.venue_id,
+        qrId,
+        userId: null,
+        seen: null,
+        begin: async () => "",
+      });
+      await settleSupplyPayment(deps, { qrId, known: UNPAID, pending: pendingFromJson(row.pending) });
+    } catch (error) {
+      errors += 1;
+      console.error("[supplies] проверка отметки оплаты:", error instanceof Error ? error.message : error);
+    }
+  }
+  return errors;
 }
 
 /** То же для переработки: проводит сам акт — серверными командами, без пользователя. */
@@ -1088,6 +1217,12 @@ export async function runStockActsStep(): Promise<StockActsStepSummary> {
       total.venueErrors += 1;
       console.error(`[stock-acts] заведение ${venueId}:`, error instanceof Error ? error.message : error);
     }
+  }
+  try {
+    total.errors += await runSupplyPaymentChecks(admin, input.deadline);
+  } catch (error) {
+    total.errors += 1;
+    console.error("[supplies] отметки оплаты:", error instanceof Error ? error.message : error);
   }
   return total;
 }

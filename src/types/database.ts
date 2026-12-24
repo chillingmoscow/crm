@@ -4433,6 +4433,41 @@ export type Database = {
           },
         ]
       }
+      stock_payment_accounts: {
+        Row: {
+          account_id: string
+          deleted: boolean
+          external_id: number
+          id: string
+          synced_at: string
+          title: string
+        }
+        Insert: {
+          account_id: string
+          deleted?: boolean
+          external_id: number
+          id?: string
+          synced_at?: string
+          title: string
+        }
+        Update: {
+          account_id?: string
+          deleted?: boolean
+          external_id?: number
+          id?: string
+          synced_at?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_payment_accounts_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       stock_suppliers: {
         Row: {
           account_id: string
@@ -5549,6 +5584,41 @@ export type Database = {
         Returns: Json
       }
       stock_supply_recheck: { Args: { p_limit?: number }; Returns: string[] }
+      stock_supply_payment_begin: {
+        Args: {
+          p_account?: number
+          p_paid: boolean
+          p_paid_at?: string
+          p_row: string
+          p_venue: string
+        }
+        Returns: string
+      }
+      stock_supply_payment_finish: {
+        Args: {
+          p_intent: string
+          p_own: boolean
+          p_qr: number
+          p_seen?: string
+          p_state: Json
+          p_user?: string
+          p_venue: string
+        }
+        Returns: boolean
+      }
+      stock_supply_payment_pending: {
+        Args: { p_limit?: number }
+        Returns: {
+          account_id: string
+          pending: Json
+          qr_id: number
+          venue_id: string
+        }[]
+      }
+      stock_supply_payment_target: {
+        Args: { p_row: string; p_venue: string }
+        Returns: Json
+      }
       stock_supply_refresh: { Args: { p_venue: string }; Returns: string }
       stock_supply_unpost_check: { Args: { p_act: string }; Returns: undefined }
       stock_act_record_send: {

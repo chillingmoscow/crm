@@ -95,6 +95,8 @@ export function StaffChatStatuses({ userId, statuses, blocked, inviteQueue }: St
               >
                 {chatStateLabel(chat)}
               </span>
+              {/* Две кнопки переносятся вместе и остаются справа. */}
+              <span className="ml-auto flex shrink-0 items-center gap-1">
               {(chat.state === "member" || chat.linkLeft) && (
                 <Button
                   type="button"
@@ -128,6 +130,7 @@ export function StaffChatStatuses({ userId, statuses, blocked, inviteQueue }: St
                   Пригласить
                 </Button>
               )}
+              </span>
             </li>
           ))}
         </ul>

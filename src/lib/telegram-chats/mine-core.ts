@@ -7,6 +7,8 @@ import { issueInviteLink } from "../people/invite-link.ts";
 import type { LooseDb } from "../supabase/loose.ts";
 import { blockBannedChat, loadBlockedChats } from "./blocks.ts";
 import { checkableTelegramId, expectedChats, loadMemberships, loadPeople } from "./check.ts";
+import { isIgnored, loadIgnores } from "./ignores.ts";
+import { isMissing } from "./summary.ts";
 
 export type MyChat = {
   chatId: string;
@@ -72,9 +74,9 @@ export async function readMyChats(db: LooseDb, accountId: string, userId: string
   };
 }
 
-/** Сколько чатов осталось: только точно «не состоит». */
-export function countToJoin(chats: { status: MemberStatus | null; removed?: boolean }[]): number {
-  return chats.filter((c) => c.status === "absent" && !c.removed).length;
+/** Сколько чатов осталось: только точно «не состоит», без скрытого управляющим. */
+export function countToJoin(chats: { status: MemberStatus | null; removed?: boolean; hidden?: boolean }[]): number {
+  return chats.filter((c) => isMissing({ state: c.status, removed: !!c.removed, hidden: !!c.hidden })).length;
 }
 
 /** Сколько чатов осталось — для главной: пока ни одной строки «не состоит», остальное не читаем. */
@@ -87,8 +89,8 @@ export async function countAbsentExpected(db: LooseDb, accountId: string, userId
     .eq("status", "absent");
   if (absent.error) throw new Error(absent.error.message);
   if (!absent.data?.length) return 0;
-  const mine = await readMyChats(db, accountId, userId);
-  return mine.telegramId ? countToJoin(mine.chats) : 0;
+  const [mine, ignores] = await Promise.all([readMyChats(db, accountId, userId), loadIgnores(db, accountId, userId)]);
+  return mine.telegramId ? countToJoin(mine.chats.map((c) => ({ ...c, hidden: isIgnored(ignores, userId, c.chatId) }))) : 0;
 }
 
 export const REMOVED = "Вас убрали из этого чата. Вернуться можно по приглашению управляющего";

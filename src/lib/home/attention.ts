@@ -48,7 +48,7 @@ import { getHomeContext, type HomeContext } from "./context";
 import { unassignedByMonth, type UnassignedDocRow, type UnassignedMarkRow } from "./unassigned-writeoffs";
 import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
 import { readPendingActs } from "@/lib/stock/acts/pending";
-import { readNotJoined } from "@/lib/telegram-chats/board";
+import { readDiscrepant } from "@/lib/telegram-chats/board";
 import { addDaysIso, relativeDayLabel } from "./today";
 
 export type { AttentionItem, AttentionKind } from "./attention-text";
@@ -90,7 +90,7 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
   // ПИН выдают в карточке сотрудника — с тем же правом, с каким его там видно.
   station_pins: (can) => can("people.edit_staff"),
-  // То же право, что у «Сотрудники → Чаты».
+  // То же право, что у страницы «Чаты».
   telegram_chats: (can) => can("people.edit_staff"),
 };
 
@@ -494,10 +494,10 @@ const SOURCES: Record<AttentionKind, Source> = {
     };
   },
 
-  // По последним отметкам фоновой проверки, без запросов в Telegram: люди — как в
-  // «Сотрудники → Чаты», но без чатов, откуда человека убрал управляющий. Бот или чаты не настроены — пункта нет.
+  // По последним отметкам фоновой проверки, без запросов в Telegram: те же люди, что
+  // страница «Чаты» показывает по умолчанию. Бот или чаты не настроены — пункта нет.
   telegram_chats: async (ctx) => {
-    const people = await readNotJoined(asLooseDb(createAdminClient()), ctx.accountId, ctx.venueId);
+    const people = await readDiscrepant(asLooseDb(createAdminClient()), ctx.accountId, ctx.venueId);
     const names = people.map((p) => p.name);
     if (!names.length) return null;
     return {

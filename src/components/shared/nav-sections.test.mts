@@ -33,6 +33,16 @@ test("пустого раздела «Аккаунт» в меню и палит
   assert.ok(!hrefs.includes("/org/account"));
 });
 
+test("«Чатов» в меню нет, а на их странице подсвечены «Сотрудники»", () => {
+  const people = NAV_SECTIONS.find((s) => s.label === "Люди");
+  assert.ok(people);
+  assert.ok(!people.items.some((i) => i.href === "/people/staff/chats"));
+  assert.deepEqual(
+    people.items.filter((i) => isNavItemActive(people.items, i, "/people/staff/chats")).map((i) => i.title),
+    ["Сотрудники"],
+  );
+});
+
 const navItem = (title: string) => {
   const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.title === title);
   assert.ok(item, `нет пункта «${title}»`);

@@ -9,7 +9,7 @@ import {
   getCachedWorkstationState,
 } from "@/lib/supabase/server";
 import type { ChatBoard } from "@/lib/telegram-chats/board";
-import { chatStatuses, chatSummary, type ChatStatus, type ChatSummary } from "@/lib/telegram-chats/summary";
+import { chatSummary, type ChatSummary } from "@/lib/telegram-chats/summary";
 
 export type ChatPersonView = {
   id: string;
@@ -18,7 +18,6 @@ export type ChatPersonView = {
   casual: boolean;
   /** Карточка сотрудника (вкладка «Контакты», там его чаты), если смотрящему она доступна. */
   href: string | null;
-  statuses: ChatStatus[];
   summary: ChatSummary;
 };
 
@@ -39,6 +38,7 @@ export async function chatManagerContext() {
   const venueId = data as string | null;
   if (!venueId) return null;
   return {
+    userId: user.id,
     accountId,
     venueId,
     canOpenCard: can("people.view_staff") && can("people.view_staff_details"),
@@ -54,7 +54,6 @@ export function toPeopleView(board: ChatBoard, canOpenCard: boolean): ChatPerson
     avatarUrl: p.avatarUrl,
     casual: p.casual,
     href: canOpenCard && !p.casual ? `/people/staff/${p.personId}?tab=contacts` : null,
-    statuses: chatStatuses(p, board.chats, board.rows),
-    summary: chatSummary(p, board.chats, board.rows),
+    summary: chatSummary(p, board.chats, board.rows, board.marks),
   }));
 }

@@ -275,6 +275,12 @@ function StaffName({ event }: { event: AuditEvent }) {
   return <strong className="font-medium">{name}</strong>;
 }
 
+/** Сотрудник или подменный: у подменного нет учётной записи, имя — в самой записи. */
+function ChatPersonName({ event }: { event: AuditEvent }) {
+  if (staffName(event.entity) || typeof event.details.name !== "string") return <StaffName event={event} />;
+  return <strong className="font-medium">{event.details.name}</strong>;
+}
+
 /** Имя роли — приоритет live snapshot, fallback на event.details
  *  (для удалённых ролей). */
 function roleNameFromEvent(event: AuditEvent): string {
@@ -856,6 +862,31 @@ const SPECS: Record<string, AuditEventSpec> = {
           убрал(а) из чатов Telegram: <StaffName event={e} />
         </>
       ),
+  },
+  "staff.chats.hidden": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {/* С названием — скрыт один чат, без него — человек целиком. */}
+        {e.details.chat
+          ? `скрыл(а) расхождение по чату Telegram «${String(e.details.chat)}»: `
+          : "перестал(а) следить за чатами Telegram: "}
+        <ChatPersonName event={e} />
+      </>
+    ),
+  },
+  "staff.chats.shown": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.chat
+          ? `снова следит за чатом Telegram «${String(e.details.chat)}»: `
+          : "снова следит за чатами Telegram: "}
+        <ChatPersonName event={e} />
+      </>
+    ),
   },
   "staff.telegram.connected": {
     icon: Send,

@@ -10,6 +10,7 @@ import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
 import { readPersonChats } from "@/lib/telegram-chats/board";
 import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
+import { setIgnored } from "@/lib/telegram-chats/ignores";
 import { removeFromOneChat } from "@/lib/telegram-chats/remove-from-chat";
 import { chatStatuses } from "@/lib/telegram-chats/summary";
 import { linkRevokeOutcome } from "@/lib/people/termination-telegram";
@@ -118,6 +119,8 @@ export async function reissueStaffChatInvites(userId: string) {
  * «Пригласить» у одного чата в карточке сотрудника: прежняя ссылка только этого
  * чата отзывается, бот присылает одну новую в чат приглашений. Запрет на
  * возвращение снимается тоже только с этого чата — при выполнении задания.
+ * Скрытое расхождение по этому чату возвращается: управляющий увидит, если
+ * человек так и не вступит. «Не следить за сотрудником» остаётся.
  */
 export async function inviteStaffToChat(userId: string, chatId: string) {
   return actionResult(async () => {
@@ -126,6 +129,18 @@ export async function inviteStaffToChat(userId: string, chatId: string) {
     const chat = data && chatStatuses(data.person, data.chats, data.rows).find((c) => c.chatId === chatId && c.expected);
     if (!chat) throw new Error("Этого чата нет среди чатов должности сотрудника. Обновите страницу");
     if (isInviteQueued(inviteQueue(jobs), chatId)) throw new Error(STILL_PREPARING);
+
+    // До отправки: сбой здесь не оставит отправленное приглашение под видом ошибки.
+    if (await setIgnored(db, { accountId, personId: userId, chatId, by: user.id }, false))
+      await writeAuditEvent({
+        accountId,
+        venueId,
+        userId: user.id,
+        actionCode: "staff.chats.shown",
+        entityType: "staff",
+        entityId: userId,
+        details: { chat_id: chatId, chat: chat.title },
+      });
 
     const links = await revokeStaffChatInvites(db, bot, accountId, userId, chatId);
     const { pending, left } = linkRevokeOutcome(links);

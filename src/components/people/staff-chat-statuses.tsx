@@ -88,8 +88,8 @@ export function StaffChatStatuses({ userId, statuses, blocked, inviteQueue }: St
               <span
                 className={cn(
                   "mr-auto shrink-0 sm:mr-0",
-                  chat.state === "member" && chat.expected && "text-emerald-700 dark:text-emerald-400",
-                  (chat.state === "absent" || !chat.expected) && "text-amber-700 dark:text-amber-400",
+                  chat.state === "member" && !chat.extra && "text-emerald-700 dark:text-emerald-400",
+                  (chat.state === "absent" || chat.extra) && "text-amber-700 dark:text-amber-400",
                   (chat.state === "unknown" || chat.state === "unchecked") && "text-muted-foreground",
                 )}
               >

@@ -30,3 +30,22 @@ test("the no-unban hint is added only when there are links and the bans were not
   assert.match(buildInviteMessage("А Б", "Бармен", link, [], { unbanned: false }).text, /Telegram ID в карточке не указан/);
   assert.doesNotMatch(buildInviteMessage("А Б", "Бармен", [], [], { unbanned: false }).text, /Telegram ID в карточке/);
 });
+
+test("уже состоит везде: коротко и без кнопок", () => {
+  const all = buildInviteMessage("А Б", "Бармен", [], [], { already: ["Бары", "Общий"] });
+  assert.equal(all.text, "А Б (Бармен) уже состоит в этих чатах, приглашения не нужны: Бары, Общий.");
+  assert.equal(all.buttons, undefined);
+  assert.equal(
+    buildInviteMessage("А Б", "Бармен", [], [], { already: ["Бары"] }).text,
+    "А Б (Бармен) уже состоит в чате «Бары», приглашение не нужно.",
+  );
+});
+
+test("состоит в части чатов: остальные кнопками, эти — строкой", () => {
+  const m = buildInviteMessage("А Б", "Бармен", [{ title: "Общий", url: "https://t.me/+b" }], [], { already: ["Бары"] });
+  assert.match(m.text, /\nУже состоит: Бары$/);
+  assert.equal(m.buttons?.length, 1);
+  const removed = buildInviteMessage("А Б", "Бармен", [], [], { already: ["Бары"], skipped: ["Кухня"] });
+  assert.match(removed.text, /Уже состоит: Бары\nНе приглашён.*Кухня/);
+  assert.doesNotMatch(removed.text, /Перешлите/);
+});

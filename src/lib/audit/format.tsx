@@ -885,7 +885,11 @@ const SPECS: Record<string, AuditEventSpec> = {
       const revoked = Number(e.details.revoked ?? 0);
       return (
         <>
-          отправил(а) новые приглашения в чаты Telegram: <StaffName event={e} />
+          {/* С названием — пригласили в один чат, без него — во все чаты должности. */}
+          {e.details.chat
+            ? `отправил(а) приглашение в чат Telegram «${String(e.details.chat)}»: `
+            : "отправил(а) новые приглашения в чаты Telegram: "}
+          <StaffName event={e} />
           {revoked > 0 && (
             <span className="text-muted-foreground">
               {" "}

@@ -15,18 +15,25 @@ export function buildInviteMessage(
   roleName: string | null,
   links: InviteLink[],
   failedChats: string[] = [],
-  { unbanned = true, skipped = [] }: { unbanned?: boolean; skipped?: string[] } = {},
+  { unbanned = true, skipped = [], already = [] }: { unbanned?: boolean; skipped?: string[]; already?: string[] } = {},
 ): InviteMessage {
   const position = roleName?.trim() || "без должности";
   const failed = failedChats.length ? `\nНе удалось создать приглашение: ${failedChats.join(", ")}` : "";
   const removed = skipped.length
     ? `\nНе приглашён — убран из чата позже этого приглашения: ${skipped.join(", ")}. Чтобы вернуть, отправьте приглашения заново.`
     : "";
-  if (!links.length && !failedChats.length && skipped.length) return { text: `Приглашения для ${name} (${position}).${removed}` };
+  if (!links.length && !failedChats.length && !skipped.length && already.length)
+    return {
+      text: already.length === 1
+        ? `${name} (${position}) уже состоит в чате «${already[0]}», приглашение не нужно.`
+        : `${name} (${position}) уже состоит в этих чатах, приглашения не нужны: ${already.join(", ")}.`,
+    };
+  const member = already.length ? `\nУже состоит: ${already.join(", ")}` : "";
+  if (!links.length && !failedChats.length && skipped.length) return { text: `Приглашения для ${name} (${position}).${member}${removed}` };
   if (!links.length && !failedChats.length) return { text: `Для должности ${position} нет чатов с приглашениями (${name})` };
   const hint = links.length && !unbanned ? `\n\n${NO_UNBAN_HINT}` : "";
   return {
-    text: `Приглашения для ${name} (${position}). Перешлите сотруднику; Telegram даёт вступать в 2–3 чата в минуту.${failed}${removed}${hint}`,
+    text: `Приглашения для ${name} (${position}). Перешлите сотруднику; Telegram даёт вступать в 2–3 чата в минуту.${failed}${member}${removed}${hint}`,
     ...(links.length ? { buttons: links.map(l => [{ text: l.title, url: l.url }]) } : {}),
   };
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
 import type { StaffChatInvitesState } from "@/components/people/staff-chat-invites";
+import { sentByBot, type IssuedInvite } from "@/lib/people/chat-invites-state";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -538,14 +539,12 @@ async function loadChatInvites(
       .eq("account_id", accountId)
       .maybeSingle(),
     db
-      .from<{ created_at: string }[]>("staff_telegram_actions")
-      .select("created_at")
+      .from<IssuedInvite[]>("staff_telegram_actions")
+      .select("chat_id,event_key,created_at")
       .eq("account_id", accountId)
       .eq("user_id", userId)
       .eq("kind", "invite")
-      .eq("result", "invited")
-      .neq("chat_id", "*message*")
-      .order("created_at", { ascending: false }),
+      .eq("result", "invited"),
     db
       .from<{ id: string }[]>("candidate_jobs")
       .select("id")
@@ -562,10 +561,8 @@ async function loadChatInvites(
   const configured =
     !!settings.data?.secret && !!(settings.data.candidate_chat_id || settings.data.default_chat_id);
   if (!configured) return null;
-  const rows = links.data ?? [];
   return {
-    sentAt: rows[0]?.created_at ?? null,
-    chats: rows.length,
+    ...sentByBot(links.data ?? []),
     queued: (jobs.data?.length ?? 0) > 0,
   };
 }

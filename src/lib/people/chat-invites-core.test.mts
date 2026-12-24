@@ -30,7 +30,8 @@ function fakeDb(tables: Record<string, Row[]>) {
     };
     return q;
   };
-  return { from } as never;
+  const rpc = (name: string, args: Row) => { (tables[`rpc:${name}`] ??= []).push(args); return Promise.resolve({ data: true, error: null }); };
+  return { from, rpc } as never;
 }
 const chat = (id: string, title: string) => ({ chat_id: id, title, invite: true, role_ids: [], archived_at: null, account_id: "a" });
 function fakeBot(failIds: string[] = []) {
@@ -150,4 +151,80 @@ test("бан, замеченный проверкой, приглашению н
   await runChatInvites(fakeDb(tables), bot, args);
   assert.deepEqual(calls.links, ["c1"]);
   assert.equal(tables.telegram_chat_blocks.length, 0);
+});
+
+type Answer = { ok: boolean; result?: { status: string }; description?: string } | Error;
+/** Бот, который ещё и отвечает, состоит ли человек в чате; нет в списке — «не состоит». */
+function memberBot(answers: Record<string, Answer>) {
+  const base = unbanBot();
+  (base.bot as unknown as Record<string, unknown>).getChatMember = async (id: string) => {
+    const answer = answers[id] ?? { ok: true, result: { status: "left" } };
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return base;
+}
+const member = { ok: true, result: { status: "member" } };
+const withId = [{ id: "u", telegram_id: "12345" }];
+
+test("приглашение в один чат не трогает остальные", async () => {
+  const block = (chat_id: string) => ({ account_id: "a", person_id: "u", chat_id, created_at: "2030-01-01T00:00:00Z" });
+  const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [] as Row[], profiles: withId,
+    telegram_chat_blocks: [block("c1"), block("c2")] as Row[] };
+  const { bot, calls, order } = memberBot({});
+  await runChatInvites(fakeDb(tables), bot, { ...args, chatIds: ["c2"] });
+  assert.deepEqual(order, ["unban:c2:12345", "link:c2"]);
+  assert.deepEqual(tables.telegram_chat_blocks.map(r => r.chat_id), ["c1"]);
+  assert.deepEqual(calls.messages[0].buttons, [[{ text: "Два", url: "https://t.me/+c2" }]]);
+});
+
+test("один чат может быть положен по другой должности, но без приглашений или архивный — нет", async () => {
+  const other = { ...chat("c1", "Один"), role_ids: ["another-role"] };
+  const tables = { telegram_chats: [other, { ...chat("c2", "Два"), invite: false }, { ...chat("c3", "Три"), archived_at: "2030-01-01T00:00:00Z" }],
+    staff_telegram_actions: [] as Row[], profiles: withId };
+  const { bot, calls } = memberBot({});
+  await runChatInvites(fakeDb(tables), bot, { ...args, chatIds: ["c1", "c2", "c3"] });
+  assert.deepEqual(calls.links, ["c1"]);
+});
+
+test("где человек уже состоит, ссылки нет, а запрет снимается", async () => {
+  const tables: Record<string, Row[]> = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [], profiles: withId,
+    telegram_chat_blocks: [{ account_id: "a", person_id: "u", chat_id: "c1", created_at: "2030-01-01T00:00:00Z" }] };
+  const { bot, calls, order } = memberBot({ c1: member });
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.deepEqual(order, ["unban:c2:12345", "link:c2"]);
+  assert.equal(tables.telegram_chat_blocks.length, 0);
+  assert.match(calls.messages[0].text, /Уже состоит: Один/);
+  assert.deepEqual(calls.messages[0].buttons, [[{ text: "Два", url: "https://t.me/+c2" }]]);
+  // Определённый ответ сразу виден в карточке.
+  assert.deepEqual(tables["rpc:telegram_chat_membership_record"], [
+    { p_account: "a", p_person: "u", p_chat: "c1", p_status: "member", p_telegram_id: "12345" }]);
+});
+
+test("нет ответа — ссылка готовится", async () => {
+  const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два"), chat("c3", "Три")], staff_telegram_actions: [] as Row[], profiles: withId };
+  const { bot, calls } = memberBot({
+    c1: new Error("timeout"), c2: { ok: false, description: "Too Many Requests" }, c3: { ok: true, result: { status: "restricted" } } });
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.deepEqual(calls.links, ["c1", "c2", "c3"]);
+});
+
+test("везде состоит — одно короткое сообщение без кнопок, повтор его не шлёт", async () => {
+  const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [] as Row[], profiles: withId };
+  const { bot, calls } = memberBot({ c1: member, c2: member });
+  await runChatInvites(fakeDb(tables), bot, args);
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.equal(calls.links.length, 0);
+  assert.equal(calls.messages.length, 1);
+  assert.equal(calls.messages[0].buttons, undefined);
+  assert.match(calls.messages[0].text, /уже состоит/);
+});
+
+test("состоит, но убран позже приглашения: запрет остаётся", async () => {
+  const tables = { telegram_chats: [chat("c1", "Один")], staff_telegram_actions: [] as Row[], profiles: withId,
+    telegram_chat_blocks: [{ account_id: "a", person_id: "u", chat_id: "c1", created_at: "2030-01-03T00:00:00Z" }] as Row[] };
+  const { bot, calls } = memberBot({ c1: member });
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.equal(tables.telegram_chat_blocks.length, 1);
+  assert.match(calls.messages[0].text, /Не приглашён.*Один/);
 });

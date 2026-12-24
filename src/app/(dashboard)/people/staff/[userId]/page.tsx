@@ -59,6 +59,7 @@ type StaffTerminationRow = {
   employee_id: number | null;
   guest_id: number | null;
   attempts: number;
+  steps: Record<string, boolean | number> | null;
 };
 
 // Контекст перехода → куда ведёт хлебная крошка «назад». Whitelist
@@ -264,7 +265,7 @@ export default async function StaffMemberPage({
       return canEdit && state?.fired
         ? adminDb
             .from<StaffTerminationRow>("staff_terminations")
-            .select("state,error,door_revoked,shared_access,employee_id,guest_id,attempts")
+            .select("state,error,door_revoked,shared_access,employee_id,guest_id,attempts,steps")
             .eq("account_id", accountId)
             .eq("uvr_id", state.id)
             .order("created_at", { ascending: false })

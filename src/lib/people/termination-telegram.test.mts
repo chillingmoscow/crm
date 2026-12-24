@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport } from "./termination-telegram.ts";
+import { ALL_CHATS, INVALID_TELEGRAM_ID, MISSING_TELEGRAM_ID, NOT_UNBANNED, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type TelegramRemovalTransport, journalForRemoval, linkRevokeOutcome } from "./termination-telegram.ts";
 import { removalComplete } from "../integrations/telegram-membership.ts";
 
 const chats = [{ chat_id: "-1", title: "Бар" }, { chat_id: "-2", title: "Кухня" }];
@@ -182,4 +182,17 @@ test("missing or invalid snapshot ID: unconfirmed with a «Повторить» 
     assert.match(detail, /нажмите «Повторить»/);
     assert.deepEqual(f.calls, []);
   }
+});
+
+test("refused links are counted, unanswered ones are retried", () => {
+  assert.deepEqual(linkRevokeOutcome({ kept: 2, unconfirmed: 0 }), { pending: false, left: 2 });
+  assert.deepEqual(linkRevokeOutcome({ kept: 2, unconfirmed: 1 }), { pending: true, left: 0 });
+  assert.match(terminationReport("Иван", [], [], null, 2), /ещё можно войти/);
+  assert.doesNotMatch(terminationReport("Иван", [], []), /ещё можно войти/);
+});
+
+test("after an unconfirmed link revoke finished chats are asked again", () => {
+  const journal = [{ chat_id: "a", result: "removed" }, { chat_id: "b", result: "absent" }, { chat_id: "c", result: "error" }];
+  assert.deepEqual(journalForRemoval(journal, false), journal);
+  assert.deepEqual(journalForRemoval(journal, true), [journal[2]]);
 });

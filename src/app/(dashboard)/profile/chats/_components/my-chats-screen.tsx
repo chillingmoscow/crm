@@ -24,7 +24,7 @@ const recheckMyChats = deploySafe(recheckMyChatsRaw);
 
 const FAILED = "Не получилось. Проверьте интернет и попробуйте ещё раз";
 
-export function MyChatsScreen({ initial }: { initial: MyChatsView }) {
+export function MyChatsScreen({ initial, loginReady }: { initial: MyChatsView; loginReady: boolean }) {
   // Экран обновляет данные сам — ответами действий.
   const [view, setView] = useState(initial);
   const [links, setLinks] = useState<Record<string, string>>({});
@@ -82,7 +82,9 @@ export function MyChatsScreen({ initial }: { initial: MyChatsView }) {
   const explanation = !view.botReady
     ? "Telegram в организации пока не настроен, приглашать в чаты нечем."
     : !view.telegramId
-      ? "В вашем профиле не подключён Telegram — без этого нельзя проверить, в каких вы чатах."
+      ? loginReady
+        ? "В вашем профиле не подключён Telegram — без этого нельзя проверить, в каких вы чатах."
+        : "В вашем профиле не указан Telegram ID — без него нельзя проверить, в каких вы чатах."
       : !view.chats.length
         ? "Для вашей должности рабочих чатов нет."
         : null;
@@ -96,7 +98,7 @@ export function MyChatsScreen({ initial }: { initial: MyChatsView }) {
       {explanation && (
         <p className="text-sm text-muted-foreground">
           {explanation}
-          {view.botReady && !view.telegramId && !view.readOnly && (
+          {view.botReady && loginReady && !view.telegramId && !view.readOnly && (
             <> <Link href="/profile" className="text-brand hover:underline">Открыть профиль</Link></>
           )}
         </p>
@@ -128,7 +130,7 @@ export function MyChatsScreen({ initial }: { initial: MyChatsView }) {
         </section>
       )}
 
-      {view.botReady && view.telegramId && !view.readOnly && (
+      {view.botReady && loginReady && view.telegramId && !view.readOnly && (
         <p className="text-sm text-muted-foreground">
           Это не ваш Telegram?{" "}
           <Link href="/profile" className="touch-target text-brand hover:underline">Подключить другой</Link>

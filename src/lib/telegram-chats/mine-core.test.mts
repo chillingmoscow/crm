@@ -92,7 +92,7 @@ const NOW = Date.parse("2030-01-01T12:00:00Z");
 const own = (agoMs: number) => ({
   ...invite("s", "kitchen", "https://t.me/+own"), event_key: "self:u:kitchen", created_at: new Date(NOW - agoMs).toISOString(),
 });
-const link = (t: Record<string, Row[]>, bot: Parameters<typeof myChatLink>[1], over: Partial<typeof ask> = {}, limit?: () => number) =>
+const link = (t: Record<string, Row[]>, bot: Parameters<typeof myChatLink>[1], over: Partial<typeof ask> = {}, limit?: Parameters<typeof myChatLink>[3]) =>
   myChatLink(fakeDb(t), bot, { ...ask, ...over }, limit, NOW);
 
 test("своя ссылка несколько минут открывается повторно, без запросов в Telegram", async () => {
@@ -154,7 +154,7 @@ test("пока выдавали ссылку, сменился Telegram — сс
 
 test("лимит не даёт выдать ссылку и ничего не отзывает", async () => {
   const { bot, calls } = fakeBot();
-  await assert.rejects(link(tables([invite("1", "kitchen", "https://t.me/+hire")]), bot, { fresh: true }, () => 40), /через 40 с/);
+  await assert.rejects(link(tables([invite("1", "kitchen", "https://t.me/+hire")]), bot, { fresh: true }, { take: () => 40, release: () => assert.fail("нечего возвращать") }), /через 40 с/);
   assert.deepEqual(calls, []);
 });
 
@@ -192,12 +192,28 @@ test("пауза на проверку снимается после сбоя", 
 
 test("ссылки: пауза на чат и потолок в час на человека", () => {
   const limit = createLinkLimit(60_000, 2);
-  assert.equal(limit("u", "a", 0), 0);
-  assert.equal(limit("u", "a", 1_000), 59);
-  assert.equal(limit("u", "b", 1_000), 0);
-  assert.equal(limit("u", "c", 2_000), 3598);
-  assert.equal(limit("other", "a", 2_000), 0);
-  assert.equal(limit("u", "c", 3_600_000), 0);
+  assert.equal(limit.take("u", "a", 0), 0);
+  assert.equal(limit.take("u", "a", 1_000), 59);
+  assert.equal(limit.take("u", "b", 1_000), 0);
+  assert.equal(limit.take("u", "c", 2_000), 3598);
+  assert.equal(limit.take("other", "a", 2_000), 0);
+  assert.equal(limit.take("u", "c", 3_600_000), 0);
+});
+
+test("ссылку не получили — попытка возвращается; получили — пауза действует", async () => {
+  const limit = createLinkLimit(60_000, 1);
+  const broken = fakeBot({ createChatInviteLink: async () => ({ ok: false, description: "x" }) });
+  await assert.rejects(link(tables(), broken.bot, {}, limit), /не дал ссылку/);
+  const t = tables();
+  assert.ok((await link(t, fakeBot().bot, {}, limit)).url);
+  await assert.rejects(link(t, fakeBot().bot, { fresh: true }, limit), /Повторите через/);
+});
+
+test("отказ в отзыве насовсем не запирает: новая ссылка выдаётся, прежняя остаётся в журнале", async () => {
+  const t = tables([own(6 * 60_000)]);
+  const { bot } = fakeBot({ revokeChatInviteLink: async () => ({ ok: false, description: "Bad Request: not enough rights" }) });
+  assert.equal((await link(t, bot)).url, "https://t.me/+new-kitchen");
+  assert.deepEqual(t.staff_telegram_actions.map((r) => r.detail), ["https://t.me/+own", "https://t.me/+new-kitchen"]);
 });
 
 test("очередь по ключу: следующая задача ждёт прежнюю, сбой не ломает очередь", async () => {

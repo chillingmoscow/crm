@@ -66,6 +66,22 @@ async function removeFromChat(chat: { chat_id: string; title: string }, userId: 
 }
 
 /**
+ * What a revoke run means for the removal. `pending`: Telegram did not answer — revoke
+ * again later. `left`: links refused for good; nothing to retry, but they may still work.
+ */
+export function linkRevokeOutcome({ kept, unconfirmed }: { kept: number; unconfirmed: number }) {
+  return { pending: unconfirmed > 0, left: unconfirmed > 0 ? 0 : kept };
+}
+
+/**
+ * While an invite link stayed alive after an earlier attempt the person may have rejoined,
+ * so finished chats are asked again (unconfirmed-unban markers are kept).
+ */
+export function journalForRemoval<T extends { result: string }>(journal: T[], recheck: boolean): T[] {
+  return recheck ? journal.filter(row => !FINAL.includes(row.result as RemovalResult)) : journal;
+}
+
+/**
  * Removes the person from each chat. Chats whose journal already says removed/absent
  * are not touched again. Without a bot or a valid Telegram ID nothing is proven, so the
  * result is "unconfirmed" — even with zero chats, the step must not pass silently. The
@@ -119,12 +135,13 @@ export function unconfirmedChats(outcomes: ChatOutcome[]) {
 }
 
 /** Message for the organization reports chat once the dismissal is complete. */
-export function terminationReport(name: string, outcomes: ChatOutcome[], writtenOff: number[], telegramId: string | null = null) {
+export function terminationReport(name: string, outcomes: ChatOutcome[], writtenOff: number[], telegramId: string | null = null, linksLeft = 0) {
   const bonus = writtenOff.reduce((a, b) => a + b, 0);
   return [
     `Сотрудник уволен: ${name}`,
     ...(telegramId ? [`Telegram ID: ${telegramId}`] : []),
     outcomes.length ? "Чаты:\n" + outcomes.map(o => "• " + line(o)).join("\n") : "Чаты: нет чатов организации",
+    ...(linksLeft > 0 ? [`Внимание: Telegram не дал отменить ссылки-приглашения (${linksLeft}) — по ним ещё можно войти. Проверьте участников чатов`] : []),
     // Only dismissals started before the write-off was removed can carry an amount.
     ...(bonus > 0 ? [`Списано бонусов: ${bonus.toLocaleString("ru-RU")}`] : []),
   ].join("\n");

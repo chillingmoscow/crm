@@ -7,14 +7,17 @@ import { buildQuickRestoBackOfficeOrigin, callQuickRestoBackOfficeData, callQuic
 import { loadTelegramBot } from '@/lib/integrations/telegram-bot';
 import { removalComplete } from '@/lib/integrations/telegram-membership';
 import { revokeStaffChatInvites } from './chat-invites-revoke';
+import { writeAuditEvent } from '@/lib/audit/write';
 import { markRemovedFromChat } from '@/lib/telegram-chats/check';
 import type { asLooseDb } from '@/lib/supabase/loose';
 import type { RemoteRow, TerminationSteps, TerminationTransport } from './termination-remote';
-import { ALL_CHATS, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
+import { ALL_CHATS, journalForRemoval, linkRevokeOutcome, removeFromTelegramChats, telegramStepApplies, terminationReport, unconfirmedChats, type ChatOutcome } from './termination-telegram';
 
 export type LooseAdmin = ReturnType<typeof asLooseDb>;
 /** Telegram failures carry their own text; they must not be rewritten as Quick Resto errors. */
 export class TelegramStepError extends Error {}
+/** Removed from the chats, but an invite link is not confirmed revoked yet. */
+export class InviteLinksPendingError extends TelegramStepError {}
 export const checked = <T>(r:{data:T|null;error:{message:string}|null}):T => {if(r.error)throw new Error(r.error.message);return r.data as T;};
 
 /** Quick Resto transport for removeStaffFromQuickResto. */
@@ -92,9 +95,20 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
  // person cannot join a chat right after being removed from it.
  // Telegram did not answer for some link: still remove from the chats, then fail so the job revokes again.
  let linksPending=false;
+ const recheck=!!job.steps.invite_links_pending;
  if(bot&&!job.steps.invite_links){
-  linksPending=(await revokeStaffChatInvites(db,bot,job.accountId,job.userId)).unconfirmed>0;
-  if(!linksPending){job.steps.invite_links=true;await save();}
+  const {pending,left}=linkRevokeOutcome(await revokeStaffChatInvites(db,bot,job.accountId,job.userId));
+  linksPending=pending;
+  if(pending)job.steps.invite_links_pending=true;
+  else{
+   // Processed, not necessarily revoked: refused links are counted and shown to the operator.
+   job.steps.invite_links=true;
+   if(left){
+    job.steps.invite_links_left=left;
+    await writeAuditEvent({accountId:job.accountId,userId:null,actionCode:'staff.chat_invites.not_revoked',entityType:'staff',entityId:job.userId,details:{count:left}});
+   }
+  }
+  await save();
  }
  const record=async(o:ChatOutcome)=>{checked(await db.from('staff_telegram_actions').upsert({account_id:job.accountId,user_id:job.userId,kind:'remove',
   event_key:job.eventKey,chat_id:o.chat_id,result:o.result,detail:o.detail,created_at:new Date().toISOString()},{onConflict:'account_id,event_key,chat_id'}));
@@ -102,11 +116,12 @@ export async function removeFromChatsJournaled(db:LooseAdmin,job:ChatRemovalJob,
   if(o.result==='removed'||o.result==='absent')await markRemovedFromChat(db,job.accountId,job.userId,o.chat_id,job.telegramId)
    .catch(e=>console.error('[telegram-chats] removal:',e instanceof Error?e.message:'unknown'));};
  const missing=async()=>{throw new Error('Telegram не настроен');};
- const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journal,transport:{
+ const outcomes=await removeFromTelegramChats({configured:!!bot,telegramId:job.telegramId,chats,previous:journalForRemoval(journal,recheck),transport:{
   getChatMember:bot?bot.getChatMember:missing,banChatMember:bot?bot.banChatMember:missing,unbanChatMember:bot?bot.unbanChatMember:missing,record,save}});
  if(!removalComplete(outcomes.map(o=>o.result)))
   throw new TelegramStepError('Не подтверждено исключение из чатов: '+unconfirmedChats(outcomes)+'. Повтор проверит только эти чаты');
- if(linksPending)throw new TelegramStepError('Из чатов убран, но отмену ссылок-приглашений Telegram не подтвердил. Повторите');
+ if(linksPending)throw new InviteLinksPendingError('Из чатов убран, но отмену ссылок-приглашений Telegram не подтвердил. Повторите');
+ delete job.steps.invite_links_pending;
  // A stale "all chats" marker from an earlier blocked attempt no longer describes the result.
  await clearAllChatsMarker();
 }
@@ -119,7 +134,7 @@ export async function reportRemoval(db:LooseAdmin,job:ChatRemovalJob,name:string
  const results=new Map(journal.map(r=>[r.chat_id,r]));
  const outcomes:ChatOutcome[]=chats.filter(c=>results.has(c.chat_id)).map(c=>({chat_id:c.chat_id,title:c.title,result:results.get(c.chat_id)!.result,detail:null}));
  const writtenOff=Object.entries(job.steps).filter(([k,v])=>k.startsWith('bonus_writeoff_')&&typeof v==='number').map(([,v])=>v as number);
- const sent=await bot.sendMessage(bot.reportsChatId,terminationReport(name,outcomes,writtenOff,job.telegramId));
+ const sent=await bot.sendMessage(bot.reportsChatId,terminationReport(name,outcomes,writtenOff,job.telegramId,Number(job.steps.invite_links_left??0)));
  if(!sent.ok)throw new TelegramStepError('Telegram не принял отчёт об увольнении. Повтор отправит только отчёт');
  return true;
 }

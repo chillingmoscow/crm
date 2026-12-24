@@ -5,6 +5,7 @@ import { classifyChatMember, type ChatRow, type MemberStatus } from "../integrat
 import { revokeStaffChatInvites } from "../people/chat-invites-revoke.ts";
 import { issueInviteLink } from "../people/invite-link.ts";
 import type { LooseDb } from "../supabase/loose.ts";
+import { loadBlockedChats } from "./blocks.ts";
 import { checkableTelegramId, expectedChats, loadMemberships, loadPeople } from "./check.ts";
 
 export type MyChat = {
@@ -14,6 +15,8 @@ export type MyChat = {
   status: MemberStatus | null;
   /** Последний определённый ответ Telegram. */
   confirmedAt: string | null;
+  /** Убрал управляющий: вернуться можно только по его приглашению. */
+  removed: boolean;
 };
 
 export type MyChats = {
@@ -48,10 +51,11 @@ async function readExpected(db: LooseDb, accountId: string, userId: string): Pro
 }
 
 export async function readMyChats(db: LooseDb, accountId: string, userId: string): Promise<MyChats> {
-  const [{ telegramId }, expected, rows] = await Promise.all([
+  const [{ telegramId }, expected, rows, blocked] = await Promise.all([
     readProfile(db, userId),
     readExpected(db, accountId, userId),
     loadMemberships(db, accountId, userId),
+    loadBlockedChats(db, accountId, userId),
   ]);
   const known = new Map(rows.map((r) => [r.chat_id, r]));
   return {
@@ -62,14 +66,15 @@ export async function readMyChats(db: LooseDb, accountId: string, userId: string
         title: c.title || c.chat_id,
         status: known.get(c.chat_id)?.status ?? null,
         confirmedAt: known.get(c.chat_id)?.confirmedAt ?? null,
+        removed: blocked.has(c.chat_id),
       }))
       .sort((a, b) => a.title.localeCompare(b.title, "ru")),
   };
 }
 
 /** Сколько чатов осталось: только точно «не состоит». */
-export function countToJoin(chats: { status: MemberStatus | null }[]): number {
-  return chats.filter((c) => c.status === "absent").length;
+export function countToJoin(chats: { status: MemberStatus | null; removed?: boolean }[]): number {
+  return chats.filter((c) => c.status === "absent" && !c.removed).length;
 }
 
 /** Сколько чатов осталось — для главной: пока ни одной строки «не состоит», остальное не читаем. */
@@ -86,6 +91,7 @@ export async function countAbsentExpected(db: LooseDb, accountId: string, userId
   return mine.telegramId ? countToJoin(mine.chats) : 0;
 }
 
+export const REMOVED = "Вас убрали из этого чата. Вернуться можно по приглашению управляющего";
 export const LINK_FAILED = "Telegram не дал ссылку. Попробуйте ещё раз или сообщите управляющему";
 /** Своя ссылка не старше этого открывается повторно; дальше — отзываем и выдаём новую. */
 const REUSE_MS = 5 * 60_000;
@@ -114,6 +120,7 @@ export async function myChatLink(
   if (!expected.some((c) => c.chat_id === chatId)) throw new Error("Этого чата нет среди ваших рабочих чатов");
   const rows = await loadMemberships(db, accountId, userId);
   if (rows.some((r) => r.chat_id === chatId && r.status === "member")) return { url: null, member: true };
+  if ((await loadBlockedChats(db, accountId, userId)).has(chatId)) throw new Error(REMOVED);
 
   if (!fresh) {
     const own = await db
@@ -135,7 +142,10 @@ export async function myChatLink(
   let given = false;
   try {
     // Telegram не ответил — не мешаем: ссылка одноразовая.
-    const inChat = await bot.getChatMember(chatId, Number(telegramId)).then(classifyChatMember, () => "unknown" as const);
+    const answer = await bot.getChatMember(chatId, Number(telegramId)).catch(() => null);
+    // Бан поставил админ прямо в Telegram: сами его не снимаем.
+    if (answer?.ok && answer.result?.status === "kicked") throw new Error(REMOVED);
+    const inChat = answer ? classifyChatMember(answer) : "unknown";
     if (inChat === "member") {
       const saved = await db.rpc("telegram_chat_membership_record", {
         p_account: accountId, p_person: userId, p_chat: chatId, p_status: "member", p_telegram_id: telegramId,
@@ -150,15 +160,17 @@ export async function myChatLink(
     let url: string;
     try {
       // Ключ на каждую выдачу свой: прежняя неотозванная ссылка не должна затираться.
-      url = await issueInviteLink(db, bot, { accountId, userId, chatId, name, telegramId, eventKey: `self:${userId}:${chatId}:${now}` });
+      url = await issueInviteLink(db, bot, { accountId, userId, chatId, name, telegramId, eventKey: `self:${userId}:${chatId}:${now}`, unban: false });
     } catch (error) {
       console.error("[telegram-chats] invite link:", error instanceof Error ? error.message : "unknown");
       throw new Error(LINK_FAILED);
     }
 
-    // Пока выдавали, человека могли уволить или сменить ему Telegram: уборка новую ссылку уже не увидит.
-    const [current, still] = await Promise.all([readProfile(db, userId), readExpected(db, accountId, userId)]);
-    if (current.telegramId !== telegramId || !still.some((c) => c.chat_id === chatId)) {
+    // Пока выдавали, человека могли убрать, уволить или сменить ему Telegram: уборка новую ссылку уже не увидит.
+    const [current, still, blocked] = await Promise.all([
+      readProfile(db, userId), readExpected(db, accountId, userId), loadBlockedChats(db, accountId, userId),
+    ]);
+    if (current.telegramId !== telegramId || !still.some((c) => c.chat_id === chatId) || blocked.has(chatId)) {
       await revokeStaffChatInvites(db, bot, accountId, userId, chatId);
       throw new Error("Пока готовили ссылку, ваши данные изменились. Обновите страницу");
     }

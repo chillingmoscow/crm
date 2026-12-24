@@ -148,12 +148,16 @@ function ChatItem({ chat, url, busy, disabled, onOpen }: {
   onOpen: (fresh: boolean) => void;
 }) {
   const member = chat.status === "member";
+  const removed = !member && chat.removed;
   return (
     <li className="flex flex-col gap-1.5 py-3 first:pt-0">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="break-words text-sm font-medium">{chat.title}</p>
-          {!member && chat.status !== "absent" && (
+          {removed && (
+            <p className="text-xs text-muted-foreground">Вас убрали из чата. Вернуться можно по приглашению управляющего</p>
+          )}
+          {!member && !removed && chat.status !== "absent" && (
             <p className="text-xs text-muted-foreground">
               {chat.status === "unknown" ? "Не удалось проверить" : "Ещё не проверяли"}
             </p>
@@ -164,14 +168,14 @@ function ChatItem({ chat, url, busy, disabled, onOpen }: {
             <Check className="size-4" aria-hidden />
             вы в чате
           </span>
-        ) : (
+        ) : removed ? null : (
           <Button type="button" size="sm" className="shrink-0" disabled={disabled} onClick={() => onOpen(false)}>
             {busy && <Loader2 className="size-3.5 animate-spin" />}
             Вступить
           </Button>
         )}
       </div>
-      {!member && url && (
+      {!member && !removed && url && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
           <a href={url} target="_blank" rel="noopener noreferrer" className="touch-target inline-flex items-center gap-1 text-brand hover:underline">
             <ExternalLink className="size-3.5" aria-hidden />

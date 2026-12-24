@@ -7,9 +7,12 @@ type Row = Record<string, unknown>;
 function fakeDb(tables: Record<string, Row[]>) {
   const from = (t: string) => {
     let rows = tables[t] ?? (tables[t] = []);
+    let deleting = false;
     const q: Record<string, unknown> = {
       select: () => q,
       order: () => q,
+      // Единственное удаление здесь — снятие запрета в telegram_chat_blocks.
+      delete: () => { if (t !== "telegram_chat_blocks") throw new Error(`удаление из ${t}`); deleting = true; return q; },
       eq: (c: string, v: unknown) => { rows = rows.filter(r => r[c] === v); return q; },
       is: (c: string, v: unknown) => { rows = rows.filter(r => (r[c] ?? null) === v); return q; },
       maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
@@ -19,7 +22,10 @@ function fakeDb(tables: Record<string, Row[]>) {
         if (i >= 0) store[i] = { ...store[i], ...v }; else store.push(v);
         return q;
       },
-      then: (res: (v: unknown) => unknown) => res({ data: rows, error: null }),
+      then: (res: (v: unknown) => unknown) => {
+        if (deleting) tables[t] = tables[t].filter(r => !rows.includes(r));
+        return res({ data: rows, error: null });
+      },
     };
     return q;
   };
@@ -116,4 +122,12 @@ test("without a Telegram ID nothing is unbanned and the message explains the exp
   await runChatInvites(fakeDb(tables), bot, args);
   assert.deepEqual(order, ["link:c1"]);
   assert.match(calls.messages[0].text, /Telegram ID в карточке не указан/);
+});
+
+test("приглашение снимает запрет только в тех чатах, где ссылка выдана", async () => {
+  const block = (chat_id: string) => ({ account_id: "a", person_id: "u", chat_id });
+  const tables = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], staff_telegram_actions: [] as Row[],
+    telegram_chat_blocks: [block("c1"), block("c2")] as Row[] };
+  await runChatInvites(fakeDb(tables), fakeBot(["c2"]).bot, { ...args, allowPartial: true });
+  assert.deepEqual(tables.telegram_chat_blocks.map(r => r.chat_id), ["c2"]);
 });

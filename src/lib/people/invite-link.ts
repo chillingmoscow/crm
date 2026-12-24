@@ -17,14 +17,17 @@ export async function recordInvite(
  * invite: Telegram answers "the link has expired". Bans are left by the old
  * Glide/n8n dismissals and by hand, so lift them first (only_if_banned: a member
  * or a stranger is not touched). Without a numeric Telegram ID there is nobody
- * to unban.
+ * to unban. Self-service never lifts a ban: only an invitation sent by a manager
+ * (or at hiring) brings a removed person back.
  */
 export async function issueInviteLink(
   db: LooseDb,
   bot: Pick<TelegramBot, "unbanChatMember" | "createChatInviteLink">,
-  a: { accountId: string; userId: string; chatId: string; name: string; telegramId: string | null; eventKey: string },
+  a: { accountId: string; userId: string; chatId: string; name: string; telegramId: string | null; eventKey: string;
+    /** `false` — ссылку берёт сам сотрудник: бан в чате остаётся. */
+    unban?: boolean },
 ): Promise<string> {
-  if (a.telegramId && /^\d{1,15}$/.test(a.telegramId)) {
+  if (a.unban !== false && a.telegramId && /^\d{1,15}$/.test(a.telegramId)) {
     const unban = await bot.unbanChatMember(a.chatId, Number(a.telegramId));
     if (!unban.ok) throw new Error(`Не удалось снять блокировку в чате: ${unban.description ?? "Telegram не ответил"}`);
   }

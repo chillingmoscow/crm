@@ -85,6 +85,13 @@ begin
   select count(*) into n from public.telegram_chat_memberships where person_id = p and chat_id = '-542';
   assert n = 1, 'очистка пробелов в ID стёрла строки';
 
+  -- Запрет управляющего переживает смену Telegram ID.
+  insert into public.telegram_chats(account_id, chat_id) values (a, '-543');
+  insert into public.telegram_chat_blocks(account_id, person_id, chat_id) values (a, p, '-543');
+  update public.profiles set telegram_id = '5410009' where id = p;
+  select count(*) into n from public.telegram_chat_blocks where person_id = p;
+  assert n = 1, 'смена ID стёрла запрет';
+
   raise notice 'telegram_chat_memberships: ok';
 end $$;
 

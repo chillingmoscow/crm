@@ -107,11 +107,11 @@ test("из нескольких своих ссылок открывается �
   assert.equal((await link(tables([own(4 * 60_000), newer]), bot)).url, "https://t.me/+newer");
 });
 
-test("старая своя или чужая ссылка не переиспользуется: отзыв, снятие блокировки, новая", async () => {
+test("старая своя или чужая ссылка не переиспользуется: отзыв и новая, бан не снимается", async () => {
   const t = tables([own(6 * 60_000), invite("1", "kitchen", "https://t.me/+hire"), invite("2", "team", "https://t.me/+team")]);
   const { bot, calls } = fakeBot();
   assert.equal((await link(t, bot)).url, "https://t.me/+new-kitchen");
-  assert.deepEqual(calls, ["revoke kitchen https://t.me/+own", "revoke kitchen https://t.me/+hire", "unban kitchen 100", "create kitchen"]);
+  assert.deepEqual(calls, ["revoke kitchen https://t.me/+own", "revoke kitchen https://t.me/+hire", "create kitchen"]);
   assert.deepEqual(t.staff_telegram_actions.map((r) => r.detail), ["https://t.me/+team", "https://t.me/+new-kitchen"]);
 });
 
@@ -230,4 +230,34 @@ test("очередь по ключу: следующая задача ждёт �
   await assert.rejects(first);
   await second;
   assert.deepEqual(log, ["1", "2"]);
+});
+
+test("убранный управляющим не видит кнопки, не считается и ссылку не получает", async () => {
+  const t = tables([own(60_000)]);
+  t.telegram_chat_blocks = [{ account_id: "a", person_id: "u", chat_id: "kitchen" }];
+  const mine = await readMyChats(fakeDb(t), "a", "u");
+  assert.deepEqual(mine.chats.filter((c) => c.removed).map((c) => c.chatId), ["kitchen"]);
+  assert.equal(countToJoin(mine.chats), 0);
+  const { bot, calls } = fakeBot();
+  await assert.rejects(link(t, bot), /убрали/);
+  await assert.rejects(link(t, bot, { fresh: true }), /убрали/);
+  assert.deepEqual(calls, []);
+});
+
+test("убрали, пока выдавали ссылку, — она отзывается", async () => {
+  const t = tables();
+  const { bot, calls } = fakeBot({
+    createChatInviteLink: async () => {
+      t.telegram_chat_blocks = [{ account_id: "a", person_id: "u", chat_id: "kitchen" }];
+      return { ok: true, result: { invite_link: "https://t.me/+late" } };
+    },
+  });
+  await assert.rejects(link(t, bot), /изменились/);
+  assert.ok(calls.includes("revoke kitchen https://t.me/+late"));
+});
+
+test("бан, поставленный в самом Telegram, сам сотрудник не снимает", async () => {
+  const { bot, calls } = fakeBot({ getChatMember: async () => ({ ok: true, result: { status: "kicked" } }) });
+  await assert.rejects(link(tables(), bot), /убрали/);
+  assert.deepEqual(calls, []);
 });

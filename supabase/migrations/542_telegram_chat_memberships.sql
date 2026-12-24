@@ -27,6 +27,24 @@ alter table public.telegram_chat_memberships enable row level security;
 revoke all on public.telegram_chat_memberships from public, anon, authenticated;
 grant all on public.telegram_chat_memberships to service_role;
 
+-- Убранные управляющим: сам сотрудник в такой чат ссылку не получает, пока ему
+-- снова не отправят приглашение. Наше исключение сразу снимает бан в Telegram,
+-- поэтому помним о нём здесь. При смене Telegram ID не очищается.
+create table public.telegram_chat_blocks (
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  person_id uuid not null,
+  chat_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (account_id, person_id, chat_id),
+  foreign key (account_id, chat_id) references public.telegram_chats(account_id, chat_id)
+    on delete cascade on update cascade
+);
+create index telegram_chat_blocks_chat on public.telegram_chat_blocks (account_id, chat_id);
+
+alter table public.telegram_chat_blocks enable row level security;
+revoke all on public.telegram_chat_blocks from public, anon, authenticated;
+grant all on public.telegram_chat_blocks to service_role;
+
 -- Пробелы по краям ID — тот же набор, что режет trim() в приложении: иначе ID с
 -- неразрывным пробелом приложение проверяет, а база не записывает.
 create or replace function private.telegram_id_trim(p_value text)
@@ -155,6 +173,16 @@ declare
   role_name text;
   privilege text;
 begin
+  foreach privilege in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] loop
+    foreach role_name in array array['anon', 'authenticated'] loop
+      if has_table_privilege(role_name, 'public.telegram_chat_blocks', privilege) then
+        raise exception 'Права на telegram_chat_blocks не отозваны у %: %', role_name, privilege;
+      end if;
+    end loop;
+    if not has_table_privilege('service_role', 'public.telegram_chat_blocks', privilege) then
+      raise exception 'У service_role нет права % на telegram_chat_blocks', privilege;
+    end if;
+  end loop;
   foreach privilege in array array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] loop
     foreach role_name in array array['anon', 'authenticated'] loop
       if has_table_privilege(role_name, 'public.telegram_chat_memberships', privilege) then

@@ -7,6 +7,7 @@ import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -134,6 +135,8 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
     const steps: Record<string, boolean | number> = {};
     // Из чатов убран, а отзыв ссылки не подтверждён: исключение всё равно в журнал, повтор — после.
     let linksPending: Error | null = null;
+    // Запрет — до исключения: пока бот убирает, сотрудник не должен взять новую ссылку.
+    await blockRemovedPerson(db, accountId, userId, id);
     try {
       await removeFromChatsJournaled(
         db,

@@ -2,6 +2,7 @@ import type { LooseDb } from "../supabase/loose.ts";
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
 import { chatsForRole, type ChatRow } from "../integrations/telegram-membership.ts";
 import { buildInviteMessage, MESSAGE_MARKER, type InviteLink } from "./chat-invites-message.ts";
+import { unblockChat } from "../telegram-chats/blocks.ts";
 import { issueInviteLink, recordInvite } from "./invite-link.ts";
 import { normalizeTelegramId } from "./telegram-id.ts";
 
@@ -59,10 +60,17 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   for (const chat of chats) {
     const title = chat.title || chat.chat_id;
     const existing = prior.get(chat.chat_id);
-    if (existing?.result === "invited" && existing.detail) { links.push({ title, url: existing.detail }); continue; }
     try {
-      // Снимает старую блокировку и пишет ссылку в журнал.
-      links.push({ title, url: await issueInviteLink(db, bot, { accountId, userId, chatId: chat.chat_id, name, telegramId, eventKey }) });
+      if (existing?.result === "invited" && existing.detail) {
+        await unblockChat(db, accountId, userId, chat.chat_id);
+        links.push({ title, url: existing.detail });
+        continue;
+      }
+      // Снимает бан в Telegram и пишет ссылку в журнал.
+      const url = await issueInviteLink(db, bot, { accountId, userId, chatId: chat.chat_id, name, telegramId, eventKey });
+      // Приглашение выдано — снимаем и наш запрет; не раньше, иначе при сбое человек вернётся сам.
+      await unblockChat(db, accountId, userId, chat.chat_id);
+      links.push({ title, url });
     } catch (e) {
       const detail = e instanceof Error ? e.message.slice(0, 300) : "Ошибка Telegram";
       await record(chat.chat_id, "error", detail).catch(() => undefined);

@@ -60,6 +60,12 @@ test("вернули человека — скрытые у него чаты о
   assert.deepEqual([...(await loadIgnores(db, "org"))], [blockKey("p1", "bar")]);
 });
 
+test("вернули один чат (его и снимает «Пригласить») — «не следить» и другие чаты остаются", async () => {
+  const db = fakeDb([row("org", "p1", WHOLE_PERSON), row("org", "p1", "bar"), row("org", "p1", "hall"), row("org", "p2", "bar")]);
+  assert.equal(await setIgnored(db, bar, false), true);
+  assert.deepEqual([...(await loadIgnores(db, "org"))], [blockKey("p1", WHOLE_PERSON), blockKey("p1", "hall"), blockKey("p2", "bar")]);
+});
+
 test("скрыт чат или человек целиком; читается одна организация, один человек и дальше первой тысячи", async () => {
   const hidden = new Set([blockKey("p1", "bar"), blockKey("p2", WHOLE_PERSON)]);
   assert.deepEqual([isIgnored(hidden, "p1", "bar"), isIgnored(hidden, "p1", "hall"), isIgnored(hidden, "p2", "hall")], [true, false, true]);

@@ -97,8 +97,7 @@ function Notes({ notes }: { notes: string[] }) {
 /** Что стоит в столбцах: сами расхождения, а в «Скрытых» — то, что можно вернуть. */
 function columnsOf({ summary: s }: ChatPersonView, show: Show): { missing: ChatStatus[]; extra: ChatStatus[] } {
   if (show !== "hidden") return s;
-  const isExtra = (c: ChatStatus) => !c.expected && c.state === "member";
-  return { missing: s.hidden.filter((c) => !isExtra(c)), extra: s.hidden.filter(isExtra) };
+  return { missing: s.hidden.filter((c) => !c.extra), extra: s.hidden.filter((c) => c.extra) };
 }
 
 /**
@@ -112,7 +111,7 @@ function ChatList({ person, chats, restore, busy, onChange }: { person: ChatPers
       {chats.map((chat) => {
         const label = restore ? "Вернуть в список" : "Скрыть из списка";
         // Скрытое могло измениться: человек вступил или чат больше не его должности.
-        const now = restore && chat.state !== "absent" && (chat.expected || chat.state !== "member") ? chatStateLabel(chat) : null;
+        const now = restore && chat.state !== "absent" && !chat.extra ? chatStateLabel(chat) : null;
         return (
           <li key={chat.chatId} className="flex min-w-0 max-w-full items-center gap-1 [@media(pointer:coarse)]:min-h-11">
             <span className="min-w-0 break-words">

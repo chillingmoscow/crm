@@ -3,7 +3,7 @@ import test from "node:test";
 import { withPendingLinks, type ChatStatus } from "./summary.ts";
 
 const chat = (chat_id: string, archived_at: string | null = null) => ({ chat_id, title: chat_id, invite: true, role_ids: [], archived_at });
-const status = (chatId: string): ChatStatus => ({ chatId, title: chatId, expected: true, state: "absent", confirmedAt: null });
+const status = (chatId: string): ChatStatus => ({ chatId, title: chatId, expected: true, extra: false, state: "absent", confirmedAt: null });
 
 test("чат с запретом и неотозванной ссылкой не пропадает из карточки", () => {
   const list = withPendingLinks(

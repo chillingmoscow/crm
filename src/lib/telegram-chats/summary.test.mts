@@ -112,10 +112,18 @@ test("recheck report: a recent absent mark that was not asked again is not «all
   assert.equal(recheckReport([person()], chats, [row("a", "absent", 0)], old, NOW), null);
 });
 
-test("у должностей нет ни одного чата — лишних не бывает, и без Telegram ID человек в порядке", () => {
+test("карточка: у должностей нет чатов — чаты, где человек состоит, видны с «состоит», а не «лишний»", () => {
+  const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] }), chat("Общий", { invite: false })];
+  const rows = [row("Кухня", "member"), row("Зал", "absent"), row("Общий", "member")];
+  const label = (roleIds: string[]) => chatStatuses(person({ roleIds }), chats, rows).map((c) => [c.title, chatStateLabel(c), c.extra]);
+  assert.deepEqual(label(["owner"]), [["Кухня", "состоит", false]]);
+  assert.deepEqual(label(["waiter"]), [["Зал", "не состоит", false], ["Кухня", "лишний", true]]);
+});
+
+test("у должностей нет ни одного чата — в расхождениях лишних не бывает, и без Telegram ID человек в порядке", () => {
   const chats = [chat("Кухня", { role_ids: ["chef"] }), chat("Зал", { role_ids: ["waiter"] })];
-  assert.deepEqual(chatStatuses(person({ roleIds: ["owner"] }), chats, [row("Кухня", "member"), row("Зал", "member")]), []);
-  assert.equal(hasDiscrepancy(chatSummary(person({ roleIds: ["owner"] }), chats, [row("Кухня", "member")])), false);
+  const owner = chatSummary(person({ roleIds: ["owner"] }), chats, [row("Кухня", "member"), row("Зал", "member")]);
+  assert.deepEqual([lists(owner), hasDiscrepancy(owner)], [[[], [], []], false]);
   const noId = chatSummary(person({ roleIds: ["owner"], telegramId: null }), chats, []);
   assert.deepEqual([noId.blocked, noId.noId, hasDiscrepancy(noId)], ["no-id", false, false]);
   // Одной из должностей чат положен — остальные снова лишние.

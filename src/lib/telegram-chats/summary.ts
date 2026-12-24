@@ -13,6 +13,8 @@ export type ChatStatus = {
   chatId: string;
   title: string;
   expected: boolean;
+  /** Состоит в чате не своей должности. Должностям не положен ни один чат (владелец) — лишних нет. */
+  extra: boolean;
   state: ChatState;
   confirmedAt: string | null;
   /** Убран управляющим, а ссылка-приглашение в этот чат не отменена. */
@@ -49,18 +51,18 @@ export type ChatSummary = {
 const oldest = (dates: (string | null)[]) =>
   dates.reduce<string | null>((at, d) => (d && (!at || Date.parse(d) < Date.parse(at)) ? d : at), null);
 
-const toStatus = (chat: ChatRow, row: MembershipRow | undefined, expected: boolean): ChatStatus => ({
+const toStatus = (chat: ChatRow, row: MembershipRow | undefined, expected: ReadonlySet<string>): ChatStatus => ({
   chatId: chat.chat_id,
   title: chat.title || chat.chat_id,
-  expected,
+  expected: expected.has(chat.chat_id),
+  extra: expected.size > 0 && !expected.has(chat.chat_id) && chat.invite && row?.status === "member",
   state: row?.status ?? "unchecked",
   confirmedAt: row?.confirmedAt ?? null,
 });
 
 /**
- * Положенные чаты и те, где человек состоит лишним; архивные не в счёт. Чат без
+ * Положенные чаты и другие, где человек состоит; архивные не в счёт. Чат без
  * приглашений по должностям не настроен — он не бывает ни положенным, ни лишним.
- * Должностям человека не положен ни один чат (владелец) — лишних у него нет.
  */
 export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: MembershipRow[]): ChatStatus[] {
   if (!checkableTelegramId(person.telegramId)) return [];
@@ -69,8 +71,8 @@ export function chatStatuses(person: CheckPerson, chats: ChatRow[], rows: Member
   const known = new Map(rows.filter((r) => r.person_id === person.personId).map((r) => [r.chat_id, r]));
   const open = new Set(live.filter((c) => !c.invite).map((c) => c.chat_id));
   return live
-    .map((c) => toStatus(c, known.get(c.chat_id), expected.has(c.chat_id)))
-    .filter((c) => c.expected || (expected.size > 0 && c.state === "member" && !open.has(c.chatId)))
+    .map((c) => toStatus(c, known.get(c.chat_id), expected))
+    .filter((c) => c.expected || (c.state === "member" && !open.has(c.chatId)))
     .sort((a, b) => a.title.localeCompare(b.title, "ru"));
 }
 
@@ -95,6 +97,7 @@ export function withPendingLinks(
       chatId: c.chat_id,
       title: c.title || c.chat_id,
       expected: false,
+      extra: false,
       state: known.get(c.chat_id)?.status ?? ("absent" as const),
       confirmedAt: known.get(c.chat_id)?.confirmedAt ?? null,
     }));
@@ -126,13 +129,13 @@ export function chatSummary(person: CheckPerson, chats: ChatRow[], rows: Members
     : live.map((c) => mine.get(c.chat_id)?.confirmedAt ?? null);
   return {
     missing: watched.filter((c) => c.expected && isMissing({ state: c.state, removed: removed(c.chatId), hidden: false })),
-    extra: watched.filter((c) => !c.expected),
+    extra: watched.filter((c) => c.extra),
     noId: blocked !== null && [...expected].some((id) => !hidden(id) && !removed(id)),
     unknown: watched.filter((c) => c.expected && (c.state === "unknown" || c.state === "unchecked")),
     removed: watched.filter((c) => c.expected && c.state === "absent" && removed(c.chatId)),
     hidden: live
       .filter((c) => marks.hidden.has(blockKey(person.personId, c.chat_id)))
-      .map((c) => toStatus(c, mine.get(c.chat_id), expected.has(c.chat_id)))
+      .map((c) => toStatus(c, mine.get(c.chat_id), expected))
       .sort((a, b) => a.title.localeCompare(b.title, "ru")),
     ignored: marks.hidden.has(blockKey(person.personId, WHOLE_PERSON)),
     blocked,
@@ -149,8 +152,8 @@ export function hasHidden(s: ChatSummary): boolean {
   return s.ignored || s.hidden.length > 0;
 }
 
-export function chatStateLabel(c: Pick<ChatStatus, "expected" | "state">): string {
-  if (c.state === "member") return c.expected ? "состоит" : "лишний";
+export function chatStateLabel(c: Pick<ChatStatus, "extra" | "state">): string {
+  if (c.state === "member") return c.extra ? "лишний" : "состоит";
   if (c.state === "absent") return "не состоит";
   return c.state === "unknown" ? "не проверить" : "ещё не проверяли";
 }

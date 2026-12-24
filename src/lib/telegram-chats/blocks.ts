@@ -38,10 +38,13 @@ export async function recordBans(
   if (!/^\d{1,15}$/.test(telegramId.trim())) return;
   const chats = await db.from<{ chat_id: string }[]>("telegram_chats").select("chat_id").eq("account_id", accountId);
   if (chats.error) throw new Error(chats.error.message);
-  for (const { chat_id } of chats.data ?? []) {
+  // Разом и порознь: молчание по одному чату не теряет баны в остальных.
+  const results = await Promise.allSettled((chats.data ?? []).map(async ({ chat_id }) => {
     const answer = await bot.getChatMember(chat_id, Number(telegramId));
     if (answer.ok && answer.result?.status === "kicked") await blockBannedChat(db, accountId, personId, chat_id);
-  }
+  }));
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /**

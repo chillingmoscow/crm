@@ -297,7 +297,8 @@ Content-Type: application/json; charset=utf-8
 Проверено 2026-12-23, тестовая накладная «ПРОБА-SHEERLY»: создана непроведённой с двумя
 строками, отмечена оплаченной, отметка снята, удалена. Проверено 2026-12-24, вторая накладная от имени
 приложения: создана, проведена, проведение отменено, удалена; остаток склада вернулся, суммы и НДС
-сошлись до копейки. **Не проверено**: отметка оплаты у проведённой накладной. Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
+сошлись до копейки. Третья накладная 2026-12-24: проведена, отмечена оплаченной, отметка снята, проведение
+отменено, удалена (см. «Отметка оплаты» ниже). Класс — `ru.edgex.quickresto.modules.warehouse.documents.incoming.IncomingInvoice`
 (далее `…IncomingInvoice`), строки — `…documents.items.common.InvoiceItem`. Общие query записи — те же,
 что у списания.
 
@@ -308,7 +309,7 @@ Content-Type: application/json; charset=utf-8
 | Добавить строку | `warehouse.documents.items.incoming/create` | POST | query `ownerContextId`, `ownerContextClassName=…IncomingInvoice` + общие. Тело: `product`, `measureUnit`, `actualAmount`, `effectiveAmount:0`, `vat` (объект ставки с `className`), цена и суммы — см. ниже |
 | Прочитать | `…incoming/read` и `warehouse.documents.items.incoming/select` | GET | шапка без строк; строки — `{ds:[{object}]}` |
 | Найти по метке | `…incoming/select?mode=previous30Days…`, публичный `list` | GET | `comment` отдают оба; фильтр `list` по `documentNumber` работает; удалённой накладной нет ни там, ни там |
-| Отметить оплату | `…incoming/update` | POST | тело — свежий `read` + `paid:true`, `paymentDate` (мс), `transactionAccount:{id,className:…finances.tranaccounts.TranAccount}`, `original_entity_sent`. Снять — `paid:false`, `paymentDate:null`, `transactionAccount:null`. На непроведённой работает, дата сохраняется точно, строки не тронуты, остаток счёта не изменился |
+| Отметить оплату | `…incoming/update` | POST | тело — свежий `read` + `paid:true`, `paymentDate` (мс), `transactionAccount:{id,className:…finances.tranaccounts.TranAccount}`, `original_entity_sent`. Снять — `paid:false`, `paymentDate:null`, `transactionAccount:null`. Работает и на непроведённой, и на проведённой: дата сохраняется точно, строки, суммы и остатки склада не тронуты |
 | Удалить | `…incoming/remove` | **DELETE с телом** | `mode=previous30Days`, `contextModule=warehouse.documents.items.incoming`, тело — свежий `read`; удаление мягкое |
 
 **Деньги строки.** Присланный `fixedTotalSum` сохраняется: при цене 33,33 × 3 = 99,99 и присланных
@@ -324,6 +325,13 @@ Content-Type: application/json; charset=utf-8
 накладная показывает «Проверяем», исход выясняет карточка или общий тик через две минуты. Счета —
 публичный `list` модуля `finances.tranaccounts` (`…finances.tranaccounts.TranAccount`), название в `name`,
 зеркало — `stock_payment_accounts`.
+
+**Баланс счёта.** Отметка у проведённой накладной сразу уменьшает `balance` счёта на её сумму (без
+округления строк: 22,346 вместо 22,35). Снятие отметки, отмена проведения и удаление его **не
+возвращают** (проверено 2026-12-24, через минуту баланс прежний). На непроведённой баланс не менялся.
+Тело снятия у нас то же, что у самого Quick Resto: его `view.js` (`clearPaymentInfo`) перед сохранением
+тоже обнуляет `paymentDate` и `transactionAccount`; снятие в его интерфейсе мы не пробовали. В
+`finances.transactions` оплата накладной не видна: там только ручные корректировки.
 
 **Справочники** (публичный `list` и back-office `select`): `core.dictionaries.vat` (`…vat.Vat`) — 0, 5, 10,
 20 и 22 %, все `priceIncludesVat`; отдельной записи «Без НДС» нет, это 0 % (`id` 1).

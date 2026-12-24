@@ -248,6 +248,7 @@ export function PaidMark({
         description={[data.providerName, formatCents(data.amountCents)].filter(Boolean).join(", ")}
         consequences={[
           { text: "В Quick Resto накладная снова станет неоплаченной, дата и счёт сотрутся", kind: "remove" },
+          { text: "Баланс счёта в Quick Resto не восстановится: списанная сумма туда не вернётся", kind: "keep" },
           { text: "Расход в Adesk, если он уже появился, останется: уберите его там сами", kind: "keep" },
           { text: "Если потом изменить сумму, в Adesk она не попадёт", kind: "info" },
         ]}

@@ -46,7 +46,7 @@ export function relinkWarning({ old, oldStays, chatsFailed, linksFailed }: {
   if (oldStays === "not_numeric")
     parts.push(`Прежний аккаунт (${old}) остался в рабочих чатах: он записан не числовым ID, бот не смог его найти.`);
   if (chatsFailed) parts.push(`Прежний аккаунт (ID ${old}) убран не из всех рабочих чатов.`);
-  if (linksFailed) parts.push("Старые ссылки в рабочие чаты не отменены, или отменены не все: по ним ещё можно войти.");
+  if (linksFailed) parts.push("Старые ссылки в рабочие чаты не отменены, или отменены не все: возможно, по ним ещё можно войти.");
   return parts.length ? `${parts.join(" ")} Сообщите об этом управляющему` : null;
 }
 

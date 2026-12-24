@@ -346,3 +346,25 @@ test("repeated manager rechecks reach zero: nothing attempted is taken again", a
   assert.equal(new Set(f.calls).size, 35);
   assert.equal(f.calls.length, 35);
 });
+
+test("a fresh absent or unknown pair is asked again, after everything else; a fresh member is not", () => {
+  const chats = [chat("absent"), chat("unknown"), chat("member"), chat("extra", { role_ids: ["bar"] })];
+  const minute = 60_000;
+  const rows = [row("absent", "absent", minute), row("unknown", "unknown", 2 * minute), row("member", "member", minute), row("extra", "absent", HOUR)];
+  const opts = { expectedFirst: true, skipAttemptedMs: 10 * minute };
+  assert.deepEqual(ids(dueChecks([person("p1")], chats, rows, NOW, 30, true, opts)), ["extra", "unknown", "absent"]);
+  assert.deepEqual(ids(dueChecks([person("p1")], chats, rows, NOW, 1, true, opts)), ["extra"]);
+});
+
+test("Too Many Requests ends the pass like an outage", async () => {
+  const limited = async () => ({ ok: false, description: "Too Many Requests: retry after 30" });
+  const t = tables({ telegram_chats: [chatRow("org", "a"), chatRow("org", "b")] });
+  const f = fakeBot(limited);
+  assert.deepEqual(await run(t, f.bot), { checked: 1 });
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(memberships(t), ["u1:a:unknown"]);
+  const own = fakeBot(member);
+  (own.bot as { getOwnMembership: () => Promise<unknown> }).getOwnMembership = limited;
+  assert.deepEqual(await run(tables(), own.bot), { checked: 1 });
+  assert.equal(own.calls.length, 0);
+});

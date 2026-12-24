@@ -79,8 +79,8 @@ test("statuses list expected chats and extra memberships, sorted by title", () =
 });
 
 test("recheck report: silent when every pair got a definite answer recently", () => {
-  assert.equal(recheckReport([person()], [chat("Бар")], [row("Бар", "member", 1)], NOW), null);
-  assert.equal(recheckReport([person({ telegramId: null })], [chat("Бар")], [], NOW), null);
+  assert.equal(recheckReport([person()], [chat("Бар")], [row("Бар", "member", 1)], [], NOW), null);
+  assert.equal(recheckReport([person({ telegramId: null })], [chat("Бар")], [], [], NOW), null);
 });
 
 test("recheck report: pairs that were not asked, and pairs without an answer", () => {
@@ -88,7 +88,17 @@ test("recheck report: pairs that were not asked, and pairs without an answer", (
   const rows = [row("a", "member", 60), row("b", "member", 1, { confirmedAt: at(60) })];
   assert.equal(
     // Числа отделены неразрывным пробелом.
-    recheckReport([person()], chats, rows, NOW)?.replaceAll("\u00a0", " "),
+    recheckReport([person()], chats, rows, [], NOW)?.replaceAll("\u00a0", " "),
     "Проверено не всё: осталось 2 проверки — нажмите ещё раз через минуту. Telegram не дал ответа на 1 проверку, прежние отметки остались",
   );
+});
+
+test("recheck report: a recent absent mark that was not asked again is not «all checked»", () => {
+  const chats = [chat("a")];
+  const old = [row("a", "absent", 2)];
+  assert.equal(
+    recheckReport([person()], chats, old, old, NOW)?.replaceAll("\u00a0", " "),
+    "Недавние отметки заново не спрашивали: 1 проверка моложе 10 минут",
+  );
+  assert.equal(recheckReport([person()], chats, [row("a", "absent", 0)], old, NOW), null);
 });

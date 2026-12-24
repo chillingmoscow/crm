@@ -26,6 +26,7 @@ export async function recheckStaffChats() {
     const wait = limit.take(accountId);
     if (wait) return view(`Только что проверяли. Повторить можно через ${wait} с`);
 
+    const before = board.rows;
     try {
       const run = processChatChecks({
         accountId,
@@ -43,6 +44,6 @@ export async function recheckStaffChats() {
       throw error;
     }
     board = await readVenueBoard(db, accountId, venueId);
-    return view(recheckReport(board.people, board.chats, board.rows, Date.now()) ?? "Проверили всех");
+    return view(recheckReport(board.people, board.chats, board.rows, before, Date.now()) ?? "Проверили всех");
   }, "Не удалось проверить чаты");
 }

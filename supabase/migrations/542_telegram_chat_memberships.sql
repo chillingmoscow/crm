@@ -27,6 +27,18 @@ alter table public.telegram_chat_memberships enable row level security;
 revoke all on public.telegram_chat_memberships from public, anon, authenticated;
 grant all on public.telegram_chat_memberships to service_role;
 
+-- Пробелы по краям ID — тот же набор, что режет trim() в приложении: иначе ID с
+-- неразрывным пробелом приложение проверяет, а база не записывает.
+create or replace function private.telegram_id_trim(p_value text)
+returns text
+language sql
+immutable
+set search_path = public, pg_catalog
+as $$
+  select btrim(p_value, E' \t\n\u000B\f\r\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF')
+$$;
+revoke all on function private.telegram_id_trim(text) from public, anon, authenticated;
+
 -- TG_ARGV[0] — колонка строки с идентификатором человека.
 create or replace function private.telegram_chat_memberships_reset()
 returns trigger
@@ -35,7 +47,7 @@ security definer
 set search_path = public, pg_catalog
 as $$
 begin
-  if nullif(btrim(new.telegram_id), '') is distinct from nullif(btrim(old.telegram_id), '') then
+  if nullif(private.telegram_id_trim(new.telegram_id), '') is distinct from nullif(private.telegram_id_trim(old.telegram_id), '') then
     delete from public.telegram_chat_memberships
     where person_id = (to_jsonb(new) ->> tg_argv[0])::uuid;
   end if;
@@ -83,14 +95,14 @@ set search_path = public, pg_catalog
 as $$
 begin
   perform 1 from public.profiles p
-    where p.id = p_person and btrim(p.telegram_id, E' \t\r\n') = p_telegram_id
+    where p.id = p_person and private.telegram_id_trim(p.telegram_id) = p_telegram_id
     for share;
   if not found then
     perform 1
       from public.payroll_casual_contacts c
       join public.payroll_employees e on e.id = c.employee_id
       where c.employee_id = p_person and c.account_id = p_account and e.casual
-        and btrim(c.telegram_id, E' \t\r\n') = p_telegram_id
+        and private.telegram_id_trim(c.telegram_id) = p_telegram_id
       for share;
     if not found then return false; end if;
   end if;
@@ -120,12 +132,12 @@ set search_path = public, pg_catalog
 as $$
 begin
   perform 1 from public.profiles p
-    where p.id = p_person and btrim(p.telegram_id, E' \t\r\n') = p_telegram_id
+    where p.id = p_person and private.telegram_id_trim(p.telegram_id) = p_telegram_id
     for share;
   if not found then
     perform 1 from public.payroll_casual_contacts c
       where c.employee_id = p_person and c.account_id = p_account
-        and btrim(c.telegram_id, E' \t\r\n') = p_telegram_id
+        and private.telegram_id_trim(c.telegram_id) = p_telegram_id
       for share;
     if not found then return false; end if;
   end if;
@@ -153,6 +165,11 @@ begin
       raise exception 'У service_role нет права % на telegram_chat_memberships', privilege;
     end if;
   end loop;
+  if has_function_privilege('anon', 'private.telegram_id_trim(text)', 'EXECUTE')
+    or has_function_privilege('authenticated', 'private.telegram_id_trim(text)', 'EXECUTE')
+  then
+    raise exception 'Права на telegram_id_trim не отозваны';
+  end if;
   if has_function_privilege('anon', 'private.telegram_chat_memberships_reset()', 'EXECUTE')
     or has_function_privilege('authenticated', 'private.telegram_chat_memberships_reset()', 'EXECUTE')
   then

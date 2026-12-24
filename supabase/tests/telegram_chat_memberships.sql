@@ -1,4 +1,4 @@
--- Миграция 541. Всё внутри отменяемой транзакции; данные выдуманные.
+-- Миграция 542. Всё внутри отменяемой транзакции; данные выдуманные.
 --   psql -v ON_ERROR_STOP=1 -f supabase/tests/telegram_chat_memberships.sql
 -- Нужны организация, заведение и профиль из seed.
 begin;
@@ -77,6 +77,13 @@ begin
   update public.payroll_employees set casual = false where id = e;
   select count(*) into n from public.telegram_chat_memberships where person_id = e;
   assert n = 0, 'перевод в штат оставил строки';
+
+  -- Неразрывный пробел и прочие пробелы по краям ID режутся так же, как в приложении.
+  update public.profiles set telegram_id = E'\u00A05410007\u2009' where id = p;
+  assert public.telegram_chat_membership_record(a, p, '-542', 'member', '5410007'), 'ID с неразрывным пробелом не записан';
+  update public.profiles set telegram_id = '5410007' where id = p;
+  select count(*) into n from public.telegram_chat_memberships where person_id = p and chat_id = '-542';
+  assert n = 1, 'очистка пробелов в ID стёрла строки';
 
   raise notice 'telegram_chat_memberships: ok';
 end $$;

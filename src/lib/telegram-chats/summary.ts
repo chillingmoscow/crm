@@ -73,22 +73,38 @@ export function chatStateLabel(c: Pick<ChatStatus, "expected" | "state">): strin
   return c.state === "unknown" ? "не проверить" : "ещё не проверяли";
 }
 
-/** Что сказать после «Проверить сейчас»; `null` — проверено всё. */
-export function recheckReport(people: CheckPerson[], chats: ChatRow[], rows: MembershipRow[], now: number): string | null {
-  const known = new Map(rows.map((r) => [`${r.person_id}\n${r.chat_id}`, r]));
+/**
+ * Что сказать после «Проверить сейчас»; `null` — проверено всё. `before` — строки
+ * до нажатия: по ним видно, какие недавние «не состоит» и «не проверить» заново
+ * не спрашивали.
+ */
+export function recheckReport(
+  people: CheckPerson[],
+  chats: ChatRow[],
+  rows: MembershipRow[],
+  before: MembershipRow[],
+  now: number,
+): string | null {
+  const keyed = (list: MembershipRow[]) => new Map(list.map((r) => [`${r.person_id}\n${r.chat_id}`, r]));
+  const known = keyed(rows);
+  const previous = keyed(before);
   const live = chats.filter((c) => !c.archived_at);
   let left = 0;
   let silent = 0;
+  let recent = 0;
   for (const person of people) {
     if (!checkableTelegramId(person.telegramId)) continue;
     for (const chat of live) {
       const row = known.get(`${person.personId}\n${chat.chat_id}`);
       if (!row || now - Date.parse(row.checked_at) > RECHECK_FRESH_MS) left++;
+      else if (row.status !== "member" && previous.get(`${person.personId}\n${chat.chat_id}`)?.checked_at === row.checked_at) recent++;
       else if (!row.confirmedAt || Date.parse(row.confirmedAt) < Date.parse(row.checked_at)) silent++;
     }
   }
   const notes = [];
   if (left) notes.push(`Проверено не всё: осталось ${countRu(left, "проверка", "проверки", "проверок")} — нажмите ещё раз через минуту`);
   if (silent) notes.push(`Telegram не дал ответа на ${countRu(silent, "проверку", "проверки", "проверок")}, прежние отметки остались`);
+  if (recent)
+    notes.push(`Недавние отметки заново не спрашивали: ${countRu(recent, "проверка", "проверки", "проверок")} моложе 10 минут`);
   return notes.length ? notes.join(". ") : null;
 }

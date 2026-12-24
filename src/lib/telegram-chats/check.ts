@@ -21,7 +21,10 @@ export type CheckOptions = {
   force?: boolean;
   /** Сначала положенные пары, потом остальные (только вместе с `accountId`). */
   expectedFirst?: boolean;
-  /** Пары, которые спрашивали не дольше этого назад, не брать. */
+  /**
+   * Что спрашивали не дольше этого назад: «состоит» не брать вовсе, остальное —
+   * после всех, на свободные места (человек мог только что вступить).
+   */
   skipAttemptedMs?: number;
   /** Только эти чаты, в этом порядке. */
   chatIds?: string[];
@@ -45,7 +48,7 @@ export function classifyForCheck(res: ChatMemberResponse, botSeesChat: boolean):
   return classifyChatMember(res);
 }
 
-/** Неудачная проверка не отменяет определённый ответ. То же правило — в `telegram_chat_membership_record` (541). */
+/** Неудачная проверка не отменяет определённый ответ. То же правило — в `telegram_chat_membership_record` (542). */
 export function mergeStatus(prev: MemberStatus | null, next: MemberStatus): MemberStatus {
   return next === "unknown" ? (prev ?? "unknown") : next;
 }
@@ -56,7 +59,10 @@ export function expectedChats(chats: ChatRow[], roleIds: string[]): ChatRow[] {
   return [...byId.values()];
 }
 
-/** Числовой Telegram ID, по которому можно проверить участие; иначе `null`. */
+/**
+ * Числовой Telegram ID, по которому можно проверить участие; иначе `null`.
+ * Пробелы по краям режет и база (`private.telegram_id_trim`, 542) — тот же набор, что `trim()`.
+ */
 export function checkableTelegramId(value: string | null): string | null {
   const id = value?.trim() ?? "";
   return /^\d{1,15}$/.test(id) ? id : null;
@@ -87,7 +93,8 @@ export function dueChecks(
     const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
     for (const chat of live) {
       const row = known.get(rowKey(person.personId, chat.chat_id));
-      if (row && skipAttemptedMs && now - checkedAt(row) <= skipAttemptedMs) continue;
+      const fresh = !!row && skipAttemptedMs > 0 && now - checkedAt(row) <= skipAttemptedMs;
+      if (fresh && row.status === "member") continue;
       const maxAge = expected.has(chat.chat_id) && row?.status !== "member" ? HOUR : DAY;
       if (force || !row || now - checkedAt(row) > maxAge)
         due.push({
@@ -95,7 +102,7 @@ export function dueChecks(
           telegramId,
           chatId: chat.chat_id,
           at: checkedAt(row),
-          rank: expectedFirst && !expected.has(chat.chat_id) ? 1 : 0,
+          rank: (fresh ? 2 : 0) + (expectedFirst && !expected.has(chat.chat_id) ? 1 : 0),
         });
     }
   }
@@ -195,16 +202,22 @@ async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, o
 
 type LoadBot = (db: LooseDb, accountId: string) => Promise<TelegramBot | null>;
 
+/** Telegram просит подождать: остальные запросы прохода получили бы тот же отказ. */
+function assertNotThrottled(res: { ok: boolean; description?: string }) {
+  if (!res.ok && /too many requests/i.test(res.description ?? "")) throw new Error("Telegram: too many requests");
+}
+
 /** Бот сам администратор чата — только тогда его «не найден» что-то доказывает. */
 async function seesChat(bot: TelegramBot, chatId: string): Promise<boolean> {
   const own = await bot.getOwnMembership(chatId);
+  assertNotThrottled(own);
   return own.ok && (own.result?.status === "creator" || own.result?.status === "administrator");
 }
 
 /**
  * Исключение из чата подтверждено — прежнее «состоит» больше не верно. Только
  * если исключали тот Telegram, что записан у человека сейчас: уборка старого
- * аккаунта не говорит ничего о новом. Сверяет и пишет функция базы (541).
+ * аккаунта не говорит ничего о новом. Сверяет и пишет функция базы (542).
  */
 export async function markRemovedFromChat(db: LooseDb, accountId: string, personId: string, chatId: string, telegramId: string | null) {
   const id = telegramId?.trim();
@@ -248,7 +261,7 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
     if (Date.now() >= opts.deadline) break;
     const chatKey = `${item.accountId}\n${item.chatId}`;
     let status: MemberStatus = "unknown";
-    // Брошенная ошибка — Telegram не отвечает: пара записывается (иначе заняла бы каждый проход), а проход кончается.
+    // Брошенная ошибка — Telegram не отвечает или просит подождать: пара записывается (иначе заняла бы каждый проход), а проход кончается.
     let outage = false;
     try {
       let sees = botSees.get(chatKey);
@@ -257,7 +270,9 @@ export async function runChatChecks(db: LooseDb, loadBot: LoadBot, opts: CheckOp
         botSees.set(chatKey, sees);
         if (Date.now() >= opts.deadline) break;
       }
-      status = classifyForCheck(await item.bot.getChatMember(item.chatId, Number(item.telegramId)), sees);
+      const answer = await item.bot.getChatMember(item.chatId, Number(item.telegramId));
+      assertNotThrottled(answer);
+      status = classifyForCheck(answer, sees);
     } catch {
       outage = true;
     }

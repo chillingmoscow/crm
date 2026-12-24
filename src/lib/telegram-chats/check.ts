@@ -15,6 +15,8 @@ export type CheckOptions = {
   deadline: number;
   accountId?: string;
   personId?: string;
+  /** Только эти люди — «Проверить сейчас» по выбранному заведению. */
+  personIds?: string[];
   /** Не смотреть на давность — «Проверить сейчас», всегда вместе с `accountId`. */
   force?: boolean;
   /** Только эти чаты, в этом порядке. */
@@ -48,6 +50,12 @@ export function expectedChats(chats: ChatRow[], roleIds: string[]): ChatRow[] {
   return [...byId.values()];
 }
 
+/** Числовой Telegram ID, по которому можно проверить участие; иначе `null`. */
+export function checkableTelegramId(value: string | null): string | null {
+  const id = value?.trim() ?? "";
+  return /^\d{1,15}$/.test(id) ? id : null;
+}
+
 const rowKey = (personId: string, chatId: string) => `${personId}\n${chatId}`;
 const checkedAt = (row: MembershipRow | undefined) => (row ? Date.parse(row.checked_at) : 0);
 
@@ -67,8 +75,8 @@ export function dueChecks(
   const live = chats.filter((c) => !c.archived_at);
   const due: (DueCheck & { at: number })[] = [];
   for (const person of people) {
-    const telegramId = person.telegramId?.trim() ?? "";
-    if (!/^\d{1,15}$/.test(telegramId)) continue;
+    const telegramId = checkableTelegramId(person.telegramId);
+    if (!telegramId) continue;
     const expected = new Set(expectedChats(live, person.roleIds).map((c) => c.chat_id));
     for (const chat of live) {
       const row = known.get(rowKey(person.personId, chat.chat_id));
@@ -161,7 +169,9 @@ async function accountChecks(db: LooseDb, loadBot: LoadBot, accountId: string, o
   if (!chats.length) return [];
   const [people, rows] = await Promise.all([loadPeople(db, accountId, opts.personId), loadMemberships(db, accountId, opts.personId)]);
   const known = new Map(rows.map((r) => [rowKey(r.person_id, r.chat_id), r]));
-  return dueChecks(people, chats, rows, Date.now(), CHECKS_PER_RUN, opts.force).map((check) => ({
+  const only = opts.personIds && new Set(opts.personIds);
+  const wanted = only ? people.filter((p) => only.has(p.personId)) : people;
+  return dueChecks(wanted, chats, rows, Date.now(), CHECKS_PER_RUN, opts.force).map((check) => ({
     ...check,
     accountId,
     bot,

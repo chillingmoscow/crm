@@ -24,6 +24,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   ListTodo,
+  MessagesSquare,
   PackageMinus,
   PackageOpen,
   PackageSearch,
@@ -122,6 +123,7 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: User,
         permission: "people.view_staff",
       },
+      { title: "Чаты", href: "/people/staff/chats", icon: MessagesSquare, permission: "people.edit_staff" },
       { title: "Кандидаты", href: "/people/candidates", icon: UserPlus, permission: "people.manage_candidates" },
       // Своя зарплата — правом payroll.view_own, зарплата команды — payroll.view.
       { title: "Зарплата", href: "/people/payroll", icon: Banknote, permissions: ["payroll.view_own", "payroll.view"] },

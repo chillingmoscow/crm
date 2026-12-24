@@ -315,3 +315,13 @@ test("chatIds limits the run to those chats, in that order", async () => {
   await runChatChecks(fakeDb(tables), async () => bot, { accountId: "acc", personId: "p1", force: true, chatIds: ["c", "a"], deadline: Date.now() + 5_000 });
   assert.deepEqual(asked, ["c", "a"]);
 });
+
+test("personIds limits the run to those people, before the limit is applied", async () => {
+  const t = tables({
+    user_venue_roles: [staff("org", "u1"), staff("org", "u2")],
+    profiles: [{ id: "u1", telegram_id: "100" }, { id: "u2", telegram_id: "200" }],
+  });
+  const f = fakeBot(member);
+  assert.deepEqual(await run(t, f.bot, { accountId: "org", personIds: ["u2"], force: true }), { checked: 1 });
+  assert.deepEqual(f.calls, ["a:200"]);
+});

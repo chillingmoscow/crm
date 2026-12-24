@@ -5,7 +5,7 @@ import { classifyChatMember, type ChatRow, type MemberStatus } from "../integrat
 import { revokeStaffChatInvites } from "../people/chat-invites-revoke.ts";
 import { issueInviteLink } from "../people/invite-link.ts";
 import type { LooseDb } from "../supabase/loose.ts";
-import { expectedChats, loadMemberships, loadPeople } from "./check.ts";
+import { checkableTelegramId, expectedChats, loadMemberships, loadPeople } from "./check.ts";
 
 export type MyChat = {
   chatId: string;
@@ -27,9 +27,8 @@ type Profile = { telegram_id: string | null; first_name: string | null; last_nam
 async function readProfile(db: LooseDb, userId: string): Promise<{ telegramId: string | null; name: string }> {
   const { data, error } = await db.from<Profile>("profiles").select("telegram_id,first_name,last_name").eq("id", userId).maybeSingle();
   if (error) throw new Error(error.message);
-  const id = data?.telegram_id?.trim() ?? "";
   return {
-    telegramId: /^\d{1,15}$/.test(id) ? id : null,
+    telegramId: checkableTelegramId(data?.telegram_id ?? null),
     name: [data?.first_name, data?.last_name].filter(Boolean).join(" ") || "Сотрудник",
   };
 }

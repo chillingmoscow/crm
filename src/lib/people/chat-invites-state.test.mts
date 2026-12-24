@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { invitesInProgress, sentByBot } from "./chat-invites-state.ts";
+import { inviteQueue, isInviteQueued, sentByBot } from "./chat-invites-state.ts";
 
 test("ссылки, которые сотрудник взял сам, разосланными не считаются", () => {
   const rows = [
@@ -25,8 +25,10 @@ test("число чатов — из последней отправки, к к�
 });
 
 test("новое приглашение в чат ждёт общей отправки и отправки в этот же чат", () => {
-  assert.equal(invitesInProgress([], "c1"), false);
-  assert.equal(invitesInProgress([{ payload: { user_id: "u" } }], "c1"), true);
-  assert.equal(invitesInProgress([{ payload: { chat_ids: ["c1"] } }], "c1"), true);
-  assert.equal(invitesInProgress([{ payload: { chat_ids: ["c2"] } }], "c1"), false);
+  const queued = (...payloads: object[]) => isInviteQueued(inviteQueue(payloads.map((payload) => ({ payload }))), "c1");
+  assert.equal(queued(), false);
+  assert.equal(queued({ user_id: "u" }), true);
+  assert.equal(queued({ chat_ids: ["c1"] }), true);
+  assert.equal(queued({ chat_ids: ["c2"] }), false);
+  assert.equal(queued({ chat_ids: ["c2"] }, { user_id: "u" }), true);
 });

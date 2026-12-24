@@ -11,9 +11,10 @@ function fakeDb(tables: Record<string, Row[]>) {
     const q: Record<string, unknown> = {
       select: () => q,
       order: () => q,
-      // Единственное удаление здесь — снятие запрета в telegram_chat_blocks.
-      delete: () => { if (t !== "telegram_chat_blocks") throw new Error(`удаление из ${t}`); deleting = true; return q; },
+      // Удаляются только снятый запрет и отозванная ссылка.
+      delete: () => { if (t !== "telegram_chat_blocks" && t !== "staff_telegram_actions") throw new Error(`удаление из ${t}`); deleting = true; return q; },
       eq: (c: string, v: unknown) => { rows = rows.filter(r => r[c] === v); return q; },
+      in: (c: string, v: unknown[]) => { rows = rows.filter(r => v.includes(r[c])); return q; },
       is: (c: string, v: unknown) => { rows = rows.filter(r => (r[c] ?? null) === v); return q; },
       lte: (c: string, v: string) => { rows = rows.filter(r => Date.parse(String(r[c])) <= Date.parse(v)); return q; },
       maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
@@ -185,6 +186,7 @@ test("один чат может быть положен по другой до�
   const { bot, calls } = memberBot({});
   await runChatInvites(fakeDb(tables), bot, { ...args, chatIds: ["c1", "c2", "c3"] });
   assert.deepEqual(calls.links, ["c1"]);
+  assert.match(calls.messages[0].text, /чат в архиве или приглашения в него выключены: Два, Три/);
 });
 
 test("где человек уже состоит, ссылки нет, а запрет снимается", async () => {
@@ -227,4 +229,18 @@ test("состоит, но убран позже приглашения: зап�
   await runChatInvites(fakeDb(tables), bot, args);
   assert.equal(tables.telegram_chat_blocks.length, 1);
   assert.match(calls.messages[0].text, /Не приглашён.*Один/);
+});
+
+test("вступил после прошлой попытки: её неиспользованная ссылка отзывается, чужие чаты не трогаем", async () => {
+  const issued = (id: string, chat_id: string, event_key = "hire:1") =>
+    ({ id, account_id: "a", user_id: "u", kind: "invite", event_key, chat_id, result: "invited", detail: `https://t.me/+${id}` });
+  const tables: Record<string, Row[]> = { telegram_chats: [chat("c1", "Один"), chat("c2", "Два")], profiles: withId,
+    staff_telegram_actions: [issued("old1", "c1"), issued("old2", "c2")] };
+  const { bot, calls } = memberBot({ c1: member });
+  const revoked: string[] = [];
+  (bot as unknown as Record<string, unknown>).revokeChatInviteLink = async (_c: string, link: string) => { revoked.push(link); return { ok: true }; };
+  await runChatInvites(fakeDb(tables), bot, args);
+  assert.deepEqual(revoked, ["https://t.me/+old1"]);
+  assert.deepEqual(tables.staff_telegram_actions.map(r => r.chat_id), ["c2", "*message*"]);
+  assert.deepEqual(calls.messages[0].buttons, [[{ text: "Два", url: "https://t.me/+old2" }]]);
 });

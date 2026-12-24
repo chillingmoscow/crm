@@ -8,6 +8,7 @@ import { inviteStaffToChat, removeStaffFromChat } from "@/app/(dashboard)/people
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { unwrapAction } from "@/lib/actions/result";
+import { isInviteQueued, type InviteQueue } from "@/lib/people/chat-invites-state";
 import { chatStateLabel, type ChatStatus, type ChatSummary } from "@/lib/telegram-chats/summary";
 import { cn } from "@/lib/utils";
 
@@ -17,14 +18,15 @@ export type StaffChatStatusesState = { statuses: ChatStatus[]; blocked: ChatSumm
 const onlyLink = (chat: ChatStatus) => !!chat.linkLeft && chat.state !== "member";
 
 /** Положенный чат, где человека не видно. */
-const canInvite = (chat: ChatStatus) => chat.expected && chat.state !== "member" && !chat.linkLeft;
+const canInvite = (chat: ChatStatus) => chat.expected && chat.state !== "member";
 
 /**
  * «Контакты» в карточке сотрудника: где он состоит из рабочих чатов. Карточка
  * отдаёт список только тому, кто меняет сотрудников, поэтому «Убрать» и
- * «Пригласить» — тут же. `invitable` — бот и чат приглашений настроены.
+ * «Пригласить» — тут же. `inviteQueue` — что бот уже готовит; `null` — бот или
+ * чат приглашений не настроены.
  */
-export function StaffChatStatuses({ userId, statuses, blocked, invitable }: StaffChatStatusesState & { userId: string; invitable: boolean }) {
+export function StaffChatStatuses({ userId, statuses, blocked, inviteQueue }: StaffChatStatusesState & { userId: string; inviteQueue: InviteQueue | null }) {
   const router = useRouter();
   // Чат в окне держим сами: после удаления его строка может пропасть из списка, а окно с ошибкой — нет.
   const [target, setTarget] = useState<ChatStatus | null>(null);
@@ -60,9 +62,11 @@ export function StaffChatStatuses({ userId, statuses, blocked, invitable }: Staf
     setInviteBusy(true);
     setInviteError(null);
     try {
-      unwrapAction(await inviteStaffToChat(userId, chat.chatId));
+      const { linksLeft } = unwrapAction(await inviteStaffToChat(userId, chat.chatId));
       setInviteOpen(false);
       toast.success(`Бот пришлёт в чат приглашений ссылку на «${chat.title}»`);
+      if (linksLeft)
+        toast.warning("Telegram не отменил прежнюю ссылку-приглашение: возможно, по ней ещё можно войти. Проверьте участников чата", { duration: 30000 });
       router.refresh();
     } catch (e) {
       setInviteError(e instanceof Error ? e.message : "Не удалось отправить приглашение");
@@ -107,12 +111,13 @@ export function StaffChatStatuses({ userId, statuses, blocked, invitable }: Staf
                   {onlyLink(chat) ? "Отменить ссылку" : "Убрать"}
                 </Button>
               )}
-              {invitable && canInvite(chat) && (
+              {inviteQueue && canInvite(chat) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   className="touch-target shrink-0"
+                  disabled={isInviteQueued(inviteQueue, chat.chatId)}
                   aria-label={`Пригласить в чат «${chat.title}»`}
                   onClick={() => {
                     setInviteTo(chat);

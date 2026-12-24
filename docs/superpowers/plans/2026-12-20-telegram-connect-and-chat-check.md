@@ -188,7 +188,7 @@ PR 0 — задача 1 (проба). Дальше только после её 
 
 - `inviteStaffToChat(userId, chatId)` в `chat-invites-actions.ts`: `people.edit_staff`; сотрудник в активном заведении; чат положен по любой из его должностей (`chatStatuses`); отзыв прежних ссылок только этого чата; то же задание `chat_invites` с `chat_ids: [chatId]` и ключом `chat:<userId>:<chatId>:<время>`; отказ, если уже в очереди задание на все чаты или на этот же; журнал `staff.chat_invites.sent` с названием чата.
 - `runChatInvites`: необязательный `chatIds`; чат, где `getChatMember` определённо «состоит», пропускается (запрет с него снимается); все чаты такие — одно короткое сообщение без кнопок.
-- Кнопка «Пригласить» в `staff-chat-statuses.tsx`: `expected && state !== "member" && !linkLeft`.
+- Кнопка «Пригласить» в `staff-chat-statuses.tsx`: `expected && state !== "member"`.
 - `loadChatInvitesState`: ссылки с ключом `self:` не считаются.
 - Тесты: в `src/lib/people` на `chatIds`, пропуск состоящих, «нет ответа — ссылка готовится», «везде состоит».
 
@@ -198,6 +198,6 @@ PR 0 — задача 1 (проба). Дальше только после её 
 
 ### Task 11: строка на главной
 
-- `AttentionKind` `telegram_chats` (`people.edit_staff`) из `readVenueBoard` + `chatSummary().missing`; тексты в `attention-text.ts` с тестом.
+- `AttentionKind` `telegram_chats` (`people.edit_staff`) из `readNotJoined` (доска заведения без чатов с запретом управляющего); тексты в `attention-text.ts` с тестом.
 
 Во всех задачах: справка `docs/handbook/people/index.md`, миграций нет, новые тексты по-русски.

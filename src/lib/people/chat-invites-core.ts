@@ -38,11 +38,14 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
     recordInvite(db, { accountId, userId, eventKey, chatId, result, detail });
 
   const chatsRes = await db.from<ChatRow[]>("telegram_chats").select("chat_id,title,invite,role_ids,archived_at")
-    .eq("account_id", accountId).is("archived_at", null).order("title");
+    .eq("account_id", accountId).order("title");
   if (chatsRes.error) throw new Error(chatsRes.error.message);
   const chats = chatIds
-    ? (chatsRes.data ?? []).filter(c => c.invite && chatIds.includes(c.chat_id))
+    ? (chatsRes.data ?? []).filter(c => c.invite && !c.archived_at && chatIds.includes(c.chat_id))
     : chatsForRole(chatsRes.data ?? [], roleId);
+  /** Пока задание ждало, чат убрали в архив или выключили в него приглашения. */
+  const closed = (chatIds ?? []).filter(id => !chats.some(c => c.chat_id === id))
+    .map(id => chatsRes.data?.find(c => c.chat_id === id)?.title || id);
   const blocks = await loadBlockedChats(db, accountId, userId);
   const removedLater = (at: string | undefined) => !!at && Date.parse(at) > Date.parse(authorizedAt);
   /** Чаты, откуда человека убрали уже после того, как велели пригласить. */
@@ -92,6 +95,10 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
     try {
       const member = await isMember(chat.chat_id);
       const reused = existing?.result === "invited" ? existing.detail : null;
+      // Ссылка прошлой попытки больше не нужна, а войти по ней мог бы кто-то другой.
+      // Не вышло — остаётся в журнале: её отзовёт следующее приглашение или удаление из чата.
+      if (member && reused) await revokeStaffChatInvites(db, bot, accountId, userId, chat.chat_id)
+        .catch(e => console.error("[telegram-chats] revoke:", e instanceof Error ? e.message : "unknown"));
       // Новая ссылка заодно снимает бан в Telegram и пишется в журнал.
       const url = member ? null : reused || await issueInviteLink(db, bot, { accountId, userId, chatId: chat.chat_id, name, telegramId, eventKey });
       // Приглашение есть (или человек уже в чате) — снимаем и наш запрет; не раньше, иначе при сбое человек вернётся сам.
@@ -114,7 +121,7 @@ export async function runChatInvites(db: LooseDb, bot: TelegramBot | null, { acc
   if (failures.length && !allowPartial)
     throw new Error(`Не удалось создать приглашения: ${failures.map(f => `${f.title}: ${f.detail}`).join("; ")}`);
 
-  const message = buildInviteMessage(name, roleName, links, failures.map(f => f.title), { unbanned: telegramUserId !== null, skipped, already });
+  const message = buildInviteMessage(name, roleName, links, failures.map(f => f.title), { unbanned: telegramUserId !== null, skipped, already, closed });
   const sent = await bot.sendMessage(bot.invitesChatId, message.text, message.buttons);
   if (!sent.ok) throw new Error(sent.description ?? "Telegram не подтвердил отправку приглашений");
   await record(MESSAGE_MARKER, "invited", null);

@@ -1821,7 +1821,7 @@ export function StaffDetailPage({
                         После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
                       </p>
                     ) : null}
-                    {chatStatuses ? <StaffChatStatuses userId={profile.id} invitable={chatInvites !== null} {...chatStatuses} /> : null}
+                    {chatStatuses ? <StaffChatStatuses userId={profile.id} inviteQueue={chatInvites?.state.queue ?? null} {...chatStatuses} /> : null}
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label

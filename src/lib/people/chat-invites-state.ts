@@ -13,7 +13,13 @@ export function sentByBot(rows: IssuedInvite[]): { sentAt: string | null; chats:
   return { sentAt: last?.created_at ?? null, chats: sent.filter((r) => r.event_key === last?.event_key).length };
 }
 
-/** Незаконченное задание, которое и так пришлёт ссылку в этот чат: общее или на него же. */
-export function invitesInProgress(jobs: { payload: { chat_ids?: unknown } }[], chatId: string): boolean {
-  return jobs.some(({ payload }) => !Array.isArray(payload.chat_ids) || payload.chat_ids.includes(chatId));
+/** Незаконченные отправки: `all` — во все чаты должности, иначе — в какие именно. */
+export type InviteQueue = "all" | string[];
+
+export function inviteQueue(jobs: { payload: { chat_ids?: unknown } }[]): InviteQueue {
+  const lists = jobs.map(({ payload }) => payload.chat_ids);
+  return lists.every(Array.isArray) ? (lists.flat() as string[]) : "all";
 }
+
+/** Ссылка в этот чат и так придёт: общей отправкой или своей. */
+export const isInviteQueued = (queue: InviteQueue, chatId: string) => queue === "all" || queue.includes(chatId);

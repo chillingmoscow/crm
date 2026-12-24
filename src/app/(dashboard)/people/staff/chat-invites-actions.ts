@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
-import { invitesInProgress } from "@/lib/people/chat-invites-state";
+import { inviteQueue, isInviteQueued } from "@/lib/people/chat-invites-state";
 import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
 import { InviteLinksPendingError, removeFromChatsJournaled } from "@/lib/people/termination-io";
@@ -12,6 +12,7 @@ import { readPersonChats } from "@/lib/telegram-chats/board";
 import { blockRemovedPerson } from "@/lib/telegram-chats/blocks";
 import { removeFromOneChat } from "@/lib/telegram-chats/remove-from-chat";
 import { chatStatuses } from "@/lib/telegram-chats/summary";
+import { linkRevokeOutcome } from "@/lib/people/termination-telegram";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -124,9 +125,10 @@ export async function inviteStaffToChat(userId: string, chatId: string) {
     const data = await readPersonChats(db, accountId, userId);
     const chat = data && chatStatuses(data.person, data.chats, data.rows).find((c) => c.chatId === chatId && c.expected);
     if (!chat) throw new Error("Этого чата нет среди чатов должности сотрудника. Обновите страницу");
-    if (invitesInProgress(jobs, chatId)) throw new Error(STILL_PREPARING);
+    if (isInviteQueued(inviteQueue(jobs), chatId)) throw new Error(STILL_PREPARING);
 
-    const { revoked, failed } = await revokeStaffChatInvites(db, bot, accountId, userId, chatId);
+    const links = await revokeStaffChatInvites(db, bot, accountId, userId, chatId);
+    const { pending, left } = linkRevokeOutcome(links);
     const notQueued = await queueStaffChatInvites({
       venueId,
       userId,
@@ -144,9 +146,11 @@ export async function inviteStaffToChat(userId: string, chatId: string) {
       actionCode: "staff.chat_invites.sent",
       entityType: "staff",
       entityId: userId,
-      details: { chat_id: chatId, chat: chat.title, revoked, not_revoked: failed },
+      details: { chat_id: chatId, chat: chat.title, revoked: links.revoked, not_revoked: links.kept },
     });
     revalidatePath(`/people/staff/${userId}`);
+    // Уже мёртвые ссылки сюда не входят: только те, по которым ещё можно войти.
+    return { linksLeft: pending || left > 0 };
   }, "Не удалось отправить приглашение");
 }
 

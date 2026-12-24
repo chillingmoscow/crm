@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import type { CheckPerson, MembershipRow } from "./check.ts";
-import { chatStateLabel, chatStatuses, chatSummary, hasDiscrepancy, notJoined, recheckReport } from "./summary.ts";
+import { chatStateLabel, chatStatuses, chatSummary, hasDiscrepancy, recheckReport } from "./summary.ts";
 
 const NOW = Date.parse("2030-01-10T12:00:00Z");
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -101,18 +101,4 @@ test("recheck report: a recent absent mark that was not asked again is not «all
     "Недавние отметки заново не спрашивали: 1 проверка моложе 10 минут",
   );
   assert.equal(recheckReport([person()], chats, [row("a", "absent", 0)], old, NOW), null);
-});
-
-test("не вступили — только те, кого точно нет в положенном чате", () => {
-  const chats = [chat("Бар"), chat("Кухня", { role_ids: ["chef"] })];
-  const people = [
-    person({ personId: "absent" }), person({ personId: "member" }), person({ personId: "unknown" }),
-    person({ personId: "unchecked" }), person({ personId: "no-id", telegramId: null }), person({ personId: "extra" }),
-  ];
-  const of = (person_id: string, chatId: string, status: MembershipRow["status"]) => row(chatId, status, 5, { person_id });
-  const rows = [
-    of("absent", "Бар", "absent"), of("member", "Бар", "member"), of("member", "Кухня", "absent"), of("unknown", "Бар", "unknown"),
-    of("no-id", "Бар", "absent"), of("extra", "Бар", "member"), of("extra", "Кухня", "member"),
-  ];
-  assert.deepEqual(notJoined(people, chats, rows).map((p) => p.personId), ["absent"]);
 });

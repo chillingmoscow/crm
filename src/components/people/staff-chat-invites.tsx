@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { unwrapAction } from "@/lib/actions/result";
+import type { InviteQueue } from "@/lib/people/chat-invites-state";
 import { countRu } from "@/lib/format/plural";
 import { reissueStaffChatInvites, removeStaffFromChats } from "@/app/(dashboard)/people/staff/chat-invites-actions";
 
@@ -18,8 +19,8 @@ export type StaffChatInvitesState = {
   sentAt: string | null;
   /** Сколько чатов в последних ссылках. */
   chats: number;
-  /** Задание отправки ещё в очереди или выполняется. */
-  queued: boolean;
+  /** Отправки, которые ещё в очереди или выполняются. */
+  queue: InviteQueue;
 };
 
 /**
@@ -81,7 +82,8 @@ export function StaffChatInvites({
         timeZone: timezone,
       }).format(new Date(state.sentAt))
     : null;
-  const status = state.queued
+  const queued = state.queue.length > 0;
+  const status = queued
     ? "Бот готовит приглашения — они придут в чат приглашений в течение пары минут."
     : sent
       ? `Ссылки в ${countRu(state.chats, "чат", "чата", "чатов")} отправлены ${sent}. Каждая — на одно вступление.`
@@ -125,7 +127,7 @@ export function StaffChatInvites({
         <Button
           type="button"
           variant="outline"
-          disabled={state.queued}
+          disabled={queued}
           onClick={() => {
             setError(null);
             setConfirming(true);

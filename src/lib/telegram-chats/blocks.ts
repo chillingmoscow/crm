@@ -3,6 +3,7 @@
 import type { TelegramBot } from "../integrations/telegram-bot.ts";
 import type { ChatRow } from "../integrations/telegram-membership.ts";
 import type { LooseDb } from "../supabase/loose.ts";
+import { POSTGREST_PAGE_SIZE } from "../supabase/fetch-all.ts";
 import { expectedChats, loadMemberships, loadPeople } from "./check.ts";
 
 const TABLE = "telegram_chat_blocks";
@@ -17,6 +18,24 @@ export async function loadBlockedChats(db: LooseDb, accountId: string, personId:
     .eq("person_id", personId);
   if (error) throw new Error(error.message);
   return new Map((data ?? []).map((r) => [r.chat_id, r.created_at]));
+}
+
+export const blockKey = (personId: string, chatId: string) => `${personId}\n${chatId}`;
+
+/** Все запреты организации (`blockKey`). У таблицы нет колонки `id`, поэтому не `fetchAllRows`. */
+export async function loadAllBlocks(db: LooseDb, accountId: string): Promise<Set<string>> {
+  const all = new Set<string>();
+  for (let from = 0; ; from += POSTGREST_PAGE_SIZE) {
+    const { data, error } = await db
+      .from<{ person_id: string; chat_id: string }[]>(TABLE)
+      .select("person_id,chat_id")
+      .eq("account_id", accountId)
+      .order("person_id").order("chat_id")
+      .range(from, from + POSTGREST_PAGE_SIZE - 1);
+    if (error) throw new Error(error.message);
+    for (const r of data ?? []) all.add(blockKey(r.person_id, r.chat_id));
+    if ((data ?? []).length < POSTGREST_PAGE_SIZE) return all;
+  }
 }
 
 /**

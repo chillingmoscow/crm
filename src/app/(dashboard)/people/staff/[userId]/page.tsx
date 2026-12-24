@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
 import type { StaffChatInvitesState } from "@/components/people/staff-chat-invites";
-import { sentByBot, type IssuedInvite } from "@/lib/people/chat-invites-state";
+import { inviteQueue, sentByBot, type IssuedInvite } from "@/lib/people/chat-invites-state";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -546,16 +546,15 @@ async function loadChatInvites(
       .eq("kind", "invite")
       .eq("result", "invited"),
     db
-      .from<{ id: string }[]>("candidate_jobs")
-      .select("id")
+      .from<{ payload: { chat_ids?: unknown } }[]>("candidate_jobs")
+      .select("payload")
       .eq("account_id", accountId)
       .eq("kind", "chat_invites")
       .eq("payload->>user_id", userId)
       .in("state", ["pending", "working", "error"])
       // После 10 попыток задание больше не берут — оно не «в очереди», и
       // кнопка отправки не должна из-за него оставаться выключенной.
-      .lt("attempts", 10)
-      .limit(1),
+      .lt("attempts", 10),
   ]);
   if (settings.error || links.error || jobs.error) return null;
   const configured =
@@ -563,7 +562,7 @@ async function loadChatInvites(
   if (!configured) return null;
   return {
     ...sentByBot(links.data ?? []),
-    queued: (jobs.data?.length ?? 0) > 0,
+    queue: inviteQueue(jobs.data ?? []),
   };
 }
 

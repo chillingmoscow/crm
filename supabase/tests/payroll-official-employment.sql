@@ -116,10 +116,10 @@ begin
     and user_id = (select id from fx where key = 'owner')), 'журнал: оформление');
 
   select * into r from private.payroll_official_gross(emp, '2026-11-01');
-  perform pg_temp.check(r.kind = 'first' and r.gross = 74666.67 and r.days_paid = 28 and r.days_in_month = 30,
+  perform pg_temp.check(r.kind = 'first' and r.gross = 76000 and r.days_paid = 19 and r.days_in_month = 20,
     'ноябрь Павлова: ' || r::text);
   select * into r from private.payroll_official_gross(emp, '2026-12-01');
-  perform pg_temp.check(r.kind = 'full' and r.gross = 80000 and r.days_paid = 31 and r.days_in_month = 31,
+  perform pg_temp.check(r.kind = 'full' and r.gross = 80000 and r.days_paid = 22 and r.days_in_month = 22,
     'декабрь Павлова: ' || r::text);
   perform pg_temp.check(not exists(select 1 from private.payroll_official_gross(emp, '2026-10-01')),
     'октябрь до оформления — нет строки');
@@ -129,7 +129,7 @@ begin
     'starts_on', '2026-11-01', 'position', 'Кассир-официант', 'gross', 27500));
   insert into fx values ('emp_first_day', emp);
   select * into r from private.payroll_official_gross(emp, '2026-11-01');
-  perform pg_temp.check(r.kind = 'full' and r.gross = 27500 and r.days_paid = 30 and r.days_in_month = 30,
+  perform pg_temp.check(r.kind = 'full' and r.gross = 27500 and r.days_paid = 20 and r.days_in_month = 20,
     'оформление 1-го — полный месяц: ' || r::text);
 
   emp := public.payroll_official_command('employ', jsonb_build_object(
@@ -137,7 +137,7 @@ begin
     'starts_on', '2026-11-30', 'position', 'Кассир-официант', 'gross', 80000));
   insert into fx values ('emp_last_day', emp);
   select * into r from private.payroll_official_gross(emp, '2026-11-01');
-  perform pg_temp.check(r.kind = 'first' and r.gross = 2666.67 and r.days_paid = 1 and r.days_in_month = 30,
+  perform pg_temp.check(r.kind = 'first' and r.gross = 4000 and r.days_paid = 1 and r.days_in_month = 20,
     'оформление 30-го — первый месяц за 1 день: ' || r::text);
 
   emp := public.payroll_official_command('employ', jsonb_build_object(
@@ -162,17 +162,17 @@ begin
     'employee_id', e, 'starts_on', '2026-11-10', 'position', 'Кассир-официант', 'gross', 27500));
   perform public.payroll_official_command('end', jsonb_build_object('employment_id', emp, 'ends_on', '2026-11-20'));
   select * into r from private.payroll_official_gross(emp, '2026-11-01');
-  perform pg_temp.check(r.kind = 'final' and r.gross is null and r.days_paid is null and r.days_in_month = 30,
+  perform pg_temp.check(r.kind = 'final' and r.gross is null and r.days_paid is null and r.days_in_month = 20,
     'оформление и увольнение в одном месяце — последний месяц: ' || r::text);
 
-  -- Февраль 2027 (28 дней), оформлен 15-го: за 14 из 28 дней.
+  -- Февраль 2027: 19 рабочих дней (суббота 20-го рабочая, 22-е и 23-е — нет), с 15-го — 9.
   insert into public.payroll_employees(account_id, venue_id, name, role_name)
   values (a, v, 'С февраля', 'Кассир') returning id into e;
   emp := public.payroll_official_command('employ', jsonb_build_object(
     'employee_id', e, 'starts_on', '2027-02-15', 'position', 'Кассир-официант', 'gross', 80000));
   select * into r from private.payroll_official_gross(emp, '2027-02-01');
-  perform pg_temp.check(r.kind = 'first' and r.gross = round(80000 * 14 / 28.0, 2) and r.days_paid = 14 and r.days_in_month = 28,
-    'февраль с 15-го — за 14 из 28 дней: ' || r::text);
+  perform pg_temp.check(r.kind = 'first' and r.gross = round(80000 * 9 / 19.0, 2) and r.days_paid = 9 and r.days_in_month = 19,
+    'февраль с 15-го — за 9 из 19 рабочих дней: ' || r::text);
 end $$;
 
 -- ── 2. Повторное оформление ───────────────────────────────
@@ -216,7 +216,7 @@ begin
 
   perform public.payroll_official_command('end', jsonb_build_object('employment_id', emp, 'ends_on', '2026-12-15'));
   select * into r from private.payroll_official_gross(emp, '2026-12-01');
-  perform pg_temp.check(r.kind = 'final' and r.gross is null and r.days_paid is null and r.days_in_month = 31,
+  perform pg_temp.check(r.kind = 'final' and r.gross is null and r.days_paid is null and r.days_in_month = 22,
     'декабрь — месяц увольнения: ' || r::text);
   perform pg_temp.check(not exists(select 1 from private.payroll_official_gross(emp, '2027-01-01')),
     'январь после увольнения — нет строки');
@@ -244,7 +244,7 @@ begin
   select count(*) into n from public.payroll_official_expected('2026-10-01', '2027-01-31') x where x.employee_id = pavlov;
   perform pg_temp.check(n = 2, 'Павлов: ноябрь и декабрь, без января — ' || n);
   select * into r from public.payroll_official_expected('2026-10-01', '2027-01-31') x where x.employee_id = pavlov and x.month = '2026-11-01';
-  perform pg_temp.check(r.kind = 'first' and r.gross = 74666.67 and r.days_paid = 28 and r.days_in_month = 30
+  perform pg_temp.check(r.kind = 'first' and r.gross = 76000 and r.days_paid = 19 and r.days_in_month = 20
     and r.employment_id = (select id from fx where key = 'emp_pavlov'), 'Павлов, ноябрь: ' || r::text);
   select * into r from public.payroll_official_expected('2026-10-01', '2027-01-31') x where x.employee_id = pavlov and x.month = '2026-12-01';
   perform pg_temp.check(r.kind = 'final' and r.gross is null, 'Павлов, декабрь: ' || r::text);

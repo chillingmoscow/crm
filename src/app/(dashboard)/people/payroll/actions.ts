@@ -308,6 +308,19 @@ async function loadPayrollData(
       const current = state.get(adjustment.id);
       if (current) adjustment.bonus_return = current === "review" ? "review" : "pending";
     }
+    if (manager) {
+      // Комментарии сотрудников без ответа: метка и фильтр журнала. Без права проверки функция
+      // отдаёт пусто. Метка необязательна: сбой не должен закрывать всю зарплату.
+      const open = await s.db.rpc("payroll_open_comments", {});
+      if (open.error) console.error("[payroll] open comments:", open.error.message);
+      const comments = new Map(
+        ((open.data ?? []) as { adjustment_id: string; comment_id: string }[]).map((c) => [c.adjustment_id, c.comment_id]),
+      );
+      for (const adjustment of result.adjustments) {
+        const comment = comments.get(adjustment.id);
+        if (comment) adjustment.open_comment = comment;
+      }
+    }
   }
   if (manager && single) {
     // Выплаты сотрудника: только те, что закрывают его долг.

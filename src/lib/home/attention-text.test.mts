@@ -12,6 +12,8 @@ import {
   namesPreview,
   nextDaysText,
   payoutName,
+  payrollCommentsDetail,
+  payrollCommentsTitle,
   peopleDative,
   stationPinsTitle,
   stockActsOldestDetail,
@@ -172,4 +174,22 @@ test("расхождения в чатах: сколько сотруднико�
   assert.equal(nb(telegramChatsTitle(1)), "Расхождения в чатах: 1 сотрудник");
   assert.equal(nb(telegramChatsTitle(3)), "Расхождения в чатах: 3 сотрудника");
   assert.equal(nb(telegramChatsTitle(11)), "Расхождения в чатах: 11 сотрудников");
+});
+
+test("комментарии к записям зарплаты: один — с текстом, несколько — числом и именами", () => {
+  const c = (name: string, kind = "deduction", body = "Я пришёл вовремя") => ({ name, kind, body });
+  const title = (...x: ReturnType<typeof c>[]) => payrollCommentsTitle(x).replace(/\u00a0/g, " ");
+  assert.equal(title(c("Иван")), "Комментарий к штрафу ждёт ответа");
+  assert.equal(title(c("Иван", "warning")), "Комментарий к предупреждению ждёт ответа");
+  assert.equal(title(c("Иван", "inventory")), "Комментарий к начислению или удержанию ждёт ответа");
+  assert.equal(title(c("Иван"), c("Анна"), c("Пётр")), "3 комментария к штрафам ждут ответа");
+  assert.equal(title(c("Иван"), c("Анна", "bonus")), "2 комментария к начислениям и удержаниям ждут ответа");
+  assert.equal(payrollCommentsDetail([c("Иван", "deduction", "Я пришёл\nвовремя ")]), "Иван: «Я пришёл вовремя»");
+  assert.equal(payrollCommentsDetail([c("Иван"), c("Анна"), c("Иван")]), "Иван, Анна");
+});
+
+test("длинный комментарий на главной обрезан по слову", () => {
+  const detail = payrollCommentsDetail([{ name: "Иван", kind: "deduction", body: "терминал не работал ".repeat(30) }]) ?? "";
+  assert.ok(detail.length < 160);
+  assert.match(detail, /(терминал|не|работал)…»$/);
 });

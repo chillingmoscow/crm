@@ -37,6 +37,7 @@ import {
   type LucideIcon,
   BellRing,
   CheckCheck,
+  CheckCircle2,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -326,7 +327,7 @@ function payrollAdjustmentSpec(verb: string, icon: LucideIcon): AuditEventSpec {
     icon,
     iconClass: "text-brand bg-brand/10",
     buildHeadline: (e) => {
-      const label = e.action_code.endsWith(".photo_added") ? "к записи" : ({allowance: "надбавку за месяц", bonus: "премию", deduction: "штраф", warning: "предупреждение"} as Record<string, string>)[String(e.details.kind)] ?? "начисление";
+      const label = e.action_code.endsWith(".photo_added") || e.action_code.endsWith(".comment_reviewed") ? "к записи" : ({allowance: "надбавку за месяц", bonus: "премию", deduction: "штраф", warning: "предупреждение"} as Record<string, string>)[String(e.details.kind)] ?? "начисление";
       const month = String(e.details.business_date ?? "").slice(0, 7);
       return <>{verb} <Link className="font-medium hover:underline" href={`/people/payroll?entry=${e.entity_id}&month=${month}`}>
         {label}</Link> · {String(e.details.employee_name ?? "Сотрудник")}</>;
@@ -807,6 +808,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.adjustment.deleted": payrollAdjustmentSpec("удалил(а)", Trash2),
   "payroll.adjustment.restored": payrollAdjustmentSpec("восстановил(а)", RotateCcw),
   "payroll.adjustment.commented": payrollAdjustmentSpec("прокомментировал(а)", FileEdit),
+  "payroll.adjustment.comment_reviewed": payrollAdjustmentSpec("рассмотрел(а) комментарий", CheckCircle2),
   "payroll.adjustment.photo_added": payrollAdjustmentSpec("добавил(а) фото", FilePlus2),
   ...candidateAuditSpecs,
   "candidate.archived": {icon:Archive,iconClass:"text-muted-foreground bg-muted",buildHeadline:e=><>архивировал(а) анкету кандидата «{String(e.details.name??"")}»</>},

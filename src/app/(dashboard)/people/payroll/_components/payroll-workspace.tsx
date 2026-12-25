@@ -12,7 +12,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRightLeft,
   ArrowUpRight,
@@ -228,14 +228,17 @@ export function PayrollWorkspace({
     void prefetchPayoutPlan(initial.venueId).then((v) => { if (alive && v) setPlanView(v); });
     return () => { alive = false; };
   }, [initial.venueId, initial.permissions]);
+  // Через `useSearchParams`: ссылку из колокольчика нажимают и с открытой «Зарплатой»,
+  // тогда экран не создаётся заново, а меняется только адрес.
+  const searchParams = useSearchParams();
+  const linkedEntry = searchParams.get("entry");
+  const linkedTab = searchParams.get("tab");
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.has("entry")) setTab("journal");
-    // Ссылка из уведомления о черновике плана выплат.
-    else if (params.get("tab") === "plan") setTab("plan");
-    // Ссылка из карточки «KPI не подведены» в «На разбор».
-    else if (params.get("tab") === "kpi") setTab("kpi");
-  }, []);
+    if (linkedEntry) setTab("journal");
+    // «План выплат» — из уведомления о черновике плана, «KPI» — из карточки «KPI не
+    // подведены» в «На разбор», журнал — из «Комментарии ждут ответа» на главной.
+    else if (linkedTab === "plan" || linkedTab === "kpi" || linkedTab === "journal") setTab(linkedTab);
+  }, [linkedEntry, linkedTab]);
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("transfer");
     const transfer = initial.transfers.find((t) => t.id === id);

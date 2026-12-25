@@ -16,6 +16,7 @@ export const ATTENTION_KINDS = [
   "unassigned_shifts",
   "attendance",
   "shiftless_marks",
+  "payroll_comments",
   "candidates",
   "inventory_acts",
   "stock_writeoffs",
@@ -244,4 +245,35 @@ export function telegramChatsTitle(count: number): string {
 export function namesPreview(names: readonly string[]): string | null {
   if (!names.length) return null;
   return names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ");
+}
+
+/** К чему комментарий сотрудника: «к штрафу» и «к штрафам». Остальные записи — общим словом. */
+const COMMENT_TO: Record<string, readonly [string, string]> = {
+  deduction: ["к штрафу", "к штрафам"],
+  warning: ["к предупреждению", "к предупреждениям"],
+  bonus: ["к премии", "к премиям"],
+  allowance: ["к надбавке", "к надбавкам"],
+};
+const COMMENT_TO_OTHER = ["к начислению или удержанию", "к начислениям и удержаниям"] as const;
+/** Комментарий бывает до 4000 знаков: на главной — начало, целиком он в карточке записи. */
+const COMMENT_PREVIEW = 140;
+
+export type OpenComment = { name: string; kind: string; body: string };
+
+/** «Комментарий к штрафу ждёт ответа», «3 комментария к штрафам ждут ответа». */
+export function payrollCommentsTitle(comments: readonly OpenComment[]): string {
+  const kinds = new Set(comments.map((c) => c.kind));
+  const [one, many] = (kinds.size === 1 && COMMENT_TO[comments[0].kind]) || COMMENT_TO_OTHER;
+  if (comments.length === 1) return `Комментарий ${one} ждёт ответа`;
+  return `${countRu(comments.length, "комментарий", "комментария", "комментариев")} ${many} ${pluralRu(comments.length, "ждёт", "ждут", "ждут")} ответа`;
+}
+
+/** Один — «Иван: „текст“», несколько — имена (человек с двумя комментариями назван один раз). */
+export function payrollCommentsDetail(comments: readonly OpenComment[]): string | null {
+  if (comments.length !== 1) return namesPreview([...new Set(comments.map((c) => c.name))]);
+  const text = comments[0].body.replace(/\s+/g, " ").trim();
+  const cut = text.slice(0, COMMENT_PREVIEW);
+  // Обрезаем по слову; сплошной текст без пробелов — по знаку.
+  const short = text.length > COMMENT_PREVIEW ? `${cut.replace(/\s+\S*$/, "")}…` : text;
+  return `${comments[0].name}: «${short}»`;
 }

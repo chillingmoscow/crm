@@ -79,3 +79,7 @@ test("расхождение в чатах скрыли или вернули �
   assert.ok(matches("changed", "staff.chats.hidden"));
   assert.ok(matches("changed", "staff.chats.shown"));
 });
+
+test("зарплата: комментарий отмечен рассмотренным — «Изменение»", () => {
+  assert.ok(matches("changed", "payroll.adjustment.comment_reviewed"));
+});

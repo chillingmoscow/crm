@@ -31,6 +31,8 @@ import {
   type MedicalBooksSummary,
   namesPreview,
   payoutName,
+  payrollCommentsDetail,
+  payrollCommentsTitle,
   peopleDative,
   stationPinsTitle,
   stockActsOldestDetail,
@@ -75,6 +77,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   attendance: (can) => can("payroll.view"),
   // Те же, кто открывает «Сверку отметок»; решать там — с правом проверки выходов.
   shiftless_marks: (can) => can("payroll.view"),
+  // Ответить может и смотрящий, но решить по штрафу — только тот, кто проверяет начисления.
+  payroll_comments: (can) => can("payroll.view") && can("payroll.review"),
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
@@ -93,6 +97,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   // То же право, что у страницы «Чаты».
   telegram_chats: (can) => can("people.edit_staff"),
 };
+
+type OpenCommentRow = { adjustment_id: string; employee_name: string; kind: string; business_date: string; body: string };
 
 type MedicalRow = {
   name: string;
@@ -267,6 +273,31 @@ const SOURCES: Record<AttentionKind, Source> = {
       detail: text.detail,
       href: days.length === 1 ? `/schedule/attendance?date=${days[0]}` : `/schedule/attendance?month=${marks[0].date.slice(0, 7)}`,
       action: "Проверить",
+    };
+  },
+
+  // Комментарии сотрудников к своим штрафам и другим записям, на которые никто не ответил.
+  // Правило «ждёт ответа» — в базе (`private.payroll_open_comments`), то же у журнала и карточки.
+  payroll_comments: async () => {
+    const db = asLooseDb(await createClient());
+    const { data, error } = await db.rpc("payroll_open_comments", {});
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []) as OpenCommentRow[];
+    if (!rows.length) return null;
+    const comments = rows.map((r) => ({ name: r.employee_name, kind: r.kind, body: r.body }));
+    // Первым — самый давний: один открывается карточкой, несколько — списком его месяца.
+    const month = rows[0].business_date.slice(0, 7);
+    return {
+      kind: "payroll_comments",
+      count: rows.length,
+      urgent: false,
+      title: payrollCommentsTitle(comments),
+      detail: payrollCommentsDetail(comments),
+      href:
+        rows.length === 1
+          ? `/people/payroll?entry=${rows[0].adjustment_id}&month=${month}&view=comments`
+          : `/people/payroll?month=${month}&tab=journal&comments=open`,
+      action: "Ответить",
     };
   },
 

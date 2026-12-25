@@ -37,6 +37,7 @@ import {
   tipMatch,
   tipBatch,
 } from "./calculate";
+import { excludedBasis, payrollMetrics, type SalesExclusion } from "./sales-exclusions";
 import { previewPayrollBonuses } from "./bonus-preview";
 import { enqueueDay } from "@/lib/sales/sync";
 const db = () => asLooseDb(createAdminClient());
@@ -157,6 +158,17 @@ export async function processPayrollDay() {
       .eq("venue_id", venueId)
       .eq("business_date", date);
     if (reviewsResult.error) throw new Error(reviewsResult.error.message);
+    // Позиции чеков, которые не учитываются в оплате труда: оборот смены
+    // остаётся прежним, уменьшается только база процента.
+    const exclusionsResult = await admin
+      .from<Pick<SalesExclusion, "amount" | "part">[]>("payroll_sales_exclusions")
+      .select("amount,part")
+      .eq("account_id", accountId)
+      .eq("venue_id", venueId)
+      .eq("business_date", date)
+      .is("restored_at", null);
+    if (exclusionsResult.error) throw new Error(exclusionsResult.error.message);
+    const excluded = excludedBasis(exclusionsResult.data ?? []);
     const scheduleReviews = reviewsResult.data ?? [];
     const assignmentsResult = await admin
       .from<PayAssignment[]>("payroll_employee_models")
@@ -468,7 +480,7 @@ export async function processPayrollDay() {
       ),
     ].map((id) => employees.find((e) => e.id === id)!);
     const extras = legacyExtras(source.masters, source.bar, source.additional_rules),
-      metrics = day ? effectiveMetrics(day) : {};
+      metrics = day ? payrollMetrics(effectiveMetrics(day), excluded) : {};
     const shiftPaid = (e: PayEmployee) =>
       hasShiftPay(models.find((m) => m.id === e.model_id) ?? null, selectRule(rules, e, date));
     // Фонд подразделения делят те, кому начисляется сменная часть и у кого
@@ -538,6 +550,7 @@ export async function processPayrollDay() {
           roleCount: present.filter((p) => p.role_name === e.role_name).length,
           tipRecipients,
           metrics: metrics as Record<string, number | null>,
+          excluded,
           extra:
             e.role_name === "Мастер"
               ? extras.masters

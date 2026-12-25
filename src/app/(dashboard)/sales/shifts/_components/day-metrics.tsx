@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SummaryAction, SummaryCard } from "@/components/shared/card-layout";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { AnimatedMoney } from "@/components/shared/animated-money";
-import { Money } from "@/components/shared/money";
+import { formatRub, Money } from "@/components/shared/money";
 import {
   effectiveMetrics,
   metricHints,
@@ -41,6 +41,17 @@ export function quickRestoValue(day: SalesDay, k: MetricKey): number | null {
 
 /** Строки «Кальяны: 236 000 ₽ → 239 100 ₽» из события исправления. */
 export function eventChangeLines(event: SalesEvent): string[] {
+  if (event.kind === "exclusion") {
+    const x = event.changes.exclusion as {
+      orders?: number[];
+      amount?: number;
+      items?: { title: string; quantity: number }[];
+    };
+    return [
+      ...(x.items ?? []).map((i) => `${i.title}: ${formatCount(i.quantity)} шт.`),
+      `Чек № ${(x.orders ?? []).join(", № ")}, сумма ${formatRub(x.amount ?? null, { fraction: "auto" })}`,
+    ];
+  }
   return Object.entries(event.changes).map(([k, raw]) => {
     const c = raw as { before: unknown; after: unknown; reset?: boolean };
     const label =
@@ -207,6 +218,7 @@ export function DayMetrics({
   timezone,
   canAdjust,
   onEditNote,
+  exclusions,
 }: {
   day: SalesDay;
   /** Тот же день прошлой недели; `undefined` — ещё грузится. */
@@ -215,6 +227,8 @@ export function DayMetrics({
   timezone: string;
   canAdjust: boolean;
   onEditNote: () => void;
+  /** Блок «Не учитывается в оплате труда». */
+  exclusions?: ReactNode;
 }) {
   const m = effectiveMetrics(day);
   const before = lastWeek ? effectiveMetrics(lastWeek) : null;
@@ -312,6 +326,8 @@ export function DayMetrics({
         </Block>
       </div>
 
+      {exclusions}
+
       {(day.note || canAdjust) && (
         <section className="flex flex-col gap-2 rounded-[14px] border bg-card p-5">
           <header className="flex items-center justify-between gap-3">
@@ -340,14 +356,18 @@ export function DayMetrics({
   );
 }
 
-const eventTitle = (event: SalesEvent) =>
-  event.kind === "adjustment"
+export const eventTitle = (event: SalesEvent) =>
+  event.kind === "exclusion"
+    ? (event.changes.exclusion as { restored?: boolean })?.restored
+      ? "Позиции возвращены в оплату труда"
+      : "Позиции исключены из оплаты труда"
+    : event.kind === "adjustment"
     ? "Исправлены показатели"
     : event.kind === "import"
       ? "Смена перенесена"
       : "Показатели обновлены из Quick Resto";
 const eventWho = (event: SalesEvent) =>
-  event.kind === "adjustment"
+  event.kind === "adjustment" || event.kind === "exclusion"
     ? event.actor_name || "Сотрудник"
     : event.kind === "import"
       ? "Перенос из прежнего учёта"

@@ -403,6 +403,37 @@ const SPECS: Record<string, AuditEventSpec> = {
       },
     ]),
   ),
+  ...Object.fromEntries(
+    ([
+      ["created", "исключил(а) позиции чека из оплаты труда"],
+      ["restored", "вернул(а) позиции чека в оплату труда"],
+    ] as const).map(([action, headline]) => [
+      `sales.payroll_exclusion.${action}`,
+      {
+        icon: action === "created" ? Pencil : RotateCcw,
+        iconClass: "text-brand bg-brand/10",
+        buildHeadline: (e: AuditEvent) => (
+          <>
+            {headline} · смена {formatDate(e.details.date)}
+          </>
+        ),
+        buildDetails: (e: AuditEvent) => (
+          <div className="text-xs text-muted-foreground">
+            {((e.details.items as { title: string; quantity: number }[] | undefined) ?? []).map((i) => (
+              <p key={i.title}>
+                {i.title}: {i.quantity} шт.
+              </p>
+            ))}
+            <p>
+              Чек № {((e.details.orders as number[] | undefined) ?? []).join(", № ")}, сумма{" "}
+              {Number(e.details.amount ?? 0).toLocaleString("ru-RU")} ₽
+            </p>
+            {typeof e.details.reason === "string" && <p>Причина: {e.details.reason}</p>}
+          </div>
+        ),
+      },
+    ]),
+  ),
   "sales.day_archive.imported": {
     icon: FilePlus2,
     iconClass: "text-brand bg-brand/10",

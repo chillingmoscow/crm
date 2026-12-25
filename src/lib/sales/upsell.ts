@@ -1,5 +1,6 @@
 import { isNonSalesLine, validOrder, type Order, type OrderDetail } from "./calculate.ts";
 import type { SalesSettings } from "./types.ts";
+import type { SalesExclusion } from "../payroll/sales-exclusions.ts";
 
 export type UpsellTarget = "dish" | "dish_group" | "modifier" | "modifier_group";
 export type UpsellLine = { target: UpsellTarget; external_id: string; name: string; rate: number };
@@ -93,8 +94,10 @@ export function countUpsellDay(input: {
   lines: UpsellLine[];
   catalog: UpsellCatalog;
   settings: Pick<SalesSettings, "tip_products" | "deposit_products" | "parking_product_ids">;
+  /** Позиции чеков, которые не учитываются в оплате труда. */
+  exclusions?: Pick<SalesExclusion, "order_id" | "items">[];
 }): UpsellDayResult {
-  const { orders, details, staffIds, lines, catalog, settings } = input;
+  const { orders, details, staffIds, lines, catalog, settings, exclusions = [] } = input;
   validateUpsellLines(lines);
   const staff = new Set(staffIds);
   const byId = new Map(details.map((d) => [d.id, d]));
@@ -110,6 +113,16 @@ export function countUpsellDay(input: {
   const qty = new Map<string, number>([...rateByKey.keys()].map((k) => [k, 0]));
   const unknown = new Map<string, number>();
   const paid: Record<string, string> = {};
+  // Остаток исключённого количества по чеку и товару: вычитается из строк
+  // этого чека, поэтому снять больше, чем в нём пробито, нельзя.
+  const excluded = new Map<string, number>();
+  const excludedKey = (orderId: number, l: { product_id: number; kind?: string | null }) =>
+    `${orderId}:${l.kind ?? ""}:${l.product_id}`;
+  for (const e of exclusions)
+    for (const i of e.items) {
+      const k = excludedKey(Number(e.order_id), i);
+      excluded.set(k, precise((excluded.get(k) ?? 0) + Number(i.quantity)));
+    }
 
   for (const o of orders) {
     const d = byId.get(o.id);
@@ -120,6 +133,11 @@ export function countUpsellDay(input: {
       if (!(line.amount > 0) || !(line.quantity > 0)) continue;
       if (isNonSalesLine(line, settings)) continue;
       if (line.kind === "other") continue;
+      const skipKey = excludedKey(o.id, line);
+      const skip = Math.min(excluded.get(skipKey) ?? 0, line.quantity);
+      if (skip > 0) excluded.set(skipKey, precise(excluded.get(skipKey)! - skip));
+      const quantity = precise(line.quantity - skip);
+      if (!(quantity > 0)) continue;
       let itemKey: string;
       if (line.kind === "dish" || line.kind === "modifier") {
         itemKey = `${line.kind}:${line.product_id}`;
@@ -133,10 +151,10 @@ export function countUpsellDay(input: {
       }
       const { key: target, broken } = walkUpsellLine(itemKey, keySet, catalog);
       if (target !== null) {
-        qty.set(target, precise((qty.get(target) ?? 0) + line.quantity));
+        qty.set(target, precise((qty.get(target) ?? 0) + quantity));
         paid[itemKey] = target;
       } else if (broken || !catalog.items.has(itemKey)) {
-        unknown.set(itemKey, precise((unknown.get(itemKey) ?? 0) + line.quantity));
+        unknown.set(itemKey, precise((unknown.get(itemKey) ?? 0) + quantity));
       }
     }
   }

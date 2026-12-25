@@ -24,6 +24,7 @@ import { salesDayNeighbors, salesHistory } from "../actions";
 import { AdjustDrawer } from "./day-adjust-drawer";
 import { CheckAllButton, DayCash } from "./day-cash";
 import { useDayChecks } from "./day-checks";
+import { DayExclusions } from "./day-exclusions";
 import { DayHistory } from "./day-history";
 import { DayMetrics, DayMetricsAside } from "./day-metrics";
 import { salesDayStatus, salesStatuses } from "./sales-status-badge";
@@ -50,6 +51,7 @@ export function DayScreen({
   timezone,
   canAdjust,
   canViewPayroll,
+  canExclude,
   onBack,
   onSaved,
   onNavigate,
@@ -60,6 +62,8 @@ export function DayScreen({
   canAdjust: boolean;
   /** «Выходы в графике» открываются только с правом просмотра зарплаты. */
   canViewPayroll: boolean;
+  /** Исключать позиции чеков из оплаты труда: исправление смен и проверка зарплаты. */
+  canExclude: boolean;
   onBack: () => void;
   /** Новая версия смены: после исправления или фонового обновления. */
   onSaved: (d: SalesDay) => void;
@@ -71,6 +75,8 @@ export function DayScreen({
   const [neighbors, setNeighbors] = useState<Neighbors | null>(null);
   const [neighborsFailed, setNeighborsFailed] = useState(false);
   const [editing, setEditing] = useState<"metrics" | "note" | null>(null);
+  /** Растёт после исключения или возврата: история перечитывается. */
+  const [exclusionsChanged, setExclusionsChanged] = useState(0);
   const screen = useRef<HTMLElement>(null);
   const checks = useDayChecks(day.venue_id, day.business_date);
 
@@ -98,7 +104,7 @@ export function DayScreen({
     return () => {
       live = false;
     };
-  }, [day.id, day.version]);
+  }, [day.id, day.version, exclusionsChanged]);
 
   // Соседние смены и свежая версия этой: открытый экран живёт долго, а
   // смена обновляется из Quick Resto, и правка со старой версией откажет.
@@ -280,6 +286,13 @@ export function DayScreen({
               timezone={timezone}
               canAdjust={canAdjust}
               onEditNote={() => startEditing("note")}
+              exclusions={
+                <DayExclusions
+                  dayId={day.id}
+                  canExclude={canExclude}
+                  onChanged={() => setExclusionsChanged((n) => n + 1)}
+                />
+              }
             />
           </TabsContent>
           <TabsContent value="cash">

@@ -14,6 +14,8 @@ import { businessDate, validDate, addDays } from "@/lib/sales/time";
 import { z } from "zod";
 import { metricKeys, salesSettingsColumns } from "@/lib/sales/types";
 import type {
+  CheckPosition,
+  DayExclusion,
   SalesData,
   SalesDay,
   SalesEvent,
@@ -370,6 +372,63 @@ async function salesHistoryImpl(id: string) {
   if (r.error) throw new Error(r.error.message);
   return r.data ?? [];
 }
+/** Позиции смены, которые сейчас не учитываются в оплате труда. */
+async function loadDayExclusionsImpl(dayId: string) {
+  const s = await scope();
+  z.string().uuid().parse(dayId);
+  const r = await s.db
+    .from<DayExclusion[]>("payroll_sales_exclusions")
+    .select("id,order_id,line_no,title,quantity,amount,part,reason,created_at")
+    .eq("venue_id", s.venueId)
+    .eq("day_id", dayId)
+    .is("restored_at", null)
+    .order("order_id")
+    .order("line_no");
+  if (r.error) throw new Error(r.error.message);
+  return (r.data ?? []).map((x) => ({ ...x, quantity: Number(x.quantity), amount: Number(x.amount) }));
+}
+const orderNumber = z.number().int().positive().max(1e12);
+async function loadCheckPositionsImpl(dayId: string, orderId: number) {
+  const s = await scope("sales.adjust_shifts");
+  z.string().uuid().parse(dayId);
+  if (!orderNumber.safeParse(orderId).success) throw new Error("Введите номер чека");
+  const r = await s.db.rpc("payroll_exclusion_check", { p_day: dayId, p_order: orderId });
+  if (r.error) throw new Error(r.error.message);
+  return (r.data ?? []) as CheckPosition[];
+}
+async function excludeFromPayrollImpl(input: {
+  dayId: string;
+  orderId: number;
+  lines: number[];
+  part: "bar" | "hookah";
+  reason: string;
+}) {
+  const s = await scope("sales.adjust_shifts");
+  z.object({
+    dayId: z.string().uuid(),
+    orderId: orderNumber,
+    lines: z.array(z.number().int().positive()).min(1).max(200),
+    part: z.enum(["bar", "hookah"]),
+    reason: z.string().trim().min(3).max(1000),
+  }).parse(input);
+  const r = await s.db.rpc("payroll_exclusion_create", {
+    p_day: input.dayId,
+    p_order: input.orderId,
+    p_lines: input.lines,
+    p_part: input.part,
+    p_reason: input.reason,
+  });
+  if (r.error) throw new Error(r.error.message);
+  return loadDayExclusionsImpl(input.dayId);
+}
+async function restoreToPayrollImpl(dayId: string, ids: string[]) {
+  const s = await scope("sales.adjust_shifts");
+  z.string().uuid().parse(dayId);
+  z.array(z.string().uuid()).min(1).max(500).parse(ids);
+  const r = await s.db.rpc("payroll_exclusion_restore", { p_day: dayId, p_ids: ids });
+  if (r.error) throw new Error(r.error.message);
+  return loadDayExclusionsImpl(dayId);
+}
 async function requestSalesSyncImpl(dates: string[]) {
   const s = await scope("sales.sync_shifts");
   if (!dates.length || dates.length > 31 || dates.some((d) => !validDate(d)))
@@ -585,6 +644,32 @@ export async function salesHistory(id: string) {
   return actionResult(
     () => salesHistoryImpl(id),
     "Не удалось загрузить историю смены",
+  );
+}
+export async function loadDayExclusions(dayId: string) {
+  return actionResult(
+    () => loadDayExclusionsImpl(dayId),
+    "Не удалось загрузить исключённые позиции",
+  );
+}
+export async function loadCheckPositions(dayId: string, orderId: number) {
+  return actionResult(
+    () => loadCheckPositionsImpl(dayId, orderId),
+    "Не удалось загрузить чек",
+  );
+}
+export async function excludeFromPayroll(
+  input: Parameters<typeof excludeFromPayrollImpl>[0],
+) {
+  return actionResult(
+    () => excludeFromPayrollImpl(input),
+    "Не удалось исключить позиции",
+  );
+}
+export async function restoreToPayroll(dayId: string, ids: string[]) {
+  return actionResult(
+    () => restoreToPayrollImpl(dayId, ids),
+    "Не удалось вернуть позиции",
   );
 }
 export async function requestSalesSync(dates: string[]) {

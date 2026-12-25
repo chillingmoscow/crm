@@ -19,7 +19,7 @@ import {
   loadFinanceExecutionDay,
   type FinanceExecutionRun,
 } from "../native-finance-actions";
-import { eventChangeLines } from "./day-metrics";
+import { eventChangeLines, eventTitle } from "./day-metrics";
 
 type Source = "metrics" | "cash" | "movements" | "finance";
 const sourceLabels: Record<Source, string> = {
@@ -182,23 +182,24 @@ export function DayHistory({
     const all: Item[] = [];
     for (const e of events ?? []) {
       const complete = (e.changes as { complete?: boolean }).complete;
+      const byPerson = e.kind === "adjustment" || e.kind === "exclusion";
       all.push({
         id: `m:${e.id}`,
         source: "metrics",
         at: e.created_at,
         title:
-          e.kind === "adjustment"
-            ? "Исправлены показатели"
+          byPerson
+            ? eventTitle(e)
             : e.kind === "import"
               ? "Смена перенесена из прежнего учёта"
               : complete
                 ? "Показатели обновлены из Quick Resto, смена завершена"
                 : "Промежуточное обновление из Quick Resto",
         lines: [
-          ...(e.kind === "adjustment" ? eventChangeLines(e) : []),
-          ...(e.reason && e.kind === "adjustment" ? [`«${e.reason}»`] : []),
+          ...(byPerson ? eventChangeLines(e) : []),
+          ...(e.reason && byPerson ? [`«${e.reason}»`] : []),
         ],
-        meta: e.kind === "adjustment" ? e.actor_name || "Сотрудник" : "автоматически",
+        meta: byPerson ? e.actor_name || "Сотрудник" : "автоматически",
       });
     }
     cash.rows.forEach((entry, i) => {

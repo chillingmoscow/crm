@@ -651,6 +651,7 @@ export function ShiftsClient({
           timezone={data.timezone}
           canAdjust={can("adjust")}
           canViewPayroll={data.permissions.includes("payroll.view")}
+          canExclude={can("adjust") && data.permissions.includes("payroll.review")}
           onBack={() => setDrawer(null)}
           onSaved={(d) => {
             // Экран смены остаётся открытым с новыми значениями; список

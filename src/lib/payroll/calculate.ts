@@ -10,6 +10,7 @@ import type {
   Adjustment,
   Rates,
 } from "./types";
+import type { ExcludedBasis } from "./sales-exclusions";
 export const round = (n: number) =>
   Math.round((n + Number.EPSILON) * 100) / 100;
 export function validateRates(rates: Rates) {
@@ -101,6 +102,8 @@ export function computeAccrual(input: {
   roleCount: number;
   tipRecipients: number;
   metrics: Record<string, number | null>;
+  /** Сколько уже снято с базы процента исключёнными позициями чеков — для пояснения. */
+  excluded?: ExcludedBasis;
   extra: number | null;
   attendanceIssues: string[];
   adjustments: Adjustment[];
@@ -150,14 +153,15 @@ export function computeAccrual(input: {
   );
   const ratePct = rate?.percent ?? (m.basis === "none" ? 0 : null),
     pct = ratePct === null || m.basis === "none" || !cut?.percent ? ratePct : Math.max(0, round(ratePct - cut.percent)),
-    basis = m.basis === "none" ? 0 : metrics[m.basis];
+    basis = m.basis === "none" ? 0 : metrics[m.basis],
+    without = m.basis === "none" ? 0 : (input.excluded?.[m.basis as keyof ExcludedBasis] ?? 0);
   if (pct === null || basis === null || basis === undefined)
     issues.push("Нет ставки процента или базы продаж");
   add(
     "percent",
     "Процент от продаж",
     pct === null || basis == null ? null : Math.round((basis * pct) / 100),
-    `${basis == null ? "—" : basis.toLocaleString("ru-RU")} ₽ × ${pct ?? "—"}% · ${m.basis === "hookah" ? "кальяны" : m.basis === "bar" ? "бар" : "оборот"}${pct !== ratePct ? ` · ставка новичка, −${cut?.percent}%` : ""}`,
+    `${basis == null ? "—" : basis.toLocaleString("ru-RU")} ₽ × ${pct ?? "—"}% · ${m.basis === "hookah" ? "кальяны" : m.basis === "bar" ? "бар" : "оборот"}${pct !== ratePct ? ` · ставка новичка, −${cut?.percent}%` : ""}${without > 0 ? ` · без исключённых позиций на ${without.toLocaleString("ru-RU")} ₽` : ""}`,
     "Quick Resto · финансовая смена",
   );
   if (input.extraShare !== undefined) {

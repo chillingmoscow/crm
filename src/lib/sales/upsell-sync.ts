@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { queuePayroll } from "@/lib/payroll/sync";
+import type { SalesExclusion } from "@/lib/payroll/sales-exclusions";
 import type { Order, OrderDetail } from "./calculate";
 import { salesSettingsColumns, type SalesSettings } from "./types";
 import { countUpsellDay, type UpsellCatalog, type UpsellLine } from "./upsell";
@@ -143,6 +144,15 @@ export async function processUpsellDay(): Promise<{ idle: boolean; error?: boole
       .single();
     if (settings.error || !settings.data) throw new UpsellDayError("Продажи не настроены");
 
+    const exclusions = await db
+      .from<Pick<SalesExclusion, "order_id" | "items">[]>("payroll_sales_exclusions")
+      .select("order_id,items")
+      .eq("account_id", day.account_id)
+      .eq("venue_id", day.venue_id)
+      .eq("business_date", day.date)
+      .is("restored_at", null);
+    if (exclusions.error) throw new Error(exclusions.error.message);
+
     const { catalog, syncedAt } = await loadUpsellCatalog(db, day.account_id);
 
     let result;
@@ -154,6 +164,7 @@ export async function processUpsellDay(): Promise<{ idle: boolean; error?: boole
         lines: day.lines,
         catalog,
         settings: settings.data,
+        exclusions: exclusions.data ?? [],
       });
     } catch (e) {
       // Тексты ошибок upsell.ts русские и понятны пользователю.

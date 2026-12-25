@@ -70,6 +70,27 @@ export type SalesEvent = {
   reason: string;
   created_at: string;
 };
+/** Позиция чека, которая не учитывается в оплате труда (миграция 546). */
+export type DayExclusion = {
+  id: string;
+  order_id: number;
+  line_no: number;
+  title: string;
+  quantity: number;
+  /** Сумма с модификаторами, без сервисного сбора. */
+  amount: number;
+  part: "bar" | "hookah";
+  reason: string;
+  created_at: string;
+};
+export type CheckPosition = {
+  line: number;
+  title: string;
+  quantity: number;
+  amount: number;
+  modifiers: { title: string; quantity: number }[];
+  excluded: boolean;
+};
 export type SalesSettings = {
   account_id: string;
   venue_id: string;

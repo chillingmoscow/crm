@@ -73,6 +73,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // `_synced` ловит и `payroll.employee.hired_on_synced` (дата приёма из карточки).
     "_synced",
     ".reviewed",
+    // `payroll.adjustment.comment_reviewed` — комментарий отмечен рассмотренным.
+    "_reviewed",
     ".resolved",
     ".unresolved",
     // Сверка выдачи зарплаты с изъятием из кассы (`payroll.payout_plan.reconciled`).

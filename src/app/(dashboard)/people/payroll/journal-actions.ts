@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { validDate } from "@/lib/sales/time";
 import { z } from "zod";
@@ -112,6 +112,12 @@ async function commentPayrollEntryImpl(
   });
   if (r.error) throw new Error(r.error.message);
 }
+async function reviewPayrollCommentImpl(commentId: string) {
+  uuid.parse(commentId);
+  const { database } = await db();
+  const r = await database.rpc("payroll_comment_review", { p_comment: commentId });
+  if (r.error) throw new Error(r.error.message);
+}
 export type PayrollEntryDetail = {
   comments: {
     id: string;
@@ -148,7 +154,7 @@ async function loadPayrollEntryImpl(
     .eq("id", id)
     .single();
   if (parent.error || !parent.data) throw new Error("Запись недоступна");
-  const [comments, history, photos, notification] = await Promise.all([
+  const [comments, history, photos, notification, permissions] = await Promise.all([
     database
       .from<PayrollEntryDetail["comments"]>("payroll_adjustment_comments")
       .select("*")
@@ -175,6 +181,7 @@ async function loadPayrollEntryImpl(
       .select("state,attempts,last_error")
       .eq("adjustment_id", id)
       .maybeSingle(),
+    getCachedPermissions(),
   ]);
   for (const r of [comments, history, photos])
     if (r.error) throw new Error(r.error.message);
@@ -183,7 +190,9 @@ async function loadPayrollEntryImpl(
       .filter((h) => h.action === "commented")
       .map((h) => [h.details.comment_id, h.actor_name]),
   );
-  const entries = [...(history.data ?? [])];
+  // «Рассмотрено» — внутренняя отметка управляющих: сотруднику её не показываем.
+  const reviewer = permissions.includes("payroll.review");
+  const entries = (history.data ?? []).filter((h) => reviewer || h.action !== "comment_reviewed");
   // Older imports have no original author/event. Show the actual import time,
   // never invent an original creation event or assign it to the current viewer.
   if (!entries.some((h) => h.action === "created") && parent.data.created_at) {
@@ -331,6 +340,9 @@ export async function deletePayrollEntry(id: string, reason: string) {
 }
 export async function commentPayrollEntry(id: string, body: string, requestKey: string) {
   return actionResult(() => commentPayrollEntryImpl(id, body, requestKey), "Не удалось отправить комментарий");
+}
+export async function reviewPayrollComment(commentId: string) {
+  return actionResult(() => reviewPayrollCommentImpl(commentId), "Не удалось отметить комментарий рассмотренным");
 }
 export async function loadPayrollEntry(id: string) {
   return actionResult(() => loadPayrollEntryImpl(id), "Не удалось загрузить запись");

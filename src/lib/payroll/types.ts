@@ -153,6 +153,8 @@ export type Adjustment = {
   external_state?: "not_required" | "pending" | "done" | "review";
   /** Возврат бонусов Quick Resto, поставленный при удалении записи и ещё не законченный. */
   bonus_return?: "pending" | "review";
+  /** Комментарий сотрудника, который ждёт ответа (id); только у тех, кто проверяет начисления. */
+  open_comment?: string;
   id: string;
   employee_id: string;
   business_date: string;

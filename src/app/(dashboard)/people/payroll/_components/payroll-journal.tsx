@@ -9,6 +9,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import {
   Plus,
   Camera,
+  Check,
   MessageCircle,
   Trash2,
   AlertTriangle,
@@ -17,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
+import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -49,6 +51,7 @@ import {
   deletePayrollEntry,
   commentPayrollEntry,
   loadPayrollEntry,
+  reviewPayrollComment,
   uploadPayrollPhoto,
   type PayrollEntryDetail,
 } from "@/app/(dashboard)/people/payroll/journal-actions";
@@ -193,15 +196,29 @@ export function PayrollJournal({
   openId?: string | null;
   onOpenIdChange?: (id: string | null) => void;
 }) {
+  const searchParams = useSearchParams();
+  // Ссылка из уведомления или с главной: `entry` — запись, `view=comments` — сразу её
+  // комментарии, `comments=open` — журнал только с теми, что ждут ответа.
+  const linkedEntry = drawerOnly ? null : searchParams.get("entry");
+  const linkedComments = searchParams.get("view") === "comments";
   const [kind, setKind] = useState("all"),
     [employee, setEmployee] = useState("all"),
-    [showDeleted, setShowDeleted] = useState(false);
+    [showDeleted, setShowDeleted] = useState(false),
+    [onlyOpen, setOnlyOpen] = useState(!drawerOnly && searchParams.get("comments") === "open");
   const [createKind, setCreateKind] = useState<"deduction" | "allowance">("deduction");
   const [creating, setCreating] = useState(false),
     [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
   const selectedId = openId !== undefined ? openId : ownSelectedId;
-  const setSelectedId = (id: string | null) =>
-    onOpenIdChange ? onOpenIdChange(id) : setOwnSelectedId(id);
+  const setSelectedId = (id: string | null) => {
+    if (onOpenIdChange) return onOpenIdChange(id);
+    setOwnSelectedId(id);
+    // Карточку, открытую по ссылке, закрыли: без чистки адреса её снова откроет автообновление.
+    const url = new URL(window.location.href);
+    if (id || !url.searchParams.has("entry")) return;
+    url.searchParams.delete("entry");
+    url.searchParams.delete("view");
+    window.history.replaceState(null, "", url);
+  };
   const [detail, setDetail] = useState<PayrollEntryDetail | null>(null),
     [error, setError] = useState("");
   const [busy, setBusy] = useState(false),
@@ -226,6 +243,8 @@ export function PayrollJournal({
         : [],
     ),
   ), [data.payments]);
+  const opensComments = useRef(false);
+  opensComments.current = !!selected?.open_comment || (linkedComments && !!selectedId && selectedId === linkedEntry);
   const selectedPaid = !!selected && paidBonuses.has(selected.id);
   // Выплата премии: из неё берутся счёт списания и состояние отправки в Adesk.
   const selectedPayment = selected
@@ -236,6 +255,10 @@ export function PayrollJournal({
     : null;
   const operation = usePaymentOperation(operationId);
   const canWrite = data.permissions.includes("payroll.review");
+  // Ответили или отметили рассмотренным — метка уходит сразу, не дожидаясь перечитывания списка.
+  const [settledComment, setSettledComment] = useState<string | null>(null);
+  const openComment =
+    canWrite && selected?.open_comment !== settledComment ? selected?.open_comment : undefined;
   const entryLive = canWrite && !!selected && !selected.deleted_at;
   const canEditSelected = entryLive && Object.hasOwn(editTitles, selected.kind);
   /** Запись проведена бонусами Quick Resto: удаление сначала возвращает бонусы. */
@@ -294,6 +317,13 @@ export function PayrollJournal({
       setBusy(false);
     }
   };
+  /** Список перечитываем в фоне: он тяжёлый, а карточку в это время можно закрывать. */
+  const settleComment = () => {
+    if (openComment) setSettledComment(openComment);
+    onChange().catch(() => {
+      // Список обновится при следующем автообновлении.
+    });
+  };
   const reloadDetail = async () => {
     if (!selectedId) return;
     const next = unwrapAction(await loadPayrollEntry(selectedId));
@@ -305,7 +335,8 @@ export function PayrollJournal({
     setComment("");
     setDeleting(false);
     setEditing(false);
-    setDetailTab("details");
+    // Есть вопрос без ответа или пришли по ссылке на комментарий — открываем сразу комментарии.
+    setDetailTab(opensComments.current ? "comments" : "details");
     if (!selectedId) return;
     let live = true;
     const load = () =>
@@ -330,16 +361,15 @@ export function PayrollJournal({
     };
   }, [selectedId]);
   useEffect(() => {
-    if (drawerOnly) return;
-    const id = new URLSearchParams(window.location.search).get("entry");
-    if (id && data.adjustments.some((a) => a.id === id)) setOwnSelectedId(id);
-  }, [data.adjustments, drawerOnly]);
+    if (linkedEntry && data.adjustments.some((a) => a.id === linkedEntry)) setOwnSelectedId(linkedEntry);
+  }, [data.adjustments, linkedEntry]);
   const rows = data.adjustments.filter(
     (a) =>
       a.business_date.startsWith(month.slice(0, 7)) &&
       (!employeeId || a.employee_id === employeeId) &&
       (employee === "all" || a.employee_id === employee) &&
       (kind === "all" || a.kind === kind) &&
+      (!onlyOpen || !!a.open_comment) &&
       (showDeleted || !a.deleted_at),
   );
   const columns = useMemo<ColumnDef<Adjustment>[]>(
@@ -394,7 +424,14 @@ export function PayrollJournal({
             return <span className="inline-flex" data-tip={status.tip}><StatusBadge tone={status.tone} className="whitespace-nowrap">{status.label}</StatusBadge></span>;
           }
           if (r.deleted_at) return <span className="line-clamp-2 min-w-0 text-muted-foreground line-through" data-tip={r.reason}>{r.reason}</span>;
-          return <span className="line-clamp-2" data-tip={r.reason}>{r.reason}</span>;
+          const reason = <span className="line-clamp-2" data-tip={r.reason}>{r.reason}</span>;
+          if (!r.open_comment) return reason;
+          return (
+            <span className="flex min-w-0 flex-col items-start gap-1">
+              {reason}
+              <span className="inline-flex" data-tip="Сотрудник оставил комментарий, на него ещё не ответили"><StatusBadge tone="warning" className="whitespace-nowrap">Ждёт ответа</StatusBadge></span>
+            </span>
+          );
         },
       })),
     [data.employees, paidBonuses, month],
@@ -477,7 +514,9 @@ export function PayrollJournal({
               r.reason ? <span className="line-clamp-2">{r.reason}</span> : null,
               paidBonuses.has(r.id) ? "выплачена" : null,
             ],
-            status: status.tone === "success" ? null : <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
+            status: r.open_comment
+              ? <StatusBadge tone="warning">Ждёт ответа</StatusBadge>
+              : status.tone === "success" ? null : <StatusBadge tone={status.tone}>{status.label}</StatusBadge>,
           };
         }}
         actions={
@@ -489,11 +528,12 @@ export function PayrollJournal({
           </>
         }
         filters={{
-          active: kind !== "all" || employee !== "all" || showDeleted,
+          active: kind !== "all" || employee !== "all" || showDeleted || onlyOpen,
           onReset: () => {
             setKind("all");
             setEmployee("all");
             setShowDeleted(false);
+            setOnlyOpen(false);
           },
           chips: (
             <>
@@ -520,6 +560,17 @@ export function PayrollJournal({
                   })),
                 ]}
               />
+              {(canWrite || onlyOpen) && (
+                <TableFilterChip
+                  label="Комментарии"
+                  value={onlyOpen ? "open" : ""}
+                  onChange={(v) => setOnlyOpen(v === "open")}
+                  options={[
+                    { value: "", label: "Все записи" },
+                    { value: "open", label: "Ждут ответа" },
+                  ]}
+                />
+              )}
               <TableFilterChip
                 label="Удалённые"
                 value={showDeleted ? "shown" : ""}
@@ -738,6 +789,7 @@ export function PayrollJournal({
                           deleted: "Удалена запись",
                           updated: "Изменена запись",
                           commented: "Добавлен комментарий",
+                          comment_reviewed: "Комментарий рассмотрен",
                           photo_added: "Добавлена фотография",
                           bonus_operation: "Обработка бонусной операции",
                         }[h.action] ?? h.action}
@@ -783,23 +835,45 @@ export function PayrollJournal({
                       onChange={(e) => setComment(e.target.value)}
                       maxLength={4000}
                     />
-                    <Button
-                      disabled={busy || !comment.trim()}
-                      onClick={() =>
-                        void run(async () => {
-                          unwrapAction(await commentPayrollEntry(
-                            selected.id,
-                            comment,
-                            crypto.randomUUID(),
-                          ));
-                          setComment("");
-                          await reloadDetail();
-                        })
-                      }
-                    >
-                      <MessageCircle size={15} />
-                      Отправить
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={busy || !comment.trim()}
+                        onClick={() =>
+                          void run(async () => {
+                            unwrapAction(await commentPayrollEntry(
+                              selected.id,
+                              comment,
+                              crypto.randomUUID(),
+                            ));
+                            setComment("");
+                            // Ответ закрывает вопрос.
+                            settleComment();
+                            await reloadDetail();
+                          })
+                        }
+                      >
+                        <MessageCircle size={15} />
+                        Отправить
+                      </Button>
+                      {openComment && (
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          data-tip="Закрыть вопрос без ответа. Сотрудник уведомление не получит"
+                          onClick={() =>
+                            void run(async () => {
+                              unwrapAction(await reviewPayrollComment(openComment));
+                              toast.success("Комментарий рассмотрен");
+                              settleComment();
+                              await reloadDetail();
+                            })
+                          }
+                        >
+                          <Check size={15} />
+                          Рассмотрено
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
               </TabsContent>

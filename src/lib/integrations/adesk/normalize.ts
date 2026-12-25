@@ -1,8 +1,10 @@
-import type { AdeskAccount, AdeskOperation, AdeskPart, AdeskRef } from "./types.ts";
+import type { AdeskAccount, AdeskOperation, AdeskPart, AdeskRef, AdeskRequisites } from "./types.ts";
 
 export class AdeskError extends Error {
   kind: "access" | "temporary" | "data";
   retryMinutes: number;
+  /** Adesk просит подождать (429): следующие запросы тоже не пройдут. */
+  tooMany = false;
   constructor(message: string, kind: "access" | "temporary" | "data", retryMinutes: number) {
     super(message);
     this.name = "AdeskError";
@@ -140,4 +142,25 @@ export function normalizeRef(kind: AdeskRef["kind"], raw: unknown): AdeskRef {
   const group = kind === "category" ? obj(r.group) : kind === "contractor" ? obj(r.category) : null;
   if (group) data.group = { id: group.id ?? null, name: group.name ?? null };
   return { kind, adesk_id: id(r.id, "номер в справочнике"), name: text(r.name) || "Без названия", data };
+}
+
+/** Контрольные цифры ИНН. Опечатка в Adesk не должна ни объединить двух контрагентов, ни попасть в наш справочник. */
+export function innValid(inn: string): boolean {
+  if (!/^(\d{10}|\d{12})$/.test(inn)) return false;
+  const d = [...inn].map(Number);
+  const check = (weights: number[]) => (weights.reduce((s, w, i) => s + w * d[i], 0) % 11) % 10;
+  return Number(inn) > 0 && (d.length === 10
+    ? check([2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[9]
+    : check([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[10] && check([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[11]);
+}
+
+/** У контрагента бывает несколько реквизитов. Разные ИНН — непонятно, кто это: не выбираем. Номера счетов не берём. */
+export function normalizeRequisites(contractor: number, body: Raw): AdeskRequisites {
+  if (!Array.isArray(body.requisites)) unclear("реквизиты контрагента");
+  const list = (body.requisites as unknown[]).map((r) => obj(r) ?? unclear("реквизиты контрагента"));
+  const known = list.filter((r) => innValid(text(r.inn)));
+  if (new Set(known.map((r) => text(r.inn))).size > 1) unclear("у контрагента несколько ИНН");
+  const best = known[0] ?? list[0];
+  if (!best) return { adesk_id: contractor, inn: null, kpp: null, legal_name: null };
+  return { adesk_id: contractor, inn: known.length ? text(best.inn) : null, kpp: /^\d{4}[\dA-Z]{2}\d{3}$/.test(text(best.kpp)) ? text(best.kpp) : null, legal_name: text(best.name) || null };
 }

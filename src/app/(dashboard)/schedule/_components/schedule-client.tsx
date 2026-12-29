@@ -24,6 +24,7 @@ import {
   Pencil,
   UserPlus,
   CalendarPlus,
+  ClipboardPaste,
   Clock,
   ArrowLeftRight,
   ClipboardCheck,
@@ -107,6 +108,8 @@ import {
 import { EmployeePicker } from "./employee-picker";
 import { EmployeeStrip } from "./employee-strip";
 import { ApplyTemplateDialog } from "./apply-template-dialog";
+import { ROSTER_FORM, RosterDrawer } from "./roster-drawer";
+import { useRestoredDraft } from "@/lib/deploy/client";
 import { ToolbarCountButton } from "@/components/shared/toolbar-count-button";
 import { ShiftDetails } from "./shift-details";
 import {
@@ -495,6 +498,14 @@ export function ScheduleClient({
   /** «Задача на день»: день и, из меню смены, её шаблон. */
   const [taskAssign, setTaskAssign] = useState<{ day: string; template?: string | null } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  /** «Смены списком»: вставка сообщения с графиком. */
+  const [paste, setPaste] = useState<{ key: number; text: string; restored: boolean } | null>(null);
+  const [pasteDraft, dropPasteDraft] = useRestoredDraft<{ text?: string }>(ROSTER_FORM);
+  useEffect(() => {
+    if (!pasteDraft) return;
+    if (pasteDraft.text) setPaste({ key: Date.now(), text: pasteDraft.text, restored: true });
+    dropPasteDraft();
+  }, [pasteDraft, dropPasteDraft]);
   const [templateOverlay, setTemplateOverlay] = useState<ShiftTemplate | null>(null);
   const [applyTemplate, setApplyTemplate] = useState<{
     id: string;
@@ -526,6 +537,7 @@ export function ScheduleClient({
   const shownSelected = useExitValue(selected);
   const shownSwapFor = useExitValue(swapFor);
   const shownTaskAssign = useExitValue(taskAssign);
+  const shownPaste = useExitValue(paste);
   const shownShiftEditor = useExitValue(editor?.type === "shift" ? editor : null);
   const shownTemplateEditor = useExitValue(editor?.type === "template" ? editor : null);
   const shownTemplateOverlay = useExitValue(templateOverlay);
@@ -1706,6 +1718,7 @@ export function ScheduleClient({
   );
   const calendarVisible = tab === "calendar" && !(selectedTask && calendarTasks);
   const canPublish = can("shift_publish") && draftShifts.length > 0;
+  const canPaste = canPlan && can("shift_create") && can("shift_assign");
   const filtersActive = department !== "all" || publication !== "all";
   const today = dateInZone(new Date(), data.timezone);
   const myTasks = calendarTasksWeek === week
@@ -1950,7 +1963,7 @@ export function ScheduleClient({
                 }
                 primaryActions={
                   <>
-                    {can("shift_create") && can("checklist_edit") ? (
+                    {can("shift_create") && (can("checklist_edit") || canPaste) ? (
                       // Кнопка открывает меню «Смена / Задача» — без шеврона (design-system, «Кнопки»).
                       <Popover open={addOpen} onOpenChange={setAddOpen}>
                         <PopoverTrigger asChild>
@@ -1962,7 +1975,8 @@ export function ScheduleClient({
                         <PopoverContent align="end" className="w-60 p-1">
                           {[
                             { key: "shift", icon: CalendarPlus, label: "Смена", hint: "Сотруднику на день" },
-                            { key: "task", icon: ListChecks, label: "Задача", hint: "Разово на день — кто будет на смене" },
+                            ...(canPaste ? [{ key: "roster", icon: ClipboardPaste, label: "Смены списком", hint: "Из сообщения с графиком" }] : []),
+                            ...(can("checklist_edit") ? [{ key: "task", icon: ListChecks, label: "Задача", hint: "Разово на день — кто будет на смене" }] : []),
                           ].map((item) => (
                             <button
                               key={item.key}
@@ -1970,6 +1984,7 @@ export function ScheduleClient({
                               onClick={() => {
                                 setAddOpen(false);
                                 if (item.key === "shift") create(addDay);
+                                else if (item.key === "roster") setPaste({ key: Date.now(), text: "", restored: false });
                                 else setTaskAssign({ day: addDay });
                               }}
                               className="flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
@@ -2700,6 +2715,24 @@ export function ScheduleClient({
             if (!showTasks) changeView("tasks");
             else void refreshCalendarTasks(true);
           }}
+        />
+      )}
+      {shownPaste && (
+        <RosterDrawer
+          key={shownPaste.key}
+          open={!!paste}
+          data={data}
+          initialText={shownPaste.text}
+          restored={shownPaste.restored}
+          personName={name}
+          payModel={casualPayModel}
+          canPublish={can("shift_publish")}
+          onClose={(firstDate) => {
+            setPaste(null);
+            // Созданное сразу на экране: неделя первого дня списка.
+            if (firstDate) setWeek(weekStart(firstDate));
+          }}
+          onChanged={refresh}
         />
       )}
       {shownShiftEditor && (() => {

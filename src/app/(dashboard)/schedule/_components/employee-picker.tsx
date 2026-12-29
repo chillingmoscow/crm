@@ -19,6 +19,7 @@ import type { ScheduleData } from "@/lib/schedule/types";
 import { personInitials } from "@/lib/format/initials";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { sortEmployees } from "@/lib/people/employee-order";
+import { cn } from "@/lib/utils";
 
 type Option = {
   value: string;
@@ -116,6 +117,10 @@ export function EmployeePicker({
   emptyLabel,
   includeCasual = true,
   addCasualLink = false,
+  compact = false,
+  placeholder,
+  attention = false,
+  label = "Сотрудник",
   id,
 }: {
   data: ScheduleData;
@@ -129,6 +134,14 @@ export function EmployeePicker({
   includeCasual?: boolean;
   /** Ведёт в «Сотрудники → Добавить → Подменный». */
   addCasualLink?: boolean;
+  /** Ячейка таблицы: только имя — без фото, должности и стрелки. */
+  compact?: boolean;
+  /** Подпись невыбранного, если она не совпадает с `emptyLabel`. */
+  placeholder?: string;
+  /** Здесь нужно выбрать человека: рамка предупреждения. */
+  attention?: boolean;
+  /** Имя кнопки для скринридера. */
+  label?: string;
   id?: string;
 }) {
   const router = useRouter();
@@ -188,11 +201,17 @@ export function EmployeePicker({
           id={id}
           type="button"
           aria-expanded={open}
-          aria-label="Сотрудник"
+          aria-label={compact ? `${label}: ${selected?.name ?? placeholder ?? emptyLabel ?? "не выбран"}` : label}
           disabled={disabled}
-          className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 py-1 text-left text-sm font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          className={cn(
+            "flex min-h-10 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 py-1 text-left text-sm font-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+            compact && "px-2",
+            attention && "border-amber-500/60",
+          )}
         >
-          {selected ? (
+          {selected && compact ? (
+            <span className="min-w-0 flex-1 break-words leading-tight">{selected.name}</span>
+          ) : selected ? (
             <>
               <Avatar name={selected.name} src={selected.avatar} />
               <span className="min-w-0 flex-1 break-words">
@@ -201,11 +220,11 @@ export function EmployeePicker({
               </span>
             </>
           ) : (
-            <span className="flex-1 truncate text-muted-foreground">
-              {emptyLabel ?? "Выберите сотрудника"}
+            <span className={cn("min-w-0 flex-1 text-muted-foreground", compact ? "break-words leading-tight" : "truncate")}>
+              {placeholder ?? emptyLabel ?? "Выберите сотрудника"}
             </span>
           )}
-          <ChevronDown className="size-4 shrink-0 opacity-50" />
+          {!compact && <ChevronDown className="size-4 shrink-0 opacity-50" />}
         </button>
       </PopoverTrigger>
       {/* Внутри drawer'а — портал в диалог, чтобы список прокручивался колесом. */}

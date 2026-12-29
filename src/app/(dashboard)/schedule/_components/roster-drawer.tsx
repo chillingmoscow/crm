@@ -525,7 +525,7 @@ export function RosterDrawer({
                 />
               )}
             </Field>
-            {busy === "read" && <p role="status" className="text-sm text-muted-foreground">Обычно это занимает до полуминуты.</p>}
+            {busy === "read" && <p role="status" className="text-sm text-muted-foreground">Обычно это занимает несколько секунд.</p>}
             {errorLine}
           </>
         )}

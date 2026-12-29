@@ -53,25 +53,33 @@ export function mergeActs(
   timezone: string,
 ): JournalRow[] {
   const byNumber = new Map(acts.flatMap((a) => a.qrNumbers.map((n) => [n, a] as const)));
-  // Правка пересоздаёт черновик, и Quick Resto отдаёт ему прежний номер: в журнале могут стоять
-  // и удалённый документ, и новый. Акт — у живого, а у пропавшего только если живого нет.
-  const alive = new Set(rows.filter((r) => !r.native?.missing_at).map((r) => `${r.name}:${r.date.slice(0, 7)}`));
   const found = new Set<string>();
-  const merged: JournalRow[] = rows.map((row) => {
+  // Документа больше нет в Quick Resto: в суммы и удержание он не входит, в списке его не показываем.
+  // Правка пересоздаёт черновик с прежним номером, поэтому акт ищем только среди живых документов.
+  const live = rows.filter((r) => !r.native?.missing_at);
+  const merged: JournalRow[] = live.map((row) => {
     const act = byNumber.get(row.name);
     if (!act) return row;
     const date = dayIn(act.occurredAt, timezone);
     // Дату акта перенесли в другой месяц, а журнал ещё помнит прежний черновик: строка не его.
     if (row.date.slice(0, 7) !== date.slice(0, 7)) return row;
-    const missing = !!row.native?.missing_at;
-    if (missing && alive.has(`${row.name}:${row.date.slice(0, 7)}`)) return row;
     found.add(act.id);
     // Quick Resto в журнале мог отстать: у непроведённого и только что проведённого акта
-    // верны статус и дата Sheerly. «Нет в источнике» не прячем.
-    return missing ? { ...row, act } : { ...row, date, act, ...statusOf(act) };
+    // верны статус и дата Sheerly.
+    return { ...row, date, act, ...statusOf(act) };
   });
+  // Проведённый документ удалили прямо в Quick Resto: акта Sheerly тоже больше нет. У пропавшего
+  // черновика (правка его пересоздала) акт остаётся.
+  const removed = new Set(
+    rows
+      .filter((r) => r.native?.missing_at && r.native.payload?.processed)
+      .map((r) => `${r.name}:${r.date.slice(0, 7)}`),
+  );
   for (const act of acts) {
     if (found.has(act.id)) continue;
+    const month = dayIn(act.occurredAt, timezone).slice(0, 7);
+    if (act.status === "posted" && act.qrNumbers.length > 0 && act.qrNumbers.every((n) => removed.has(`${n}:${month}`)))
+      continue;
     merged.push({
       id: `act:${act.id}`,
       date: dayIn(act.occurredAt, timezone),

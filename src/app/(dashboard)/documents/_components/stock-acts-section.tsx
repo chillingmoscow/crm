@@ -10,7 +10,8 @@ import { PageFrame } from "@/components/shared/page-frame";
 import { PeriodStepper } from "@/components/shared/period-stepper";
 import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
-import { TableConditions, TableControls, TableFilterChip, TablePageHeader } from "@/components/shared/table";
+import { useBulkPost } from "@/components/shared/stock-acts/bulk-post";
+import { TableConditions, TableControls, TableFilterChip, TablePageHeader, TableSortPicker } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,9 +23,10 @@ import { ACT_SECTION, type ActFormSetup, type SheetKind } from "@/lib/stock/acts
 import { isActInProgress } from "@/lib/stock/acts/processing";
 import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 import { actsViewOptions, type ActsView } from "@/lib/stock/writeoff-acts";
+import { cn } from "@/lib/utils";
 import { loadMyStockActs } from "../writeoffs/acts-actions";
 import { ActCard } from "../writeoffs/_components/act-card";
-import { ActList } from "./act-list";
+import { ActsTable, useActsTable } from "./acts-table";
 import { useActsProgress } from "./use-acts-progress";
 import { useMonthActs, type ActsLoadState, type InitialMonthActs } from "./use-month-acts";
 
@@ -164,6 +166,7 @@ export function StockActsSection({
   useCreateRequest(canCreate, openNew);
   useActsProgress(acts, reload);
 
+  const [openId, setOpenId] = useState<string | null>(null);
   const lists = useMemo(
     () => ({
       // Отклонённый акт — не документ: его видит только автор в «Моих».
@@ -174,7 +177,8 @@ export function StockActsSection({
     [acts, me],
   );
   const shown = lists[view];
-  const [openId, setOpenId] = useState<string | null>(null);
+  const list = useActsTable({ kind, venueId, acts: shown, timezone, onOpen: setOpenId, resetKey: `${month}:${view}` });
+  const bulkPost = useBulkPost({ acts, timezone, onChanged: reload, onFinished: list.clearSelection });
   const openAct = acts.find((a) => a.id === openId) ?? null;
   const shownAct = useExitValue(openAct);
   const minMonth = shiftMonth(currentMonth, -MONTHS_BACK);
@@ -185,7 +189,7 @@ export function StockActsSection({
   const detail = pending ? stockActsOldestDetail(pending.oldestAt, new Date(), timezone, kind) : null;
 
   return (
-    <PageFrame className="space-y-4">
+    <PageFrame className={cn("space-y-4", list.selectedCount > 0 && "pb-28 md:pb-24")}>
       <Breadcrumbs items={[{ label: "Документы" }, { label: section.title }]} />
       <TablePageHeader
         title={section.title}
@@ -213,6 +217,17 @@ export function StockActsSection({
           <TableControls
             primaryActions={canCreate ? <AddActButton onClick={openNew} /> : undefined}
             filters={{ active: view !== "all", onClick: () => setFiltersOpen((v) => !v) }}
+            sort={{
+              active: list.sorting.length > 0,
+              content: (
+                <TableSortPicker
+                  sorting={list.sorting}
+                  onChange={list.setSorting}
+                  fields={list.sortFields}
+                  labels={list.labels}
+                />
+              ),
+            }}
           />
         }
       />
@@ -220,23 +235,28 @@ export function StockActsSection({
         label={`Условия списка: ${section.title}`}
         open={filtersOpen}
         hasFilters={view !== "all"}
-        sorting={[]}
-        onSortingChange={() => {}}
-        sortFields={[]}
-        sortLabels={{}}
-        onReset={() => setView("all")}
+        sorting={list.sorting}
+        onSortingChange={list.setSorting}
+        sortFields={list.sortFields}
+        sortLabels={list.labels}
+        onReset={() => {
+          setView("all");
+          list.setSorting([]);
+        }}
       >
-        <TableFilterChip
-          label="Акты"
-          value={view === "all" ? "" : view}
-          onChange={(v) => setView((v || "all") as ActsView)}
-          options={actsViewOptions({
-            canPost: true,
-            canCreate,
-            pending: lists.pending.length,
-            mine: lists.mine.length,
-          })}
-        />
+        {(filtersOpen || view !== "all") && (
+          <TableFilterChip
+            label="Акты"
+            value={view === "all" ? "" : view}
+            onChange={(v) => setView((v || "all") as ActsView)}
+            options={actsViewOptions({
+              canPost: true,
+              canCreate,
+              pending: lists.pending.length,
+              mine: lists.mine.length,
+            })}
+          />
+        )}
       </TableConditions>
       {/* Самые старые уже на экране: про остальные месяцы напомним, когда проведут эти. */}
       {pending && pending.count > 0 && !(view === "pending" && lists.pending.length > 0) && (
@@ -277,7 +297,7 @@ export function StockActsSection({
           <Skeleton className="h-24 rounded-lg" />
         </div>
       ) : shown.length > 0 ? (
-        <ActList acts={shown} timezone={timezone} label={section.title} onOpen={(card) => setOpenId(card.id)} />
+        <ActsTable list={list} label={section.title} onPost={bulkPost.start} />
       ) : state.kind === "error" ? null : (
         <EmptyState
           icon={ClipboardList}
@@ -287,6 +307,7 @@ export function StockActsSection({
         />
       )}
       {sheet}
+      {bulkPost.dialog}
       {shownAct && (
         <ActCard
           key={shownAct.id}

@@ -50,15 +50,29 @@ test("акт, которого в журнале ещё нет, показыва
 test("только что проведённый акт — «Проведён», даже если журнал ещё помнит черновик", () => {
   const [own] = merge([row("АС1")], [act("a", { status: "posted", qrNumbers: ["АС1"] })]);
   assert.equal(own.status, "Проведён");
-  const [gone] = merge([row("АС1", { status: "Нет в источнике", native: { missing_at: "2026-12-21" } as WriteoffRow["native"] })], [act("a", { status: "posted", qrNumbers: ["АС1"] })]);
-  assert.equal(gone.status, "Нет в источнике");
 });
 
-test("правка пересоздала черновик с тем же номером — акт у живой строки, не дважды", () => {
-  const gone = row("АС1", { id: "old", status: "Нет в источнике", native: { missing_at: "2026-12-21" } as WriteoffRow["native"] });
-  const got = merge([gone, row("АС1", { id: "new" })], [act("a", { qrNumbers: ["АС1"] })]);
-  assert.deepEqual(got.filter((r) => r.act).map((r) => r.id), ["new"]);
-  assert.equal(got.length, 2);
+const gone = (name: string, id: string) =>
+  row(name, { id, status: "Удалён в Quick Resto", native: { missing_at: "2026-12-21" } as WriteoffRow["native"] });
+
+test("документа больше нет в Quick Resto — строки в списке нет", () => {
+  assert.deepEqual(merge([gone("АС1", "old"), row("АС2")], []).map((r) => r.id), ["АС2"]);
+});
+
+test("правка пересоздала черновик с тем же номером — остаётся живая строка с актом", () => {
+  const got = merge([gone("АС1", "old"), row("АС1", { id: "new" })], [act("a", { qrNumbers: ["АС1"] })]);
+  assert.deepEqual(got.map((r) => [r.id, r.act?.id]), [["new", "a"]]);
+  // Новый черновик журнал ещё не прочитал: акт стоит своей строкой.
+  const [own] = merge([gone("АС1", "old")], [act("a", { qrNumbers: ["АС1"] })]);
+  assert.equal(own.id, "act:a");
+});
+
+test("проведённый документ удалили в Quick Resto — акта Sheerly в списке тоже нет", () => {
+  const deleted = gone("АС1", "old");
+  deleted.native = { missing_at: "2026-12-21", payload: { processed: true } } as WriteoffRow["native"];
+  assert.deepEqual(merge([deleted], [act("a", { status: "posted", qrNumbers: ["АС1"] })]), []);
+  // Проведение отменили и акт исправили: он снова ждёт и виден.
+  assert.equal(merge([deleted], [act("a", { qrNumbers: ["АС1"] })]).length, 1);
 });
 
 test("дату перенесли в другой месяц — акт стоит в новом, прежняя строка без него", () => {

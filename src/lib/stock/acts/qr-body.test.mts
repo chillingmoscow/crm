@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   actMarker,
+  commentNote,
+  discardComment,
   cookingInvoiceBody,
   cookingItemBody,
   discardInvoiceBody,
@@ -29,7 +31,7 @@ test("шапка акта списания", () => {
   assert.equal(b.title, "АС2486");
   assert.equal(b.customerName, "Прочее");
   assert.deepEqual(b.discardReason, reason.raw);
-  assert.equal(b.comment, "Sheerly:abc разбил");
+  assert.equal(b.comment, "разбил (Sheerly abc)");
   assert.equal((b.store as { id: number }).id, 1);
   assert.equal((b.store as { title: string }).title, "Основной");
 });
@@ -38,7 +40,7 @@ test("без комментария — только маркер; без ном
   const b = discardInvoiceBody({
     number: null, invoiceDate: 1, reason, storeExternalId: 1, storeTitle: "Основной", actId: "abc", comment: null,
   }) as Rec;
-  assert.equal(b.comment, "Sheerly:abc");
+  assert.equal(b.comment, "(Sheerly abc)");
   assert.ok(!("documentNumber" in b));
 });
 
@@ -52,12 +54,25 @@ test("строка акта", () => {
   assert.match(String(b.className), /InvoiceItem$/);
 });
 
-test("маркер", () => {
-  assert.equal(actMarker("abc"), "Sheerly:abc");
-  assert.equal(findMarker("Sheerly:abc разбил"), "abc");
-  assert.equal(findMarker("Sheerly:abc"), "abc");
+test("метка: короткий код в конце, прежний вид узнаётся", () => {
+  const id = "af08a11b-67b3-4776-8862-ee00fd25692a";
+  assert.equal(actMarker(id), "af08a11b");
+  assert.equal(discardComment(id, " Разбит гостями "), "Разбит гостями (Sheerly af08a11b)");
+  assert.equal(findMarker("Разбит гостями (Sheerly af08a11b)"), "af08a11b");
+  assert.equal(findMarker(`Sheerly:${id} Разбит гостями`), "af08a11b");
+  assert.equal(findMarker(`Sheerly:${id}`), "af08a11b");
+  // Сотрудник сам написал похожее — метка всё равно последняя.
+  assert.equal(findMarker(discardComment(id, "как в (Sheerly 11111111)")), "af08a11b");
   assert.equal(findMarker("просто текст"), null);
   assert.equal(findMarker(null), null);
+});
+
+test("комментарий без метки одинаков у нового и прежнего вида", () => {
+  assert.equal(commentNote("Разбит гостями (Sheerly af08a11b)"), "Разбит гостями");
+  assert.equal(commentNote("Sheerly:af08a11b-67b3 Разбит гостями"), "Разбит гостями");
+  assert.equal(commentNote("(Sheerly af08a11b)"), "");
+  assert.equal(commentNote("Sheerly:af08a11b-67b3"), "");
+  assert.equal(commentNote("[Стандарт] перенос (Sheerly af08a11b)"), "[Стандарт] перенос");
 });
 
 test("шапка акта приготовления", () => {
@@ -72,7 +87,7 @@ test("шапка акта приготовления", () => {
   assert.match(String(b.className), /CookingInvoice$/);
   assert.equal(b.fromStore.id, b.store.id);
   assert.equal(b.processed, false);
-  assert.ok(String(b.comment).startsWith("Sheerly:"));
+  assert.equal(b.comment, "(Sheerly abc)");
 });
 
 test("выход акта приготовления без effectiveAmount", () => {

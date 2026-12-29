@@ -40,7 +40,7 @@ export function writeoffRows(
       name: d.payload.number,
       operator: d.payload.operatorName,
       status: d.missing_at
-        ? "Нет в источнике"
+        ? "Удалён в Quick Resto"
         : d.payload.processed
           ? "Проведён"
           : "Черновик",

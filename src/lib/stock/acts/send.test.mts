@@ -23,7 +23,7 @@ test("двойной вызов — один акт в Quick Resto", async () =>
   assert.equal(store.act.docs[0].qrExternalId, 11069);
   assert.equal(store.act.docs[0].qrNumber, "АС2486");
   const doc = port.docs.get(11069);
-  assert.equal(doc.comment, `Sheerly:${store.act.id}`);
+  assert.equal(doc.comment, `(Sheerly ${store.act.id.slice(0, 8)})`);
   assert.equal(doc.invoiceDate, store.act.occurredAt);
   assert.equal(doc.invoiceItems.length, 1);
   assert.equal(doc.invoiceItems[0].actualAmount, 0.5);
@@ -405,7 +405,7 @@ test("приготовление — один «ПР» на склад, стро
   for (const h of headers) {
     assert.equal(h.className, COOKING_CLASS);
     assert.deepEqual(h.fromStore, h.store, "расход и выход — один склад");
-    assert.equal(h.comment, `Sheerly:${store.act.id}`);
+    assert.equal(h.comment, `(Sheerly ${store.act.id.slice(0, 8)})`);
     assert.equal(h.invoiceDate, store.act.occurredAt);
     assert.ok(!("discardReason" in h) && !("customerType" in h), "причины и корреспондента у приготовления нет");
   }

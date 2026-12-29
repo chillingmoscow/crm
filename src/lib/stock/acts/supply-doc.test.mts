@@ -29,7 +29,7 @@ test("тело строки и шапки", () => {
     storeTitle: "Кухня", actId: "act", comment: "утро",
   }) as Record<string, unknown>;
   assert.deepEqual(head.provider, { id: 3, className: "x.Businessman" });
-  assert.equal(head.comment, "Sheerly:act утро");
+  assert.equal(head.comment, "утро (Sheerly act)");
   assert.equal(head.paid, false);
 });
 

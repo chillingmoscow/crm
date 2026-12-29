@@ -1610,7 +1610,7 @@ export async function listInvoicesByMarker(input: {
   const rows = Array.isArray(response) ? response : (response as { data?: unknown } | null)?.data;
   if (!Array.isArray(rows) || rows.length >= 5000)
     throw new Error("Quick Resto не отдал список актов — проверим ещё раз");
-  const wanted = input.marker.replace(/^Sheerly:/, "");
+  const wanted = input.marker;
   return (rows as QuickRestoWarehouseInvoice[]).filter(
     (row) => typeof row.comment === "string" && findMarker(row.comment) === wanted,
   );
@@ -1994,8 +1994,8 @@ export async function readDiscardInvoiceBackOffice(
 }
 
 /**
- * Найти свои акты по метке в `comment` (`marker` — «Sheerly:<id акта>» из
- * `actMarker` или просто id). Акт Sheerly может уйти несколькими документами
+ * Найти свои акты по метке в `comment` (`marker` — код акта из
+ * `actMarker`). Акт Sheerly может уйти несколькими документами
  * (склад × причина) с одной меткой — возвращаются все. Серверного фильтра по
  * комментарию нет: идём по окну «30 дней» страницами по 150 от новых к старым и
  * сравниваем у себя; `since` (мс) — граница, глубже которой не смотрим. Удалённые
@@ -2015,7 +2015,7 @@ async function findByMarkerBackOffice(
   module: string,
   label: string,
 ): Promise<QuickRestoWarehouseInvoice[]> {
-  const wanted = input.marker.replace(/^Sheerly:/, "");
+  const wanted = input.marker;
   const pageSize = 150;
   const found: QuickRestoWarehouseInvoice[] = [];
   const { stopped } = await scanPages<QuickRestoWarehouseInvoice>(

@@ -1,5 +1,7 @@
 // Подделки Quick Resto и базы для тестов отправки и проведения актов (не тест сам по себе).
 
+import { findMarker } from "./qr-body.ts";
+
 const PRODUCT_CLASS = "ru.edgex.quickresto.modules.warehouse.nomenclature.singleproduct.SingleProduct";
 
 export const TIMEOUT = () => new Error("Quick Resto request timed out after 20s");
@@ -358,7 +360,7 @@ export function fakePort(opts = {}) {
       calls.push("find");
       searches.push([since, till]);
       return [...docs.values()]
-        .filter((d) => !d.deleted && typeof d.comment === "string" && d.comment.includes(marker))
+        .filter((d) => !d.deleted && typeof d.comment === "string" && findMarker(d.comment) === marker)
         .map((d) => {
           const header = structuredClone(d);
           delete header.invoiceItems;

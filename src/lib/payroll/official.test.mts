@@ -42,12 +42,12 @@ test("подпись ожидаемой части: полный, первый �
     "выплатит бухгалтерия до 7 декабря",
   );
   assert.equal(
-    officialExpectedNote({ ...base, kind: "first", amount: 74666.67, days_paid: 28 }, "2026-11-01"),
-    "за 28 из 30 дней · выплатит бухгалтерия до 7 декабря",
+    officialExpectedNote({ ...base, kind: "first", amount: 76000, days_paid: 19, days_in_month: 20 }, "2026-11-01"),
+    "за 19 из 20 рабочих дней · выплатит бухгалтерия до 7 декабря",
   );
   assert.equal(
     officialExpectedNote({ ...base, kind: "first", amount: 2580.65, days_paid: 1, days_in_month: 31 }, "2026-12-01"),
-    "за 1 из 31 дня · выплатит бухгалтерия до 7 января",
+    "за 1 из 31 рабочего дня · выплатит бухгалтерия до 7 января",
   );
   assert.equal(
     officialExpectedNote({ ...base, kind: "final", amount: null }, "2026-11-01"),
@@ -60,7 +60,7 @@ test("подпись ожидаемой части через агентство
   assert.equal(officialExpectedNote({ ...base, kind: "full" }, "2026-11-01"), "получит через агентство");
   assert.equal(
     officialExpectedNote({ ...base, kind: "first", amount: 2175, days_paid: 15 }, "2026-11-01"),
-    "за 15 из 30 дней · получит через агентство",
+    "за 15 из 30 рабочих дней · получит через агентство",
   );
   assert.equal(officialExpectedNote({ ...base, kind: "final", amount: null }, "2026-11-01"), "сумма уточняется");
 });

@@ -58,12 +58,12 @@ export function officialPaymentLabel(agency: boolean | undefined): string {
   return agency ? "Через агентство" : "Официальная";
 }
 
-const daysWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "дня" : "дней");
+const daysWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "рабочего дня" : "рабочих дней");
 
 /**
  * Пояснение к ожидаемой части месяца: «выплатит бухгалтерия до 7 декабря»
  * (через агентство — «получит через агентство»), в первом месяце —
- * «за 28 из 30 дней · …», в последнем — «сумма уточняется».
+ * «за 19 из 20 рабочих дней · …», в последнем — «сумма уточняется».
  */
 export function officialExpectedNote(expected: OfficialExpectedView, month: string): string {
   if (expected.amount === null) return "сумма уточняется";

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { RefreshCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function AdeskScreen({ initial }: { initial: AdeskPageData }) {
   const [data, setData] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [closed, setClosed] = useState<"open" | "closed">("open");
-  const { mirror, accounts, months } = data;
+  const { mirror, accounts, months, unlinked } = data;
   const years = [...new Set(months.map(m => m.month.slice(0, 4)))].sort();
   const [picked, setPicked] = useState<string | null>(null);
   const year = picked && years.includes(picked) ? picked : years.at(-1);
@@ -81,6 +82,11 @@ export function AdeskScreen({ initial }: { initial: AdeskPageData }) {
         { label: "Всё сходилось", value: mirror.matched_at ? <LocalDateTime value={mirror.matched_at} variant="dayTime" /> : "Ещё не сверяли" },
         { label: "История прочитана", value: mirror.full_read_at ? <LocalDateTime value={mirror.full_read_at} variant="dayTime" /> : "Загружается, это займёт несколько минут" },
       ]} />
+    </IntegrationSection>
+
+    <IntegrationSection title="Соответствие справочников" description="Какие наши счета, статьи и контрагенты стоят за записями Adesk. Нужно, чтобы перенести операции в «Финансы»"
+      actions={<Button asChild variant="outline"><Link href="/settings/integrations/adesk/mapping">{unlinked === 0 ? "Открыть" : "Разобрать"}</Link></Button>}>
+      <IntegrationFacts items={[{ label: "Ждут решения", value: unlinked === 0 ? "Всё разобрано" : number(unlinked) }]} />
     </IntegrationSection>
 
     <CardSection title="Счета" flush meta={<SegmentSwitch ariaLabel="Какие счета показать" value={closed} onChange={setClosed} options={[{ value: "open", label: "Открытые" }, { value: "closed", label: "Закрытые" }]} />}>

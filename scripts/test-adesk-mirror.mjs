@@ -8,7 +8,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = "http://db.test";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
 
 const LEASE = { account_id: "acc", lease_token: "lease", enabled: true, full_next: "2000-01-01", full_read_at: null };
-let mirror, operations, accounts, calls, adesk, onAdesk, rpcFail, suspicious;
+let mirror, operations, accounts, calls, adesk, onAdesk, rpcFail, suspicious, waiting = [];
 const operation = (id, dateIso, over = {}) => ({ id, isSplitted: false, amount: "10.00", dateIso, relatedDateIso: dateIso, bankAccount: { id: 5, currency: "RUR" }, type: 1, description: "", isPlanned: false, isTransfer: false, category: { id: 3 }, ...over });
 const reset = () => {
   mirror = { ...LEASE }; calls = []; adesk = []; onAdesk = null; rpcFail = null; suspicious = null;
@@ -20,6 +20,12 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.host === "db.test") {
+    if (url.pathname.endsWith("/adesk_refs")) {
+      assert.deepEqual([url.searchParams.get("kind"), url.searchParams.get("removed_at"), url.searchParams.get("account_id")], ["eq.contractor", "is.null", "eq.acc"]);
+      assert.match(url.searchParams.get("or"), /^\(requisites_at\.is\.null,and\(inn\.is\.null,requisites_at\.lt\.\d{4}-/);
+      assert.match(url.searchParams.get("order"), /^requisites_tries\.asc,requisites_at\.asc\.nullsfirst,adesk_id\.asc$/);
+      return json(waiting.map((adesk_id) => ({ adesk_id })));
+    }
     const fn = url.pathname.split("/").at(-1), args = JSON.parse(init.body);
     calls.push({ fn, args });
     if (rpcFail === fn) return json({ message: "сбой базы" }, 500);
@@ -77,6 +83,51 @@ assert.equal(of("adesk_mirror_window").length, 3);
 assert.ok(of("adesk_mirror_window").every((w) => w.p_full_next === null));
 assert.equal(of("adesk_mirror_finish")[0].p_full, false);
 assert.equal(of("adesk_mirror_full").length, 0);
+
+// Новые контрагенты: реквизиты по одному, до чтения остатков; непонятный ответ об одном проход не останавливает.
+reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString(); waiting = [7, 8, 9];
+onAdesk = (path) => {
+  const id = /^\/contractor\/(\d+)\/requisites$/.exec(path)?.[1];
+  if (!id) return null;
+  if (id === "8") return json({ success: false }, 404);
+  return json({ success: true, requisites: id === "9" ? [] : [{ name: "Опечатка", inn: "7700000001" }, { name: "ООО Дом", inn: "7700000009", kpp: "770001001", bankAccountRequisites: [{ accountNumber: "40700000000000000000" }] }] });
+};
+r = await run();
+assert.deepEqual([r.done, r.matched], [true, true]);
+assert.deepEqual(of("adesk_mirror_requisites").map((a) => [a.p_lease, a.p_rows]), [["lease", [
+  { adesk_id: 7, inn: "7700000009", kpp: "770001001", legal_name: "ООО Дом" },
+  { adesk_id: 8, failed: true }, { adesk_id: 9, inn: null, kpp: null, legal_name: null }]]]);
+assert.ok(adesk.findIndex((a) => a.path === "/bank-accounts") > adesk.findIndex((a) => a.path.startsWith("/contractor/")));
+// Adesk просит подождать — это уже не один контрагент: проход остановлен.
+reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString();
+onAdesk = (path) => path.startsWith("/contractor/") ? json({}, 429) : null;
+await run();
+assert.equal(of("adesk_mirror_fail")[0].p_kind, "temporary");
+assert.equal(of("adesk_mirror_requisites").length, 0);
+// Ключ отклонён целиком: попытка не засчитана, причина видна.
+reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString();
+onAdesk = () => json({}, 403);
+await run();
+assert.equal(of("adesk_mirror_fail")[0].p_kind, "access");
+assert.equal(of("adesk_mirror_requisites").length, 0);
+// Adesk не отвечает про одного: прочитанное сохранено, операции загружены как обычно. Закрыты только реквизиты — попытка засчитана.
+const empty = (adesk_id) => ({ adesk_id, inn: null, kpp: null, legal_name: null });
+for (const [status, rest] of [[500, []], [403, [empty(9)]]]) {
+  reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString();
+  onAdesk = (path) => path === "/contractor/8/requisites" ? json({}, status) : path.startsWith("/contractor/") ? json({ success: true, requisites: [] }) : null;
+  r = await run();
+  assert.deepEqual([r.done, r.matched, r.error], [true, true, undefined]);
+  assert.deepEqual(of("adesk_mirror_requisites")[0].p_rows, [empty(7), { adesk_id: 8, failed: true }, ...rest]);
+}
+// Два ИНН у одного контрагента: не выбираем.
+reset(); mirror.full_next = null; mirror.full_read_at = new Date().toISOString(); waiting = [7];
+onAdesk = (path) => path.startsWith("/contractor/") ? json({ success: true, requisites: [{ inn: "7700000009" }, { inn: "500100732259" }] }) : null;
+await run();
+assert.deepEqual(of("adesk_mirror_requisites")[0].p_rows, [{ adesk_id: 7, failed: true }]);
+// Пока читается вся история, реквизиты ждут.
+reset(); onAdesk = (path) => { assert.ok(!path.startsWith("/contractor/")); return null; };
+await run();
+waiting = [];
 
 // Прошли сутки — полное чтение начинается само.
 reset(); mirror.full_next = null; mirror.full_read_at = `${day(-3)}T10:00:00Z`;

@@ -16,22 +16,35 @@ export const PROCESSING_RESULT_CLASS =
 export const STORE_CLASS =
   "ru.edgex.quickresto.modules.warehouse.store.Store";
 
-const MARKER = "Sheerly:";
+/** Сколько знаков id акта хватает, чтобы узнать его среди актов аккаунта. */
+const CODE_LENGTH = 8;
+/** Метка нового вида — в конце: «Разбит гостями (Sheerly af08a11b)». */
+const MARKER = /\s*\(Sheerly ([^\s()]+)\)\s*$/;
+/** Метка актов, отправленных до 29.12.2026, — в начале: «Sheerly:<id целиком> Разбит гостями». */
+const OLD_MARKER = /^\s*Sheerly:(\S+)\s*/;
 
+/** Код акта в комментарии Quick Resto: по нему находим документ, если ответ на создание потерялся. */
 export function actMarker(actId: string): string {
-  return MARKER + actId;
+  return actId.slice(0, CODE_LENGTH);
 }
 
-/** Комментарий акта Quick Resto: метка и комментарий сотрудника. */
+/** Комментарий акта Quick Resto: комментарий сотрудника и метка. */
 export function discardComment(actId: string, comment: string | null): string {
-  const note = comment?.trim();
-  return note ? `${actMarker(actId)} ${note}` : actMarker(actId);
+  return [comment?.trim(), `(Sheerly ${actMarker(actId)})`].filter(Boolean).join(" ");
 }
 
+/** Код акта из комментария документа (`actMarker`), в том числе из метки прежнего вида. */
 export function findMarker(comment: string | null): string | null {
   if (!comment) return null;
-  const m = /Sheerly:([^\s]+)/.exec(comment);
-  return m ? m[1] : null;
+  const own = MARKER.exec(comment);
+  if (own) return own[1];
+  const old = OLD_MARKER.exec(comment);
+  return old ? actMarker(old[1]) : null;
+}
+
+/** Комментарий документа без метки: сравнивать его можно с актом, отправленным с меткой любого вида. */
+export function commentNote(comment: string): string {
+  return (MARKER.test(comment) ? comment.replace(MARKER, "") : comment.replace(OLD_MARKER, "")).trim();
 }
 
 export function discardInvoiceBody(input: {
@@ -129,12 +142,15 @@ export function cookingItemBody(product: unknown, quantity: number): object {
   };
 }
 
+/** Начало комментария акта переработки. */
+export const categoryNote = (category: string) => `[${category}]`;
+
 /**
- * Комментарий акта переработки: метка, категория и комментарий сотрудника. По категории
+ * Комментарий акта переработки: категория, комментарий сотрудника и метка. По категории
  * отправка узнаёт свой документ среди найденных по метке: склады у них одни и те же.
  */
 export function processingComment(actId: string, category: string, comment: string | null): string {
-  return discardComment(actId, [`[${category}]`, comment?.trim()].filter(Boolean).join(" "));
+  return discardComment(actId, [categoryNote(category), comment?.trim()].filter(Boolean).join(" "));
 }
 
 /** Шапка акта переработки: `fromStore` — откуда, `store` — куда. */

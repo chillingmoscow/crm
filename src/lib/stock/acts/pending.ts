@@ -1,5 +1,6 @@
 import type { LooseDb } from "../../supabase/loose.ts";
 import type { ActKind } from "./form.ts";
+import { isActInProgress } from "./processing.ts";
 
 /**
  * Статусы актов, ждущих ответственного: и «Проводится» — проведение, прерванное сбоем
@@ -16,6 +17,11 @@ export const STOCK_ACTS_CHANGED_EVENT = "stock-acts:changed";
 
 export function isPendingAct(status: string): boolean {
   return (PENDING_ACT_STATUSES as readonly string[]).includes(status);
+}
+
+/** Можно ли провести акт сейчас: он уже в Quick Resto и не проводится сам. */
+export function canPostNow(card: { status: string; autoPost: boolean; lastError: string | null }): boolean {
+  return (card.status === "pending" || card.status === "posting") && !isActInProgress(card);
 }
 
 /**

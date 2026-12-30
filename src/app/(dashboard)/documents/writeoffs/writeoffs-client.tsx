@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
 import {
+  CheckCheck,
   ClipboardList,
   Loader2,
   RefreshCw,
@@ -45,6 +46,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
+import { useBulkPost } from "@/components/shared/stock-acts/bulk-post";
 import {
   actsViewOptions,
   actsViewRows,
@@ -103,7 +105,7 @@ import { useMonthActs, type InitialMonthActs } from "../_components/use-month-ac
 import { ActCard } from "./_components/act-card";
 import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
+import { canPostNow, isPendingAct, zonedMonth, type PendingActs } from "@/lib/stock/acts/pending";
 
 const definitions = [
   { id: "date", label: "Дата", size: 108, min: 84, visible: true },
@@ -111,7 +113,7 @@ const definitions = [
   { id: "reason", label: "Причина", size: 200, min: 180, visible: true },
   { id: "pool", label: "Кто платит", size: 180, min: 110, visible: true },
   { id: "store", label: "Склад", size: 160, min: 90, visible: false },
-  { id: "status", label: "Статус", size: 170, min: 165, visible: true },
+  { id: "status", label: "Статус", size: 235, min: 225, visible: true },
   { id: "quantity", label: "Недостача", size: 130, min: 110, visible: false },
   { id: "total", label: "Сумма", size: 140, min: 100, visible: true },
 ] as const;
@@ -332,6 +334,12 @@ export function WriteoffsClient({
         .catch(() => {}),
     ]);
   };
+  const bulkPost = useBulkPost({
+    acts,
+    timezone: data.timezone,
+    onChanged: afterActChange,
+    onFinished: () => setRowSelection({}),
+  });
   const poolOf = useMemo(() => poolView(data), [data]);
   const allRows = useMemo(
     () =>
@@ -370,8 +378,10 @@ export function WriteoffsClient({
     () => applyWriteoffConditions(actsViewRows(allRows, view, me), month, pool, st.search),
     [allRows, view, me, month, pool, st.search],
   );
-  // Массовое разнесение: только у того, кто разносит.
-  const selectable = canAssign;
+  // Выбор строк: «Провести» — у того, кто проводит, «Кто платит» — у того, кто разносит.
+  const selectable = canAssign || canPostActs;
+  const canAssignRow = (r: JournalRow) => canAssign && !!r.native && writeoffCounts(r.native);
+  const canPostRow = (r: JournalRow) => canPostActs && !!r.act && canPostNow(r.act);
   const { setRowSelection } = st;
   useEffect(() => {
     setRowSelection({});
@@ -545,10 +555,8 @@ export function WriteoffsClient({
       pagination: st.pagination,
       rowSelection: st.rowSelection,
     },
-    // Разносятся массово только акты, которые идут в расчёт; черновик и
-    // пропавший акт разносятся в карточке.
-    enableRowSelection: (row) =>
-      selectable && !!row.original.native && writeoffCounts(row.original.native),
+    // Разносятся массово только проведённые акты (черновик — в карточке), проводятся — ждущие.
+    enableRowSelection: (row) => canAssignRow(row.original) || canPostRow(row.original),
     onRowSelectionChange: setRowSelection,
     onSortingChange: st.setSorting,
     onColumnOrderChange: st.setColumnOrder,
@@ -677,7 +685,7 @@ export function WriteoffsClient({
     );
   }
   async function assignBulk(to: WriteoffPoolAssignment["pool"], key: string | null) {
-    const docs = selectedRows.flatMap((r) => (r.native ? [r.native] : []));
+    const docs = assignRows.flatMap((r) => (r.native ? [r.native] : []));
     const r = unwrapAction(
       await assignWriteoffPoolBulk(
         data.venueId,
@@ -770,6 +778,10 @@ export function WriteoffsClient({
   const selectedRows = table
     .getSelectedRowModel()
     .rows.map((row) => row.original);
+  const assignRows = selectedRows.filter(canAssignRow);
+  const postRows = selectedRows.filter(canPostRow);
+  /** Кнопка берёт не всё выбранное — пишем, сколько именно. */
+  const partly = (n: number) => (n < selectedRows.length ? ` · ${n}` : "");
   const firstDataColumn = table
     .getVisibleLeafColumns()
     .find((c) => c.id !== "select")?.id;
@@ -1067,7 +1079,7 @@ export function WriteoffsClient({
               ? "Quick Resto не передал суммы актов"
               : sum.known < sum.total
                 ? `Сумма есть у ${sum.known} из ${countRu(sum.total, "акта", "актов", "актов")}`
-                : "Без черновиков и отсутствующих актов"
+                : "Без черновиков"
         }
       />
       <Metric label="Актов" value={<AnimatedNumber value={rows.length} />} />
@@ -1257,6 +1269,7 @@ export function WriteoffsClient({
       {conditions}
       {body}
       {actSheet.sheet}
+      {bulkPost.dialog}
       {shownAct && (
         <ActCard
           key={shownAct.id}
@@ -1295,16 +1308,26 @@ export function WriteoffsClient({
             selectedCount={selectedRows.length}
             onClear={() => setRowSelection({})}
             actions={
-              <Button variant="ghost" size="sm" onClick={() => setBulkOpen(true)}>
-                <Users className="mr-2 size-4" />
-                Кто платит
-              </Button>
+              <>
+                {assignRows.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={() => setBulkOpen(true)}>
+                    <Users />
+                    Кто платит{partly(assignRows.length)}
+                  </Button>
+                )}
+                {postRows.length > 0 && (
+                  <Button size="sm" onClick={() => bulkPost.start(postRows.flatMap((r) => (r.act ? [r.act.id] : [])))}>
+                    <CheckCheck />
+                    Провести{partly(postRows.length)}
+                  </Button>
+                )}
+              </>
             }
           />
           <BulkPoolDialog
-            open={bulkOpen && selectedRows.length > 0}
-            count={selectedRows.length}
-            reassigned={selectedRows.filter((r) => r.assignment).length}
+            open={bulkOpen && assignRows.length > 0}
+            count={assignRows.length}
+            reassigned={assignRows.filter((r) => r.assignment).length}
             monthName={writeoffMonthName(month)}
             deductionWarning={deductionWarning}
             targets={data.targets}

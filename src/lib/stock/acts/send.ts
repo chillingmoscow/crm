@@ -10,7 +10,7 @@
  *  - документ уже известен (`stock_act_qr_docs.qr_external_id`) — читаем его и
  *    сравниваем строки: совпало — не трогаем, не хватает строк — дописываем, иначе
  *    (правка) — удаляем и создаём заново;
- *  - живого документа у группы нет — всегда сначала ищем по метке `Sheerly:<id>` в
+ *  - живого документа у группы нет — всегда сначала ищем по метке `(Sheerly <код>)` в
  *    комментарии и только потом создаём: прошлая попытка могла создать документ и не
  *    записать его (таймаут, сбой записи итога, остановка процесса при выкатке);
  *  - группа исчезла после правки — документ удаляется.
@@ -29,6 +29,8 @@ import { docNumber } from "../../format/number.ts";
 import { planQrDocuments, type QrDocumentPlan } from "./plan.ts";
 import {
   actMarker,
+  categoryNote,
+  commentNote,
   cookingInvoiceBody,
   cookingItemBody,
   discardComment,
@@ -328,7 +330,7 @@ function compareDoc(doc: QrDoc, lines: SendLine[], comment: string, act: ActSnap
   if (kind === "supply" && !supplyHeaderFits(doc, act, lines)) return { kind: "differs" };
   const date = invoiceDateOf(doc);
   if (date !== null && Math.abs(date - occurredAt) >= DATE_EPS_MS) return { kind: "differs" };
-  if ((typeof doc.comment === "string" ? doc.comment : "").trim() !== comment.trim()) return { kind: "differs" };
+  if (commentNote(typeof doc.comment === "string" ? doc.comment : "") !== commentNote(comment)) return { kind: "differs" };
   const used = new Array<boolean>(lines.length).fill(false);
   for (const item of doc.invoiceItems) {
     const productId = isObject(item.product) ? item.product.id : undefined;
@@ -401,7 +403,7 @@ class ActSync {
   private fitsGroup(doc: QrDocHeader, key: GroupKey): boolean {
     if (this.storeIdOf(doc) !== key.storeExternalId) return false;
     if (this.kind === "processing")
-      return typeof doc.comment === "string" && doc.comment.startsWith(processingComment(this.act.id, key.groupKey ?? "", null));
+      return typeof doc.comment === "string" && commentNote(doc.comment).startsWith(categoryNote(key.groupKey ?? ""));
     const reason = reasonIdOf(doc);
     return reason === undefined || reason === key.reasonExternalId;
   }

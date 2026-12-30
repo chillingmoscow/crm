@@ -35,8 +35,8 @@ test("категория — отдельный «АП»: ушедшее и ре
   assert.equal(act.status, "posted");
   const [std, prem] = live(port);
   assert.equal(live(port).length, 2);
-  assert.equal(std.comment, `Sheerly:${act.id} [Стандарт] перенос`);
-  assert.equal(prem.comment, `Sheerly:${act.id} [Премиум] перенос`);
+  assert.equal(std.comment, `[Стандарт] перенос (Sheerly ${act.id.slice(0, 8)})`);
+  assert.equal(prem.comment, `[Премиум] перенос (Sheerly ${act.id.slice(0, 8)})`);
   assert.deepEqual([std.fromStore.id, std.store.id, std.store.title], [16, 2, "Кальяны / Зал"]);
   assert.deepEqual(rows(std), [["ProcessingComponent", 2376, 0.2], ["ProcessingComponent", 2248, 0.4], ["ProcessingInvoiceItem", 417, 0.6]]);
   assert.deepEqual(rows(prem), [["ProcessingComponent", 2841, 0.08], ["ProcessingInvoiceItem", 420, 0.08]]);

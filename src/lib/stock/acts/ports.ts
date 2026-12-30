@@ -54,7 +54,7 @@ export type QrPort = {
   /** Шапка (с достоверным `deleted`) и строки. */
   read(documentId: number): Promise<QrDoc>;
   /**
-   * Все неудалённые акты с меткой `Sheerly:<id>` в комментарии и датой от `since` до `till`
+   * Все неудалённые акты с меткой акта (`actMarker`) в комментарии и датой от `since` до `till`
    * (мс). Если поиск не смог пройти окно целиком — бросает, а не отвечает «нет».
    */
   findByMarker(marker: string, since: number, till: number): Promise<QrDocHeader[]>;
